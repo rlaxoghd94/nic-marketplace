@@ -1,0 +1,55 @@
+# Phases: plan, build, simplify, verify
+
+Goal of these phases: the spec implemented on one local topic branch per repository, reduced, and judged by an agent that did not build it.
+
+`<repo>` below always means the repository's physical path from PROJECT.md. The topic branch is `<branch-prefix><topic>` in every repository.
+
+## 1. Plan (`phase: plan`)
+
+- **Scale S**: write one row yourself: `T1`, the repository, all requirement IDs, `implementer`, `sonnet/medium`, owns = the files the explorer identified, `parallel: no`.
+- **Scale M or L**: dispatch the planner. Copy its Tasks table into `STATE.md` unchanged, then check it: every AC is covered, every task names exactly one repository, and no two `parallel: yes` tasks in the same repository own the same file. If the check fails, send it back once with the specific defect.
+- `SPEC-GAP` from the planner: set `phase: interview`, list the gaps in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>` to settle them, and stop.
+- **Re-plan** (after feedback, a spec change or a merge conflict): give the planner the current table and the cause. Merged tasks keep their IDs and stay `done`; replaced tasks become `retired`.
+
+Note the planner's `risk-review` answer in `LOG.md`.
+
+## 2. Branches
+
+For each repository that has a task and no row in the Repos table yet: its working tree must be clean (if not, stop and ask the human). Then `git -C <repo> switch -c <topic branch>` from its current HEAD, and add the row with `branch` and `base` (the commit it was cut from). `base` never changes afterwards. Set `phase: build`.
+
+## 3. Build in waves
+
+Repeat until every task is `done` and merged:
+
+1. A wave is every `todo` task whose `after` tasks are merged. `after` may point at a task in another repository.
+2. For each task in the wave decide where it works:
+   - It is the only task of the wave in its repository: it works in `<repo>` itself, on the topic branch.
+   - Otherwise: `git -C <repo> worktree add H/.the-factory/<topic>/wt/<id> -b <topic branch>--<id> <topic branch>`, and it works there.
+3. Dispatch the wave in one message, as `reference/dispatch.md` describes.
+4. Handle each return (`dispatch.md`, Returns).
+5. For each task that used a worktree, in task-ID order: `git -C <repo> merge --no-ff <topic branch>--<id>`, then `git -C <repo> worktree remove H/.the-factory/<topic>/wt/<id>` and `git -C <repo> branch -d <topic branch>--<id>`. Mark `merged: yes`. A task that worked on the topic branch directly is merged as soon as it is `done`.
+6. A merge conflict means the plan gave two tasks the same ground. Run `git -C <repo> merge --abort` and send the conflict to the planner. Do not resolve it yourself.
+
+## 4. Simplify (`phase: simplify`)
+
+Skip if the `simplify` slot is `off`. Otherwise dispatch one simplifier per repository in the Repos table, in one message, each on that repository's `base..HEAD` with the resolved skill name or `none`. Their `Suspected bugs` are not fixed here; carry them into the report.
+
+## 5. Verify (`phase: verify`)
+
+Record each repository's current HEAD. In one message, dispatch:
+
+- one verifier, always, with every repository's range;
+- one risk-reviewer, if the planner said `risk-review: yes`, or `git -C <repo> diff --name-only <base>..HEAD` in any repository shows auth, secrets, input handling, schema or migration, deployment or network configuration, or dependency manifests.
+
+Give them only what `dispatch.md` allows. Each verification uses a new verifier; never continue an earlier one.
+
+## 6. Act on the verdict
+
+- Verifier `PASS` and no `HIGH` risk finding: set `phase: report` and read `report.md`.
+- Any `FAIL`, scope creep, or `HIGH` risk finding, and `fix-round` is below `max-fix-rounds`: increment `fix-round`. Create one fix task per item, in the repository and files the item names, and return to step 3 for those tasks. A fix brief carries the AC text, expected against actual, and the location, and nothing else from the verifier. After the fixes merge, go to step 5 for a full verification with a fresh verifier. Do not simplify again.
+- `fix-round` has reached the limit: stop fixing. Set `phase: report`; the failures go to the human as they are.
+- `UNVERIFIED` items never trigger a fix round and never disappear. They go to the report.
+
+## Done when
+
+A verifier work file exists for the current HEADs, every task is `done` or `retired`, every topic branch contains its task branches, no worktree remains under `wt/`, and `phase` is `report`.

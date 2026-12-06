@@ -1,0 +1,66 @@
+# Dispatching agents
+
+Used by both `/the-factory:spec` (explorer, spec-critic) and `/the-factory:run` (the rest). Agents are addressed as `the-factory:<role>`. They share nothing with you or with each other except the brief you write and the files you point to. What you leave out of a brief is as deliberate as what you put in.
+
+## Roster
+
+| role | default model / effort | writes |
+| --- | --- | --- |
+| explorer | haiku / low | work file |
+| spec-critic | fable / high | work file |
+| planner | fable / medium (`high` when scale is L) | work file |
+| implementer | sonnet / medium, or as the task row says | owned files in its work dir, commits |
+| test-writer | sonnet / medium | owned test paths in its work dir, commits |
+| simplifier | sonnet / medium | files in one repository's topic diff, commits |
+| verifier | opus / high | work file |
+| risk-reviewer | opus / high | work file |
+
+Pass `model` and `effort` to the Agent tool only where the task row or this table differs from the agent's own default (the planner at scale L; an implementer the planner raised to opus). This instruction is your authority to set them. Do not use the Agent tool's own worktree isolation: you create task worktrees yourself (`build.md`, step 3), so that it works the same in a single repository and in a workspace.
+
+## Brief
+
+Every brief starts with this header, then the role's inputs. All paths are absolute and physical.
+
+```
+Topic: <topic>    Task: <id>    Language: <en|ko>
+Project profile: H/.the-factory/PROJECT.md
+Work file: H/.the-factory/<topic>/work/<id>-<role>.md
+Repo: <name from the profile>    Work dir: <the repository, or the task's worktree>
+```
+
+Agents that change or run code get exactly one `Repo` and `Work dir`. The planner, spec-critic, verifier and risk-reviewer get a table of every repository instead: name, path, and for the last two, `base` and `head`.
+
+Give each role exactly these inputs:
+
+| role | give | never give |
+| --- | --- | --- |
+| explorer | numbered questions about one repository | the spec draft's intended answers |
+| spec-critic | path to `spec.md`; paths to the explorers' work files | - |
+| planner | path to `spec.md`; explorers' work files; scale; the repository table. On a re-plan also: the current task table, and the feedback items or merge conflict that caused it | implementers' work files |
+| implementer | from the planner: its task brief and the contracts it is party to. From the spec, pasted as text: the Constraints section and its own requirement sections. For a fix task: the failing AC, expected vs actual, location | the whole spec; other tasks' briefs or work files; the verifier's full report |
+| test-writer | its task brief, contracts, pasted Constraints and requirement sections, owned test paths | anything written by an implementer of this topic |
+| simplifier | one repository's `base` and `head`; the spec's Constraints; the public interfaces the spec names, including those other repositories depend on; `Simplify skill: <resolved name or none>` | - |
+| verifier | path to `spec.md`; every repository's `base` and `head` | every work file, every earlier verdict, `attempts/`, your own opinion of the result |
+| risk-reviewer | every repository's `base` and `head`; the spec's Goal and Constraints | implementers' and the verifier's work files |
+
+The verifier's value is that it has not heard the builders' account. Keep it that way even when it would save time.
+
+## Parallel work
+
+- Tasks run in parallel only if their rows say `parallel: yes` and their `after` tasks are merged.
+- Tasks in different repositories never collide on files; tasks in the same repository are separated by worktrees.
+- Spawn a wave in a single message.
+- Set each task to `running` in `STATE.md` before the spawn, not after.
+
+## Returns
+
+An agent's reply is a pointer, not the result. For each return:
+
+1. Record `status` and the work file path in the task row. Append a `LOG.md` line.
+2. Read the work file only as far as your next decision needs.
+3. `BLOCKED` or `PARTIAL`: decide from the reason.
+   - Needs a file it does not own, a change in another repository, or a contract is wrong: back to the planner with the reason.
+   - Needs a decision: ask the human.
+   - Otherwise: one retry with a sharper brief; on a second failure, raise the model one tier. A third failure goes to the human.
+
+Never hand one agent's reply to another as fact without the file behind it.
