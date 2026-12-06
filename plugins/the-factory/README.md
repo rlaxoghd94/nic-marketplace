@@ -1,0 +1,121 @@
+# the-factory
+
+A Claude Code plugin that takes a request from spec to a verified change, and stops for a human decision before anything is pushed.
+
+한국어 문서: [README.ko.md](README.ko.md)
+
+## Pipeline
+
+| # | Step | Who |
+| --- | --- | --- |
+| 1 | Draft a spec with testable acceptance criteria | spec author (`/the-factory:spec`), explorer |
+| 2 | Attack the spec, then interview the human | spec-critic, spec author |
+| 3 | Split the work and assign agents, models and effort | planner |
+| 4 | Build, in parallel worktrees where the plan allows | implementer, test-writer |
+| 5 | Reduce the merged change, then verify it against the spec | simplifier, verifier, risk-reviewer |
+| 6 | Report with evidence and ask for approval | orchestrator |
+| 7 | Classify feedback as a spec change or an implementation defect | orchestrator |
+| 8 | Repeat 3 to 7 until approved or a limit is reached | |
+| 9 | Commit, push and open a PR, on the human's command | `/the-factory:ship` |
+
+The spec author and the orchestrator are main sessions, and they may be different sessions: the spec can be written in one terminal on the strongest model and built in another, because all state is on disk. Neither writes product code, and only they talk to you. The orchestrator never edits the spec; feedback that changes requirements goes back to `/the-factory:spec`.
+
+## Commands
+
+All four are started by a human only; the model cannot invoke them on its own.
+
+| Command | What it does |
+| --- | --- |
+| `/the-factory:init [path]` | Once per home: choose English or Korean, detect each repository's commands, register them with the gate, resolve integrations |
+| `/the-factory:spec <topic> [request]` | Write or revise the spec in conversation with you. Pinned to fable / high |
+| `/the-factory:run <topic>` | Plan, build and verify from the confirmed spec, or resume from the recorded state |
+| `/the-factory:ship <topic> [pr]` | After approval: commit and push each changed repository, and optionally open a PR per repository |
+
+## Single repository or workspace
+
+`init` decides by where you run it.
+
+| You run `init` in | Mode | The factory covers |
+| --- | --- | --- |
+| a git repository | `single` | that repository |
+| a plain folder whose children are git repositories (symlinks are fine) | `workspace` | every child repository you keep in `PROJECT.md` |
+
+A workspace topic has one spec, one task table and one approval across its repositories. Each task belongs to one repository; each changed repository gets its own topic branch, its own commit and its own pull request. You can start a session in the workspace folder or inside any registered repository, and the commands find the same home.
+
+The plugin is written for the Claude Code CLI. All state is in files, so you can stop in one terminal or app and continue in another with `/the-factory:run <topic>`.
+
+## Agents
+
+| Agent | Purpose | Writes | Model / effort |
+| --- | --- | --- | --- |
+| explorer | Repository facts with evidence | work file | haiku / low |
+| spec-critic | Gaps and unverifiable criteria in the spec | work file | fable / high |
+| planner | Tasks, file ownership, agent and model assignment | work file | fable / medium |
+| implementer | One task in one repository, inside the files it owns | owned files | sonnet / medium |
+| test-writer | Tests from the spec, not from the code | owned test paths | sonnet / medium |
+| simplifier | Smaller diff, same behaviour | topic diff | sonnet / medium |
+| verifier | Verdict per acceptance criterion, by execution | work file | opus / high |
+| risk-reviewer | Security, data, deployment and dependency risk | work file | opus / high |
+
+None of them can spawn other agents, talk to the human, or reach the remote.
+
+## What is enforced, and by what
+
+| Rule | Mechanism |
+| --- | --- |
+| `git push` and state-changing `gh` commands need a human confirmation | `hooks/gate.py` returns `ask` in the main session |
+| Subagents never reach the remote | the same hook returns `deny` for any subagent |
+| No silent push in `bypassPermissions` mode | the hook returns `deny` there, because a prompt is not guaranteed |
+| Read-only agents write nothing but their work file | the hook denies their other `Edit`/`Write` calls |
+| Subagents cannot alter the spec, state or reports | the hook denies writes in `.the-factory/` outside `work/` |
+| Only the approved content ships | `ship` compares each repository's tree hash with the one recorded at approval |
+| File ownership, test independence, no behaviour change in simplification | agent instructions only |
+
+The gate is active under a factory home and inside every repository `init` registered, including when you reach one by its real path instead of the workspace symlink. It matches command text, so it is a guard against mistakes and not a sandbox: a subagent with `Bash` could still write files through shell redirection or reach the remote through a script. Protect the default branch on the remote as the second layer.
+
+## Files in the home
+
+```
+.the-factory/
+  PROJECT.md            language, mode, repositories and their commands, integrations, limits
+  <topic>/
+    spec.md             requirements and acceptance criteria
+    STATE.md            phase, attempt, repositories touched, task table, next action
+    LOG.md              append-only event log
+    attempts/<N>.md     report for attempt N and your decision
+    work/               agent outputs for the current attempt; emptied when it closes
+    wt/<task>/          git worktree of a task running in parallel; removed after its merge
+```
+
+In single mode `init` keeps this folder out of git through `.git/info/exclude` unless you choose to track it. In every registered repository it also writes `.git/info/the-factory-home`, which is how the gate and the commands find the home. After shipping, a topic keeps only `spec.md`, its final report and a short `STATE.md`.
+
+## Integrations
+
+Optional. Each is called by name if installed, and the step falls back if it is not. Change or disable them per repository in the Integrations table of `PROJECT.md`.
+
+| Slot | Default skill | Used in | Fallback |
+| --- | --- | --- | --- |
+| interview | `grilling` (mattpocock-skills) | spec interview | numbered questions with recommended answers |
+| pr-body | `pr` (mattpocock-skills) | pull request description | repository PR template or a fixed outline |
+| simplify | `ponytail-review` (ponytail) | simplifier | built-in five-step ladder |
+| prose | `humanizer` (humanizer) | report narrative, commit message, PR body | drafts used as written |
+
+Nothing from those projects is copied into this repository.
+
+## Install
+
+```bash
+claude plugin marketplace add /path/to/nic-marketplace
+```
+
+```bash
+claude plugin install the-factory@nic-marketplace --scope user
+```
+
+Then, in a repository or a workspace folder, run `/the-factory:init`. Use `--scope local` to enable the plugin for one project only. Requires `python3` on the path for the gate.
+
+## Limits and known gaps
+
+- Model and effort defaults live in each agent's frontmatter; the planner may raise an implementer to opus per task.
+- `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`.
+- Whether an `ask` from a hook still prompts in every permission mode is not documented, which is why the gate denies in `bypassPermissions`.

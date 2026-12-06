@@ -1,0 +1,121 @@
+# the-factory
+
+요청을 spec에서 검증된 변경까지 끌고 간 뒤, 원격에 올리기 전에 사람의 결정을 기다리는 Claude Code 플러그인입니다.
+
+English: [README.md](README.md)
+
+## 파이프라인
+
+| # | 단계 | 담당 |
+| --- | --- | --- |
+| 1 | 검증 가능한 인수 기준을 갖춘 spec 초안 작성 | spec 작성자(`/the-factory:spec`), explorer |
+| 2 | spec의 허점을 찾고 사람에게 반문 인터뷰 | spec-critic, spec 작성자 |
+| 3 | 작업 분할과 에이전트·모델·추론 수준 배정 | planner |
+| 4 | 구현. 계획이 허용하면 worktree에서 병렬 실행 | implementer, test-writer |
+| 5 | 병합된 변경을 간결화한 뒤 spec 기준으로 검증 | simplifier, verifier, risk-reviewer |
+| 6 | 근거와 함께 보고하고 승인 요청 | 오케스트레이터 |
+| 7 | 지적 사항을 spec 변경과 구현 결함으로 분류 | 오케스트레이터 |
+| 8 | 승인되거나 한도에 닿을 때까지 3~7 반복 | |
+| 9 | 사람이 명령하면 커밋, push, PR | `/the-factory:ship` |
+
+spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 세션이어도 됩니다. 상태가 모두 디스크에 있으므로 한 터미널에서 가장 좋은 모델로 spec을 쓰고 다른 터미널에서 구현할 수 있습니다. 둘 다 제품 코드를 쓰지 않고, 사람과 대화하는 것은 이 둘뿐입니다. 오케스트레이터는 spec을 고치지 않으며, 요구사항을 바꾸는 지적은 `/the-factory:spec`으로 돌아갑니다.
+
+## 명령
+
+네 명령 모두 사람만 시작할 수 있습니다. 모델이 스스로 호출하지 못합니다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `/the-factory:init [경로]` | 홈마다 한 번. 영어/한국어 선택, 저장소별 명령 탐지, 게이트에 저장소 등록, 연동 확인 |
+| `/the-factory:spec <주제> [요청]` | 사람과 대화하며 spec 작성·수정. fable / high로 고정 |
+| `/the-factory:run <주제>` | 확정된 spec으로 계획·구현·검증, 또는 기록된 상태에서 재개 |
+| `/the-factory:ship <주제> [pr]` | 승인 후 변경된 저장소마다 커밋과 push, 선택적으로 저장소별 PR 생성 |
+
+## 단일 저장소와 워크스페이스
+
+`init`을 실행한 위치로 모드가 정해집니다.
+
+| `init`을 실행한 곳 | 모드 | factory가 다루는 범위 |
+| --- | --- | --- |
+| git 저장소 | `single` | 그 저장소 |
+| 하위에 git 저장소들이 있는 일반 폴더(심볼릭 링크 가능) | `workspace` | `PROJECT.md`에 남겨 둔 하위 저장소 전부 |
+
+워크스페이스의 주제는 저장소 전체에 걸쳐 spec 하나, 작업 표 하나, 승인 하나를 가집니다. 작업은 저장소 하나에 속하고, 변경된 저장소마다 주제 브랜치·커밋·PR이 따로 생깁니다. 세션은 워크스페이스 폴더에서 시작해도 되고 등록된 저장소 안에서 시작해도 되며, 명령은 같은 홈을 찾아갑니다.
+
+이 플러그인은 Claude Code CLI 사용을 전제로 작성했습니다. 상태가 모두 파일에 있으므로 한 터미널이나 앱에서 멈추고 다른 곳에서 `/the-factory:run <주제>`로 이어갈 수 있습니다.
+
+## 에이전트
+
+| 에이전트 | 목적 | 쓰기 범위 | 모델 / 추론 |
+| --- | --- | --- | --- |
+| explorer | 근거가 달린 저장소 사실 조사 | 작업 파일 | haiku / low |
+| spec-critic | spec의 구멍과 검증 불가능한 기준 지적 | 작업 파일 | fable / high |
+| planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | fable / medium |
+| implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현 | 소유 파일 | sonnet / medium |
+| test-writer | 코드가 아니라 spec에서 테스트 작성 | 소유 테스트 경로 | sonnet / medium |
+| simplifier | 동작은 그대로 두고 diff 축소 | 주제 diff | sonnet / medium |
+| verifier | 인수 기준을 실행해 항목별 판정 | 작업 파일 | opus / high |
+| risk-reviewer | 보안·데이터·배포·의존성 위험 검토 | 작업 파일 | opus / high |
+
+어느 에이전트도 다른 에이전트를 소환하거나, 사람과 대화하거나, 원격에 접근하지 못합니다.
+
+## 무엇이 어떻게 강제되는가
+
+| 규칙 | 수단 |
+| --- | --- |
+| `git push`와 상태를 바꾸는 `gh` 명령은 사람의 확인이 필요 | `hooks/gate.py`가 메인 세션에서 `ask` 반환 |
+| 서브에이전트는 원격에 접근 불가 | 같은 hook이 서브에이전트에는 `deny` 반환 |
+| `bypassPermissions` 모드에서 조용한 push 불가 | 프롬프트가 보장되지 않으므로 hook이 `deny` 반환 |
+| 읽기 전용 에이전트는 작업 파일 외에 쓰지 못함 | hook이 그 밖의 `Edit`/`Write` 호출을 거부 |
+| 서브에이전트는 spec·상태·보고서를 고치지 못함 | hook이 `.the-factory/`에서 `work/` 밖 쓰기를 거부 |
+| 승인된 내용만 반영 | `ship`이 저장소마다 승인 시 기록한 tree 해시와 대조 |
+| 파일 소유, 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |
+
+게이트는 factory 홈 아래와 `init`이 등록한 모든 저장소 안에서 동작합니다. 워크스페이스의 심볼릭 링크가 아니라 실제 경로로 들어가도 마찬가지입니다. 명령 문자열을 대조하는 방식이므로 실수를 막는 장치이지 샌드박스가 아닙니다. `Bash`를 가진 서브에이전트는 셸 리다이렉션으로 파일을 쓰거나 스크립트를 거쳐 원격에 접근할 수 있습니다. 두 번째 방어선으로 원격의 기본 브랜치에 보호 규칙을 걸어 두시길 권합니다.
+
+## 홈에 생기는 파일
+
+```
+.the-factory/
+  PROJECT.md            언어, 모드, 저장소와 저장소별 명령, 연동, 한도
+  <주제>/
+    spec.md             요구사항과 인수 기준
+    STATE.md            단계, 시도 번호, 변경 대상 저장소, 작업 표, 다음 행동
+    LOG.md              덧붙이기만 하는 사건 기록
+    attempts/<N>.md     N번째 시도의 보고서와 사람의 결정
+    work/               현재 시도의 에이전트 산출물. 시도가 닫히면 비움
+    wt/<작업>/          병렬 작업의 git worktree. 병합 후 제거
+```
+
+single 모드에서 `init`은 추적을 선택하지 않는 한 `.git/info/exclude`로 이 폴더를 git에서 제외합니다. 등록된 저장소마다 `.git/info/the-factory-home`도 기록하며, 게이트와 명령은 이 파일로 홈을 찾습니다. 반영이 끝난 주제에는 `spec.md`, 마지막 보고서, 짧은 `STATE.md`만 남습니다.
+
+## 연동
+
+모두 선택 사항입니다. 설치되어 있으면 이름으로 호출하고, 없으면 대체 방식으로 진행합니다. 저장소별로 `PROJECT.md`의 연동 표에서 바꾸거나 끌 수 있습니다.
+
+| slot | 기본 skill | 쓰이는 곳 | 없을 때 |
+| --- | --- | --- | --- |
+| interview | `grilling` (mattpocock-skills) | spec 인터뷰 | 권장 답을 붙인 번호 질문 |
+| pr-body | `pr` (mattpocock-skills) | PR 설명 | 저장소 PR 템플릿 또는 고정 개요 |
+| simplify | `ponytail-review` (ponytail) | simplifier | 내장 5단계 기준 |
+| prose | `humanizer` (humanizer) | 보고서 서술부, 커밋 메시지, PR 본문 | 초안 그대로 사용 |
+
+해당 프로젝트의 내용은 이 저장소에 복사하지 않았습니다.
+
+## 설치
+
+```bash
+claude plugin marketplace add /path/to/nic-marketplace
+```
+
+```bash
+claude plugin install the-factory@nic-marketplace --scope user
+```
+
+그다음 저장소나 워크스페이스 폴더에서 `/the-factory:init`을 실행합니다. 프로젝트 하나에서만 켜려면 `--scope local`을 씁니다. 게이트 실행에 `python3`가 필요합니다.
+
+## 한도와 알려진 빈틈
+
+- 모델과 추론 수준의 기본값은 각 에이전트의 frontmatter에 있습니다. planner가 작업별로 implementer를 opus로 올릴 수 있습니다.
+- `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다.
+- hook의 `ask`가 모든 권한 모드에서 프롬프트를 띄우는지는 문서에 없습니다. 그래서 `bypassPermissions`에서는 거부하도록 했습니다.
