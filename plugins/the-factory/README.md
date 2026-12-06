@@ -26,14 +26,14 @@ All four are started by a human only; the model cannot invoke them on its own.
 
 | Command | What it does |
 | --- | --- |
-| `/the-factory:init [path]` | Once per home: choose English or Korean, detect each repository's commands, register them with the gate, resolve integrations |
+| `/the-factory:init [single\|workspace] [path]` | Once per home: choose English or Korean, detect each repository's commands, register them with the gate, resolve integrations |
 | `/the-factory:spec <topic> [request]` | Write or revise the spec in conversation with you. Pinned to fable / high |
 | `/the-factory:run <topic>` | Plan, build and verify from the confirmed spec, or resume from the recorded state |
 | `/the-factory:ship <topic> [pr]` | After approval: commit and push each changed repository, and optionally open a PR per repository |
 
 ## Single repository or workspace
 
-`init` decides by where you run it.
+`init` decides by where you run it. Pass `single` or `workspace` to choose explicitly, for example when the workspace folder is a git repository itself.
 
 | You run `init` in | Mode | The factory covers |
 | --- | --- | --- |

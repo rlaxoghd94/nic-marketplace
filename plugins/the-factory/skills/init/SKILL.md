@@ -1,29 +1,29 @@
 ---
 name: init
 description: Set up or refresh the-factory in a folder - a single repository, or a workspace folder holding several repositories (symlinks are fine). Chooses the working language (English or Korean), detects each repository's format/lint/test/build commands, registers the repositories with the push gate, and resolves the optional skill integrations. Run once per home before /the-factory:spec.
-argument-hint: "[path] [refresh]"
+argument-hint: "[single|workspace] [path] [refresh]"
 disable-model-invocation: true
 ---
 
-Set up a factory home. Arguments: `$ARGUMENTS` (optional path, optional `refresh`). Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`.
+Set up a factory home. Arguments: `$ARGUMENTS` (optional mode `single` or `workspace`, optional path, optional `refresh`). Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`.
 
 The **home** `H` is the folder that will hold `.the-factory/`. It is either a git repository root (`mode: single`) or a plain folder whose children are git repositories (`mode: workspace`).
 
 ## Steps
 
-1. **Pick the home.** Start from the path argument, or the current directory.
-   - Inside a git repository: `H` is its root, `mode: single`.
-   - Not a git repository: look at its immediate children, following symlinks, and keep those where `git -C <child> rev-parse --show-toplevel` succeeds. If there are any, `H` is this folder, `mode: workspace`, and those children are its repositories. If there are none, say so and stop.
+1. **Pick the home.** Start from the path argument, or the current directory. If a mode argument was given, use that mode; otherwise the mode follows from the folder: inside a git repository it is `single`, anywhere else it is `workspace`.
+   - `single`: the folder must be inside a git repository. `H` is that repository's root. If it is not in a repository, say so, mention `/the-factory:init workspace`, and stop.
+   - `workspace`: `H` is the folder itself, even when the folder is a git repository of its own. Look at its immediate children, following symlinks, and keep those where `git -C <child> rev-parse --show-toplevel` succeeds and resolves to the child itself, not to `H`. Those are its repositories. If there are none, say so and stop.
 
 2. **Existing setup.** If `H/.the-factory/PROJECT.md` exists and `refresh` was not given, show it, mention `/the-factory:init refresh`, and stop. On `refresh`, keep `language`, `tracked-in-git`, Limits and every command a human filled in; redo steps 5 to 7. A repository that appeared since last time is added; one that disappeared is reported, not silently dropped.
 
 3. **Ask the human** with one AskUserQuestion call, each question in both English and Korean:
    - Working language / 작업 언어: `English` or `한국어`. It decides the language of every question, spec, report and commit message draft.
-   - `mode: single` only: keep `.the-factory/` local or commit it / 로컬 전용 또는 커밋. Local is recommended. A workspace home is not a repository, so this is not asked.
+   - Only when `H` is itself a git repository: keep `.the-factory/` local or commit it / 로컬 전용 또는 커밋. Local is recommended.
 
    From here on, talk to the human in the chosen language. In workspace mode, also state which repositories you found and that they can drop any of them in step 8.
 
-4. **Create the folder.** `mkdir -p H/.the-factory/work`. Copy `templates/<language>/PROJECT.md` there and set `language`, `mode`, `tracked-in-git`. In single mode, add to `.git/info/exclude` (never `.gitignore`): `.the-factory/` when local, or only `.the-factory/work/`, `.the-factory/*/work/` and `.the-factory/*/wt/` when tracked.
+4. **Create the folder.** `mkdir -p H/.the-factory/work`. Copy `templates/<language>/PROJECT.md` there and set `language`, `mode`, `tracked-in-git`. When `H` is itself a git repository, add to its `.git/info/exclude` (never `.gitignore`): `.the-factory/` when local, or only `.the-factory/work/`, `.the-factory/*/work/` and `.the-factory/*/wt/` when tracked.
 
 5. **Register each repository.** For each one, resolve its physical path (`cd <path> && pwd -P`) and its common git directory (`git rev-parse --path-format=absolute --git-common-dir`), then write the absolute path of `H` into `<common-dir>/info/the-factory-home`. This is how the gate recognises the repository when it is reached by its real path or from a worktree. If that file already names a different home, tell the human and ask before replacing it.
 
