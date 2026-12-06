@@ -1,0 +1,37 @@
+# 프로젝트 프로필
+
+language: ko
+mode: <single | workspace>
+tracked-in-git: no
+branch-prefix: factory/
+
+## 저장소
+
+factory가 변경할 수 있는 저장소마다 한 행을 둡니다. `path`는 이 폴더의 상위(factory 홈) 기준 상대 경로이며 심볼릭 링크여도 됩니다. `UNKNOWN`은 아직 확인되지 않은 명령입니다. 에이전트는 이 항목을 건너뛰고 그 사실을 보고합니다.
+
+| repo | path | default-branch | format | lint | test | build | test-paths |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <이름> | <.> | <main> | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN | <glob> |
+
+## 관례
+
+저장소별로 `git log`에서 확인한 커밋 메시지 관례(또는 규칙 파일 경로)와 `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` 같은 지침 파일을 적습니다.
+
+- <repo>: <커밋 관례>; <지침 파일>
+
+## 연동
+
+`skill`은 설치된 skill 이름(마지막 `:` 뒤)과 대조합니다. `off`로 두면 해당 단계를 끄고, 다른 skill 이름을 적으면 도구를 바꿉니다.
+
+| slot | 용도 | skill | status |
+| --- | --- | --- | --- |
+| interview | spec에 대한 반문 인터뷰 | grilling | <resolved: 이름 / missing> |
+| simplify | 병합된 diff 간결화 | ponytail-review | <resolved: 이름 / missing> |
+| prose | 보고서, 커밋 메시지, PR 본문 | humanizer | <resolved: 이름 / missing> |
+| pr-body | PR 설명 작성 | pr | <resolved: 이름 / missing> |
+
+## 한도
+
+max-attempts: 5
+max-fix-rounds: 2
+ship-squash: yes

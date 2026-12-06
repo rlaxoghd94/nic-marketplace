@@ -1,0 +1,29 @@
+# STATE: <topic>
+
+phase: spec
+scale: -
+attempt: 1
+fix-round: 0
+next: <one line: the very next action>
+updated: <ISO 8601>
+
+## Repos
+
+Only repositories this topic changes. A row is added when the topic branch is created there.
+
+| repo | branch | base | approved-tree |
+| --- | --- | --- | --- |
+
+## Tasks
+
+| id | repo | reqs | agent | model/effort | owns | after | parallel | status | merged | work |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+<!--
+Written only by the main session. Keys and status words stay in English in every project language.
+phase:  spec | interview | plan | build | simplify | verify | report | awaiting-human | approved | shipped
+scale:  S | M | L
+status: todo | running | done | blocked | retired
+A parallel task runs in the worktree .the-factory/<topic>/wt/<id> on branch <topic branch>--<id>.
+Keep this file to one screen: when the table grows, move `done` + merged rows to LOG.md.
+-->
