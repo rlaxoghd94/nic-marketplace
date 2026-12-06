@@ -1,0 +1,12 @@
+{
+  "name": "nic-marketplace",
+  "description": "Personal Claude Code plugins",
+  "owner": { "name": "nic" },
+  "plugins": [
+    {
+      "name": "the-factory",
+      "source": "./plugins/the-factory",
+      "description": "Spec-driven development pipeline with eight bounded subagents and a mandatory human approval gate before anything reaches the remote"
+    }
+  ]
+}
