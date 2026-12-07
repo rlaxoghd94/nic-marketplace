@@ -37,12 +37,12 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 
 | 명령 | 하는 일 |
 | --- | --- |
-| `/the-factory:simplify [uncommitted\|staged\|branch\|a..b]` | 동작을 유지하며 변경을 줄이기 |
-| `/the-factory:verify <spec 경로 \| 주제> [대상]` | spec 기준으로 변경을 항목별로 검증 |
-| `/the-factory:risk [uncommitted\|staged\|branch\|a..b]` | diff의 보안·데이터·배포 위험 검토 |
-| `/the-factory:critique <문서 경로 \| 주제>` | spec의 구멍과 검증 불가능한 기준 지적 |
+| `/the-factory:simplify [경로] [uncommitted\|staged\|branch\|a..b]` | 동작을 유지하며 변경을 줄이기 |
+| `/the-factory:verify <spec 경로 \| 주제> [경로] [대상]` | spec 기준으로 변경을 항목별로 검증 |
+| `/the-factory:risk [경로] [uncommitted\|staged\|branch\|a..b]` | diff의 보안·데이터·배포 위험 검토 |
+| `/the-factory:critique <문서 경로 \| 주제> [경로]` | spec의 구멍과 검증 불가능한 기준 지적 |
 
-대상을 생략하면 커밋하지 않은 변경이 있을 때는 그것을, 없을 때는 기본 브랜치 대비 현재 브랜치를 봅니다. stage나 커밋을 해 둘 필요는 없습니다. 추적되지 않는 새 파일도 커밋하지 않은 변경에 포함됩니다. `simplify`만 스냅샷으로 보호할 수 없다는 이유로 추적되지 않는 파일을 `git add` 전까지 제외합니다.
+`경로`는 저장소나 worktree 디렉터리이고, 생략하면 현재 위치의 저장소를 씁니다. 대상을 생략하면 커밋하지 않은 변경이 있을 때는 그것을, 없을 때는 기본 브랜치 대비 현재 브랜치를 봅니다. stage나 커밋을 해 둘 필요는 없습니다. 추적되지 않는 새 파일도 커밋하지 않은 변경에 포함됩니다. `simplify`만 스냅샷으로 보호할 수 없다는 이유로 추적되지 않는 파일을 `git add` 전까지 제외합니다.
 
 커밋하지 않았거나 staged 상태인 작업에 `simplify`를 돌리면 먼저 `git stash create`로 스냅샷을 남기고 해시를 알려 줍니다. 그다음 커밋이나 staging 없이 작업 트리만 고치므로 `git diff`로 무엇을 했는지 그대로 볼 수 있고, `git restore --source=<해시> --worktree -- .`로 되돌릴 수 있습니다. 이 명령들의 결과는 factory의 승인 기록이 아닙니다.
 

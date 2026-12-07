@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 Arguments: `$ARGUMENTS`
 
-Usage: `/the-factory:simplify [path] [uncommitted|staged|branch|a..b]`. If the argument is `help` or is not one of these forms, show this line with one example and stop.
+Usage: `/the-factory:simplify [path] [uncommitted|staged|branch|a..b]`. `path` is a repository or worktree directory; without it the current directory is used. If the argument is `help`, or a word is neither a target nor an existing directory, show this line with one example and stop.
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/standalone.md` first; it defines the repository, the target, the checks and the brief.
 

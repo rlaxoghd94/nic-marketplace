@@ -28,12 +28,12 @@ On their own, in any repository, no `init` needed:
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
-| `/the-factory:simplify` | `[uncommitted\|staged\|branch\|a..b]` | Reduce a change without altering behaviour |
-| `/the-factory:verify` | `<spec path \| topic> [target]` | Check a change against a spec, criterion by criterion |
-| `/the-factory:risk` | `[uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
-| `/the-factory:critique` | `<document path \| topic>` | Find gaps and unverifiable criteria in a spec |
+| `/the-factory:simplify` | `[path] [uncommitted\|staged\|branch\|a..b]` | Reduce a change without altering behaviour |
+| `/the-factory:verify` | `<spec path \| topic> [path] [target]` | Check a change against a spec, criterion by criterion |
+| `/the-factory:risk` | `[path] [uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
+| `/the-factory:critique` | `<document path \| topic> [path]` | Find gaps and unverifiable criteria in a spec |
 
-A target left out means your uncommitted changes if there are any, otherwise the current branch against the default branch.
+`path` is a repository or worktree directory; left out, the current directory is used. A target left out means your uncommitted changes if there are any (new untracked files included), otherwise the current branch against the default branch.
 
 ## 2. Where things stand
 
