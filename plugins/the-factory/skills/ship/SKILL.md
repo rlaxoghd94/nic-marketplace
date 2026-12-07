@@ -47,6 +47,6 @@ One pull request per repository, against its `default-branch`, in push order. Wr
 
 ## 5. Close the topic
 
-Set `phase: shipped` in `STATE.md` and record each pushed commit and PR URL in its `next` line. Then delete `LOG.md`, `work/`, `wt/`, and every `attempts/` file except the last. What remains is `spec.md`, the final report, and a one-screen `STATE.md`.
+Set `phase: shipped` in `STATE.md` and record each pushed commit and PR URL in its `next` line. Then delete `LOG.md`, `baseline-*.md`, `work/`, `wt/`, and every `attempts/` file except the last. What remains is `spec.md`, the final report, and a one-screen `STATE.md`.
 
 Report to the human: per repository, the branch, the commit and the PR URL if any; then anything from the report's Not verified section that is still open.

@@ -17,6 +17,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/standalone.md` first; it defines the repos
 2. Resolve the repository, the target and the checks.
 3. Dispatch `the-factory:verifier` with the brief plus `Spec: <absolute path>`. Give it nothing else: not your reading of the change, not what was said in this conversation about whether it works.
 4. Relay the result with the verdict table unchanged.
-5. Say plainly that this run recorded nothing: it is not a factory approval, and a topic's `STATE.md` and reports are as they were.
+5. If the verifier stopped without a verdict table (it has a turn limit), say so and relay what it did return; do not start it again unasked.
+6. Say plainly that this run recorded nothing: it is not a factory approval, and a topic's `STATE.md` and reports are as they were.
 
 Done when the human has one verdict per criterion with its evidence, the full-check results, and the list of anything `UNVERIFIED`.

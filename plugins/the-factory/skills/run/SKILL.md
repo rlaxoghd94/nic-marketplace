@@ -33,6 +33,7 @@ H/.the-factory/           H is the factory home: a repository root, or a workspa
   <topic>/
     spec.md               requirements and acceptance criteria (IDs are permanent)
     STATE.md              phase, attempt, repositories touched, task table, next action
+    baseline-<repo>.md    checks that already failed at `base`, if any; written once
     LOG.md                append-only: `<ISO time> <phase> <event>`
     attempts/<N>.md       the report for attempt N and the human's decision
     work/                 agent outputs for the current attempt; emptied when the attempt closes

@@ -15,7 +15,11 @@ Note the planner's `risk-review` answer in `LOG.md`.
 
 ## 2. Branches
 
-For each repository that has a task and no row in the Repos table yet: its working tree must be clean (if not, stop and ask the human). Then `git -C <repo> switch -c <topic branch>` from its current HEAD, and add the row with `branch` and `base` (the commit it was cut from). `base` never changes afterwards. Set `phase: build`.
+For each repository that has a task and no row in the Repos table yet: its working tree must be clean (if not, stop and ask the human). Then `git -C <repo> switch -c <topic branch>` from its current HEAD, and add the row with `branch` and `base` (the commit it was cut from). `base` never changes afterwards.
+
+**Baseline.** Before any task runs in that repository, run its profile `lint`, `test` and `build` commands once at `base`, each with its output sent to a file under `work/` so that it stays out of your context; you need only the exit codes. If all pass, there is no baseline file. If any fails, write `<topic>/baseline-<repo>.md`: one line per failing command, and under it the names of the failing tests or the last 20 lines of output. Tell the human in one line that the repository was already failing there, and go on. The baseline is written once and never updated.
+
+Set `phase: build`.
 
 ## 3. Build in waves
 
@@ -29,6 +33,10 @@ Repeat until every task is `done` and merged:
 4. Handle each return (`dispatch.md`, Returns).
 5. For each task that used a worktree, in task-ID order: `git -C <repo> merge --no-ff <topic branch>--<id>`, then `git -C <repo> worktree remove H/.the-factory/<topic>/wt/<id>` and `git -C <repo> branch -d <topic branch>--<id>`. Mark `merged: yes`. A task that worked on the topic branch directly is merged as soon as it is `done`.
 6. A merge conflict means the plan gave two tasks the same ground. Run `git -C <repo> merge --abort` and send the conflict to the planner. Do not resolve it yourself.
+
+### Integration check
+
+When the last task is merged, run each changed repository's profile `test` and `build` commands once on the topic branch, output to a file under `work/` as for the baseline. A failure that is not in that repository's baseline goes back to step 3 as a fix task (step 6 says how a fix task is written) without touching `fix-round` and without dispatching the verifier: a verifier is not spent on a tree that does not build. Do this at most twice per attempt; if it still fails, go on and let the verifier record it.
 
 ## 4. Simplify (`phase: simplify`)
 
@@ -46,10 +54,15 @@ Give them only what `dispatch.md` allows. Each verification uses a new verifier;
 ## 6. Act on the verdict
 
 - Verifier `PASS` and no `HIGH` risk finding: set `phase: report` and read `report.md`.
-- Any `FAIL`, scope creep, or `HIGH` risk finding, and `fix-round` is below `max-fix-rounds`: increment `fix-round`. Create one fix task per item, in the repository and files the item names, and return to step 3 for those tasks. A fix brief carries the AC text, expected against actual, and the location, and nothing else from the verifier. After the fixes merge, go to step 5 for a full verification with a fresh verifier. Do not simplify again.
+- Any `FAIL`, scope creep, or `HIGH` risk finding: first label each item, and write the labels to `LOG.md`.
+  - `SPEC`: the spec's verify method cannot run or contradicts another requirement, or the item can only be settled by a decision the spec does not contain. No fix round is spent. Set `phase: interview`, name the items in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>`, and stop.
+  - `TEST`: the failing check is a test a test-writer wrote, and it is the test that disagrees with the spec. It becomes a fix task for the test-writer.
+  - `IMPL`: everything else. It becomes a fix task for an implementer.
+  When you cannot tell, it is `IMPL`.
+- With `TEST` or `IMPL` items and `fix-round` below `max-fix-rounds`: increment `fix-round`. Group the items into fix tasks by repository and by the files they name, so that one cause is fixed once, and return to step 3 for those tasks. A fix brief is marked `Fix` and carries, per item, the AC text, the verifier's command, expected against actual, and the location, and nothing else from the verifier. An AC that also failed in the previous round gets the next model tier up and the path of the previous fix's work file. After the fixes merge, go to step 5 for a full verification with a fresh verifier. Do not simplify again.
 - `fix-round` has reached the limit: stop fixing. Set `phase: report`; the failures go to the human as they are.
 - `UNVERIFIED` items never trigger a fix round and never disappear. They go to the report.
 
 ## Done when
 
-A verifier work file exists for the current HEADs, every task is `done` or `retired`, every topic branch contains its task branches, no worktree remains under `wt/`, and `phase` is `report`.
+A verifier work file exists for the current HEADs, a baseline was taken for every repository in the Repos table, every task is `done` or `retired`, every topic branch contains its task branches, no worktree remains under `wt/`, and `phase` is `report`.

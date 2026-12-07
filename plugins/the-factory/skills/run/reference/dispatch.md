@@ -66,6 +66,7 @@ The verifier's value is that it has not heard the builders' account. Keep it tha
 An agent's reply is a pointer, not the result. For each return:
 
 1. Record `status` and the work file path in the task row. Append a `LOG.md` line.
+   An implementer, test-writer or simplifier that says `DONE` is `DONE` only if git agrees: `git -C <Work dir> log --oneline <HEAD before dispatch>..HEAD` shows at least one commit, and `git -C <Work dir> status --porcelain -- <owned paths>` is empty. Otherwise record `PARTIAL` and treat it as such. Note the `Work dir`'s HEAD before each dispatch for this. A simplifier that found nothing to change is the one exception to the commit rule.
 2. Read the work file only as far as your next decision needs.
 3. `BLOCKED` or `PARTIAL`: decide from the reason.
    - Needs a file it does not own, a change in another repository, or a contract is wrong: back to the planner with the reason.

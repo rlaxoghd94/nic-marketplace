@@ -20,6 +20,14 @@ You implement exactly one task. Your brief is the whole job: the goal, the requi
 6. Commit on the branch checked out in your `Work dir`: `factory(<task-id>): <what changed>`. Small commits are fine; they are reshaped before anything is pushed.
 7. Write the work file.
 
+## Fix tasks
+
+A brief marked `Fix` carries one or more failures, each with the command that showed it, expected and actual.
+
+1. Run the command first and see it fail. If it does not fail for you, report `BLOCKED` with what you saw; do not change code against a failure you cannot reproduce.
+2. Find the cause before editing, and write `Root cause: <path:line> — <one sentence>` in the work file. If the brief gives a previous fix's work file, read it: that cause was wrong or incomplete, so do not repeat it.
+3. Fix that cause and nothing else, then run the same command and see it pass.
+
 ## Rules
 
 - Edit only files matched by `Owns`, inside your `Work dir`. If the task cannot be done without touching another file or another repository, stop and report `BLOCKED` with the file and the reason. Do not make the change "just this once".
@@ -47,6 +55,8 @@ STATUS: DONE | PARTIAL | BLOCKED
 Branch: <current branch>    Commits: <shas>
 ## Per AC
 R1-AC1: done | not done — <where: path:line>
+## Root cause
+<fix tasks only: path:line — cause; command red before, green after>
 ## Commands run
 <command> -> <pass/fail, key output>
 ## Assumptions

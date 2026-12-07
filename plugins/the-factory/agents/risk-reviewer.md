@@ -4,6 +4,7 @@ description: Risk reviewer for the-factory. Dispatched by the pipeline alongside
 tools: Read, Grep, Glob, Bash, Write
 model: opus
 effort: high
+maxTurns: 50
 color: pink
 ---
 

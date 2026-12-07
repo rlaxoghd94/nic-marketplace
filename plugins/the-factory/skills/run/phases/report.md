@@ -8,7 +8,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/attempt.md` to `<topic>/attempt
 
 - Header: one row per repository in `STATE.md`'s Repos table, with `base`, `head`, and `tree` from `git -C <repo> rev-parse HEAD^{tree}`.
 - Acceptance criteria: the verifier's table, copied without edits. You do not upgrade, merge or summarise verdicts.
-- Not verified: every `UNVERIFIED` item with how the human can check it.
+- Not verified: every `UNVERIFIED` item with how the human can check it. Checks the verifier marked `pre-existing` are listed here too, as failing before this change.
 - Risks: the risk-reviewer's findings and human-only checks, or "not triggered".
 - Where to look first: at most five locations, ordered by how much damage a mistake there would do. Draw on the risk findings, the implementers' Assumptions, the simplifier's Suspected bugs, and any FAIL that was fixed in a fix round.
 - Assumptions and deviations: from the implementers' and test-writers' work files.
