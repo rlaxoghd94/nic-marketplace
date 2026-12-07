@@ -17,6 +17,15 @@ Used by both `/the-factory:spec` (explorer, spec-critic) and `/the-factory:run` 
 
 Pass `model` and `effort` to the Agent tool only where the task row or this table differs from the agent's own default (the planner at scale L; an implementer the planner raised to opus). This instruction is your authority to set them. Do not use the Agent tool's own worktree isolation: you create task worktrees yourself (`build.md`, step 3), so that it works the same in a single repository and in a workspace.
 
+## How an agent is started
+
+There are two ways, with the same briefs and the same rules either way:
+
+- **Agent tool** (default): spawn `the-factory:<role>` with the brief as its prompt.
+- **herdr pane**: when the session runs inside herdr (`HERDR_ENV=1`) and PROJECT.md does not say `panes: off`, each agent runs as its own Claude Code session in its own pane, so the human can watch it. Read `panes.md`, next to this file, and follow it for starting, awaiting and closing.
+
+Check once per session which applies, say which in one line to the human, and use it for every agent.
+
 ## Brief
 
 Every brief starts with this header, then the role's inputs. All paths are absolute and physical.
@@ -37,10 +46,10 @@ Give each role exactly these inputs:
 | explorer | numbered questions about one repository | the spec draft's intended answers |
 | spec-critic | path to `spec.md`; paths to the explorers' work files | - |
 | planner | path to `spec.md`; explorers' work files; scale; the repository table. On a re-plan also: the current task table, and the feedback items or merge conflict that caused it | implementers' work files |
-| implementer | from the planner: its task brief and the contracts it is party to. From the spec, pasted as text: the Constraints section and its own requirement sections. For a fix task: the failing AC, expected vs actual, location | the whole spec; other tasks' briefs or work files; the verifier's full report |
+| implementer | from the planner: its task brief and the contracts it is party to. From the spec, pasted as text: the Constraints section and its own requirement sections. For a fix task: per failure the AC text, the verifier's command, expected vs actual, location; and the previous fix's work file when the same AC failed before | the whole spec; other tasks' briefs or work files; the verifier's full report |
 | test-writer | its task brief, contracts, pasted Constraints and requirement sections, owned test paths | anything written by an implementer of this topic |
 | simplifier | one repository's `base` and `head`; the spec's Constraints; the public interfaces the spec names, including those other repositories depend on; `Simplify skill: <resolved name or none>` | - |
-| verifier | path to `spec.md`; every repository's `base` and `head` | every work file, every earlier verdict, `attempts/`, your own opinion of the result |
+| verifier | path to `spec.md`; every repository's `base` and `head`; `Baseline: <path>` for a repository that has a baseline file | every work file, every earlier verdict, `attempts/`, your own opinion of the result |
 | risk-reviewer | every repository's `base` and `head`; the spec's Goal and Constraints | implementers' and the verifier's work files |
 
 The verifier's value is that it has not heard the builders' account. Keep it that way even when it would save time.

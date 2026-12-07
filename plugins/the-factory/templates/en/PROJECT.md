@@ -35,3 +35,7 @@ Per repository: the commit message convention seen in `git log` (or a rule file 
 max-attempts: 5
 max-fix-rounds: 2
 ship-squash: yes
+panes: auto
+pane-timeout-minutes: 30
+
+`panes: auto` runs each agent in its own herdr pane when the session is inside herdr; `off` always uses in-process subagents.

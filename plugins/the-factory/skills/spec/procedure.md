@@ -6,6 +6,8 @@ Goal: a `spec.md` the human has confirmed, in which every requirement can be che
 
 Write down the questions about the repository that the request raises: where the affected code lives, what already exists, which conventions apply. Dispatch the explorer in scout mode with those questions; with several repositories, one explorer per repository the request touches, in one message. Do not ask the human for anything the repository can answer.
 
+Every dispatch in this procedure follows `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md`, including its choice between the Agent tool and herdr panes.
+
 ## 2. Draft the spec
 
 Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/spec.md` to `<topic>/spec.md` and fill it from the request, the conversation and the explorer's facts.

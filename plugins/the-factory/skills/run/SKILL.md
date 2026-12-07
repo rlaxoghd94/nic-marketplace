@@ -39,6 +39,8 @@ H/.the-factory/           H is the factory home: a repository root, or a workspa
     wt/<task-id>/         git worktree of a task running in parallel; removed after its merge
 ```
 
+Inside herdr, agents run in their own panes (`reference/panes.md`); `STATE.md` lists the open ones.
+
 ## Start
 
 1. Find the factory home `H`: the nearest ancestor of the current directory that contains `.the-factory/PROJECT.md`; failing that, the path stored in `$(git rev-parse --path-format=absolute --git-common-dir)/info/the-factory-home`. If neither exists, tell the human to run `/the-factory:init` and stop.
@@ -54,6 +56,7 @@ H/.the-factory/           H is the factory home: a repository root, or a workspa
 - A task marked `running` with no work file did not finish: set it back to `todo`. If its worktree under `wt/` holds commits, keep the worktree and say so in the next brief; if it holds only uncommitted changes, ask the human before discarding them.
 - A work file that `STATE.md` does not mention arrived after the last save: read it and record it.
 - `git -C <repo> worktree list` shows nothing under `wt/` that the task table cannot explain.
+- If `STATE.md` has entries on its `panes:` line, settle them as `reference/panes.md` describes under Resume.
 
 Log any correction you make, then continue at the recorded phase.
 

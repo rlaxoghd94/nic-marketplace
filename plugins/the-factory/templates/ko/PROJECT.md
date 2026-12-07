@@ -35,3 +35,7 @@ factory가 변경할 수 있는 저장소마다 한 행을 둡니다. `path`는 
 max-attempts: 5
 max-fix-rounds: 2
 ship-squash: yes
+panes: auto
+pane-timeout-minutes: 30
+
+`panes: auto`는 세션이 herdr 안에서 돌 때 에이전트마다 herdr pane을 따로 띄웁니다. `off`는 항상 프로세스 내 서브에이전트를 씁니다.

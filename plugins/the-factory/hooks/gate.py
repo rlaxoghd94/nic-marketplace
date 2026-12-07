@@ -3,7 +3,8 @@
 
 1. Remote gate: `git push` and state-changing `gh` commands never run without a
    human decision. Main session -> permission prompt ("ask"); bypassPermissions
-   mode -> deny, because a prompt is not guaranteed there; any subagent -> deny.
+   mode -> deny, because a prompt is not guaranteed there; any subagent, and any
+   the-factory agent running as its own session (a herdr pane), -> deny.
 2. Write boundaries for the-factory subagents: inside `.the-factory/` they may
    write only under a `work/` directory, and the read-only roles may not write
    anywhere else.
@@ -87,8 +88,8 @@ def main():
         action = remote_action(tool_input.get("command") or "")
         if not action:
             return
-        if in_subagent:
-            decide("deny", "the-factory: subagents never touch the remote (%s). Report back instead." % action)
+        if in_subagent or role:  # a role also covers an agent running as its own session in a herdr pane
+            decide("deny", "the-factory: agents never touch the remote (%s). Report back instead." % action)
         if data.get("permission_mode") == "bypassPermissions":
             decide("deny", "the-factory: %s needs a human decision, and bypassPermissions mode cannot "
                            "guarantee a prompt. Switch permission mode or run it yourself." % action)

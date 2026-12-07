@@ -4,6 +4,7 @@ phase: spec
 scale: -
 attempt: 1
 fix-round: 0
+panes: -
 next: <one line: the very next action>
 updated: <ISO 8601>
 
@@ -24,6 +25,7 @@ Written only by the main session. Keys and status words stay in English in every
 phase:  spec | interview | plan | build | simplify | verify | report | awaiting-human | approved | shipped
 scale:  S | M | L
 status: todo | running | done | blocked | retired
+panes:  herdr panes this topic opened and has not closed yet, as <pane-id>=<agent-name>, comma-separated.
 A parallel task runs in the worktree .the-factory/<topic>/wt/<id> on branch <topic branch>--<id>.
 Keep this file to one screen: when the table grows, move `done` + merged rows to LOG.md.
 -->

@@ -131,8 +131,17 @@ claude plugin install the-factory@nic-marketplace --scope user
 
 그다음 저장소나 워크스페이스 폴더에서 `/the-factory:init`을 실행합니다. 프로젝트 하나에서만 켜려면 `--scope local`을 씁니다. 게이트 실행에 `python3`가 필요합니다.
 
+## herdr에서 에이전트 지켜보기
+
+`/the-factory:spec`이나 `/the-factory:run`을 [herdr](https://herdr.dev)가 관리하는 터미널 pane에서 실행하면(`HERDR_ENV=1`), 에이전트마다 별도 pane에 Claude Code 세션이 하나씩 뜨고, 결과가 기록되면 그 pane은 닫힙니다. herdr 밖이거나 `PROJECT.md`에 `panes: off`가 있으면 프로세스 내 서브에이전트로 돕니다. 브리프, 작업 파일, 게이트는 그대로입니다.
+
+- pane 에이전트는 사용자의 Claude Code 설정으로 돕니다. 권한 프롬프트에서 멈추면 orchestrator가 어느 pane이 기다리는지 알려 주고, 답은 그 pane에서 합니다.
+- 에이전트 pane은 동시에 네 개까지 엽니다. 열린 pane은 `STATE.md`에 적히므로 세션을 다시 시작해도 정리할 수 있습니다.
+- `init`과 에이전트 단독 실행 스킬은 항상 프로세스 내 서브에이전트를 씁니다.
+
 ## 한도와 알려진 빈틈
 
 - 모델과 추론 수준의 기본값은 각 에이전트의 frontmatter에 있습니다. planner가 작업별로 implementer를 opus로 올릴 수 있습니다.
 - `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다.
+- herdr pane 모드는 아직 처음부터 끝까지 돌려 보지 못했습니다. 작업별 추론 수준 변경은 pane 에이전트에 전달할 수 없어서 에이전트 기본값으로 돕니다.
 - hook의 `ask`가 모든 권한 모드에서 프롬프트를 띄우는지는 문서에 없습니다. 그래서 `bypassPermissions`에서는 거부하도록 했습니다.

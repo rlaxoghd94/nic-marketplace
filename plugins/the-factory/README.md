@@ -131,8 +131,17 @@ claude plugin install the-factory@nic-marketplace --scope user
 
 Then, in a repository or a workspace folder, run `/the-factory:init`. Use `--scope local` to enable the plugin for one project only. Requires `python3` on the path for the gate.
 
+## Watching agents in herdr
+
+When `/the-factory:spec` or `/the-factory:run` runs in a terminal pane managed by [herdr](https://herdr.dev) (`HERDR_ENV=1`), each agent starts as its own Claude Code session in its own pane, next to the orchestrator, and the pane is closed once its result is recorded. Outside herdr, or with `panes: off` in `PROJECT.md`, agents run as in-process subagents. Nothing else changes: same briefs, same work files, same gate.
+
+- A pane agent runs under your own Claude Code settings. If it stops on a permission prompt, the orchestrator tells you which pane is waiting and you answer there.
+- At most four agent panes are open at once. Open panes are listed in `STATE.md`, so a restarted session can settle or close them.
+- `init` and the standalone agent skills always use in-process subagents.
+
 ## Limits and known gaps
 
 - Model and effort defaults live in each agent's frontmatter; the planner may raise an implementer to opus per task.
 - `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`.
+- herdr pane mode has not been exercised end to end. A per-task effort override cannot be passed to a pane agent; it runs at the agent's default effort.
 - Whether an `ask` from a hook still prompts in every permission mode is not documented, which is why the gate denies in `bypassPermissions`.
