@@ -22,7 +22,7 @@ The spec author and the orchestrator are main sessions, and they may be differen
 
 ## Commands
 
-All four are started by a human only; the model cannot invoke them on its own.
+Every command is started by a human only; the model cannot invoke them on its own. Each shows its arguments as you type it, and answers `help` or a missing argument with its usage instead of guessing. `/the-factory:help` lists them all and shows where each topic stands.
 
 | Command | What it does |
 | --- | --- |
@@ -30,6 +30,23 @@ All four are started by a human only; the model cannot invoke them on its own.
 | `/the-factory:spec <topic> [request]` | Write or revise the spec in conversation with you. Pinned to fable / high |
 | `/the-factory:run <topic>` | Plan, build and verify from the confirmed spec, or resume from the recorded state |
 | `/the-factory:ship <topic> [pr]` | After approval: commit and push each changed repository, and optionally open a PR per repository |
+
+### Agents on their own
+
+Four of the agents are also useful outside the pipeline. These commands need no `init`, keep no state, and report in the conversation.
+
+| Command | What it does |
+| --- | --- |
+| `/the-factory:simplify [uncommitted\|staged\|branch\|a..b]` | Reduce a change without altering behaviour |
+| `/the-factory:verify <spec path \| topic> [target]` | Check a change against a spec, criterion by criterion |
+| `/the-factory:risk [uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
+| `/the-factory:critique <document path \| topic>` | Find gaps and unverifiable criteria in a spec |
+
+With no target they look at your uncommitted changes if there are any, otherwise at the current branch against the default branch. Untracked files are left out until you `git add` them.
+
+On uncommitted or staged work, `simplify` first records a snapshot with `git stash create` and tells you the hash; it then edits the working tree without committing or staging, so `git diff` shows exactly what it did and `git restore --source=<hash> --worktree -- .` undoes it. A result from these commands is not a factory approval.
+
+The planner, implementer, test-writer and explorer have no command of their own: without a plan, a task and owned files they do nothing the main session would not do.
 
 ## Single repository or workspace
 
