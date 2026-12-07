@@ -1,0 +1,54 @@
+---
+name: help
+description: Show the-factory's commands with their arguments, and where each topic in the current factory home stands. Use /the-factory:help when you do not remember what to type next.
+argument-hint: "[command]"
+disable-model-invocation: true
+---
+
+Arguments: `$ARGUMENTS`
+
+Show the human what they can run. Change nothing and dispatch no agent.
+
+Answer in the home's `language` if a factory home is found (the nearest ancestor with `.the-factory/PROJECT.md`, or the path in `<git-common-dir>/info/the-factory-home`); otherwise in the language the human is writing in. Command names and arguments stay as written.
+
+## 1. Commands
+
+Show these two tables. If the argument names one command, show only its row and one example.
+
+Pipeline, in order:
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `/the-factory:init` | `[single\|workspace] [path] [refresh]` | Set up a home: language, repositories and their commands, integrations |
+| `/the-factory:spec` | `<topic> [request]` | Write or revise the spec with you until you confirm it |
+| `/the-factory:run` | `<topic>` | Plan, build, simplify, verify, and report for your approval; resumes from saved state |
+| `/the-factory:ship` | `<topic> [pr]` | After your approval: commit, push, and with `pr` open pull requests |
+
+On their own, in any repository, no `init` needed:
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `/the-factory:simplify` | `[uncommitted\|staged\|branch\|a..b]` | Reduce a change without altering behaviour |
+| `/the-factory:verify` | `<spec path \| topic> [target]` | Check a change against a spec, criterion by criterion |
+| `/the-factory:risk` | `[uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
+| `/the-factory:critique` | `<document path \| topic>` | Find gaps and unverifiable criteria in a spec |
+
+A target left out means your uncommitted changes if there are any, otherwise the current branch against the default branch.
+
+## 2. Where things stand
+
+If there is a factory home, add:
+
+- its path, `mode` and `language`, and the repositories in its profile;
+- one line per topic from `.the-factory/*/STATE.md`: topic, `phase`, `next`;
+- for each topic, the command that moves it forward:
+
+| phase | next command |
+| --- | --- |
+| `spec`, `interview` | `/the-factory:spec <topic>` |
+| `plan`, `build`, `simplify`, `verify`, `report` | `/the-factory:run <topic>` |
+| `awaiting-human` | read the latest `attempts/<N>.md`, then answer in the session running `/the-factory:run <topic>` |
+| `approved` | `/the-factory:ship <topic>` |
+| `shipped` | nothing; a further change is a new topic |
+
+If there is no home, say so in one line and mention `/the-factory:init`.

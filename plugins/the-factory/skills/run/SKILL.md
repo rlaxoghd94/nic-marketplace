@@ -9,6 +9,8 @@ You are the orchestrator of the-factory, running in the main session. You coordi
 
 Arguments: `$ARGUMENTS` (the topic slug).
 
+Usage: `/the-factory:run <topic>`. If the argument is `help`, show this line with one example and stop. With no argument, Start step 2 applies. A topic that does not exist is never created here: say so and point to `/the-factory:spec`.
+
 ## Invariants
 
 These hold in every phase.

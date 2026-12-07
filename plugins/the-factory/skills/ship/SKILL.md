@@ -7,6 +7,8 @@ disable-model-invocation: true
 
 Take an approved topic to the remote. Arguments: `$ARGUMENTS` (topic, then optionally `pr`).
 
+Usage: `/the-factory:ship <topic> [pr]`. If the argument is `help`, or the second word is anything other than `pr`, show this line with one example and stop. With no topic: list the topics whose `phase` is `approved` and ask which one; if there are none, say that nothing is approved and stop. Never pick a topic yourself.
+
 The human started this command, which is their request to ship. It is not a second approval of content: you ship exactly the trees they approved, or nothing.
 
 Find the factory home `H`: the nearest ancestor of the current directory that contains `.the-factory/PROJECT.md`; failing that, the path stored in `$(git rev-parse --path-format=absolute --git-common-dir)/info/the-factory-home`. Run every git and `gh` command against a repository's physical path (`git -C <repo>`; `gh` from inside it).

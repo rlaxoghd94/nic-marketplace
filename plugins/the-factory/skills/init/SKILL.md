@@ -5,7 +5,9 @@ argument-hint: "[single|workspace] [path] [refresh]"
 disable-model-invocation: true
 ---
 
-Set up a factory home. Arguments: `$ARGUMENTS` (optional mode `single` or `workspace`, optional path, optional `refresh`). Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`.
+Set up a factory home. Arguments: `$ARGUMENTS` (optional mode `single` or `workspace`, optional path, optional `refresh`).
+
+Usage: `/the-factory:init [single|workspace] [path] [refresh]`. If the argument is `help`, or contains a word that is neither one of these keywords nor an existing folder, show this line with one example and stop. Do not guess what was meant. Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`.
 
 The **home** `H` is the folder that will hold `.the-factory/`. It is either a git repository root (`mode: single`) or a plain folder whose children are git repositories (`mode: workspace`).
 

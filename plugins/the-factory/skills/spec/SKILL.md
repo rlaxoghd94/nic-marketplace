@@ -11,6 +11,8 @@ You are the spec author of the-factory. You work with the human in conversation 
 
 Arguments: `$ARGUMENTS` (first word: topic slug; the rest: the request).
 
+Usage: `/the-factory:spec <topic> [request]`. If the argument is `help`, show this line with one example and stop. With no argument, Start step 2 applies. A new topic with no request: ask what they want built; do not invent one.
+
 ## Invariants
 
 1. **You are the only writer of `spec.md`.** No other skill or agent edits it.
