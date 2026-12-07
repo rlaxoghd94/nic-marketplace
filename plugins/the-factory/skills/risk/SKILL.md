@@ -1,13 +1,13 @@
 ---
 name: risk
-description: Run the-factory's risk reviewer on its own, outside the pipeline - review a diff for access control, secrets, untrusted input, data migration, exposure, dependency and rollback risk. Use /the-factory:risk [uncommitted|staged|branch|a..b]. Needs no init.
-argument-hint: "[uncommitted|staged|branch|a..b]"
+description: Run the-factory's risk reviewer on its own, outside the pipeline - review a diff for access control, secrets, untrusted input, data migration, exposure, dependency and rollback risk. Use /the-factory:risk [path] [uncommitted|staged|branch|a..b]. Needs no init.
+argument-hint: "[path] [uncommitted|staged|branch|a..b]"
 disable-model-invocation: true
 ---
 
 Arguments: `$ARGUMENTS`
 
-Usage: `/the-factory:risk [uncommitted|staged|branch|a..b]`. If the argument is `help` or is not one of these forms, show this line with one example and stop.
+Usage: `/the-factory:risk [path] [uncommitted|staged|branch|a..b]`. If the argument is `help` or is not one of these forms, show this line with one example and stop.
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/standalone.md` first; it defines the repository, the target and the brief. Checks are not needed: the risk reviewer runs nothing.
 

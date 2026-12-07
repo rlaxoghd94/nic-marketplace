@@ -6,9 +6,20 @@ Shared by `/the-factory:simplify`, `/the-factory:verify`, `/the-factory:risk` an
 
 If a factory home is found (the nearest ancestor with `.the-factory/PROJECT.md`, or the path in `<git-common-dir>/info/the-factory-home`), use its `language`. Otherwise answer in the language the human is writing in.
 
+## Arguments
+
+Besides what the calling skill requires (a spec or document), each remaining word is exactly one of:
+
+- a target keyword or range (see Target);
+- a path to an existing directory, which selects the repository (see Repository).
+
+A word that is neither is not guessed at: show the skill's usage line and stop. A directory is never treated as a target, and a target is never looked up as a path.
+
 ## Repository
 
-The repository is the one containing the current directory: `git rev-parse --show-toplevel`. Use its physical path (`pwd -P`). If the current directory is not inside a repository, tell the human to run the command from inside one, and stop.
+The repository is the one containing the directory given as an argument, or, when none is given, the current directory: `git -C <dir> rev-parse --show-toplevel`. The directory may be a worktree; then that worktree is the working copy to look at, with its own uncommitted changes and its own branch. Use the physical path (`cd <dir> && pwd -P`) as `Work dir`, and run every git command for the target as `git -C <Work dir> ...`.
+
+If neither the argument nor the current directory is inside a repository, tell the human to give a repository path or run the command from inside one, and stop.
 
 ## Target
 

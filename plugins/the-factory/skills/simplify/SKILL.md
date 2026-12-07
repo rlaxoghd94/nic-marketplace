@@ -1,13 +1,13 @@
 ---
 name: simplify
-description: Run the-factory's simplifier on its own, outside the pipeline - reduce your uncommitted changes, staged changes, or a branch's diff without changing behaviour. Use /the-factory:simplify [uncommitted|staged|branch|a..b]. Needs no init.
-argument-hint: "[uncommitted|staged|branch|a..b]"
+description: Run the-factory's simplifier on its own, outside the pipeline - reduce your uncommitted changes, staged changes, or a branch's diff without changing behaviour. Use /the-factory:simplify [path] [uncommitted|staged|branch|a..b]. Needs no init.
+argument-hint: "[path] [uncommitted|staged|branch|a..b]"
 disable-model-invocation: true
 ---
 
 Arguments: `$ARGUMENTS`
 
-Usage: `/the-factory:simplify [uncommitted|staged|branch|a..b]`. If the argument is `help` or is not one of these forms, show this line with one example and stop.
+Usage: `/the-factory:simplify [path] [uncommitted|staged|branch|a..b]`. If the argument is `help` or is not one of these forms, show this line with one example and stop.
 
 Read `${CLAUDE_PLUGIN_ROOT}/reference/standalone.md` first; it defines the repository, the target, the checks and the brief.
 
