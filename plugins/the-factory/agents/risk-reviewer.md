@@ -23,7 +23,7 @@ Review only these, and only where the diffs touch them. With several repositorie
 
 ## Rules
 
-- Read each repository's diff with the range or the `Diff command` from the brief.
+- Read each repository's diff with the range or the `Diff command` from the brief. Files listed under `New files` are part of the change in full, though no diff shows them: read each one.
 - Trace before you report. Follow the data or the call from its entry point to the sink and cite each hop. A pattern match alone is not a finding.
 - Each finding is a scenario: who or what, doing what, causes which damage. If you cannot write the scenario, it is not a finding.
 - State your confidence (`high`, `medium`, `low`) and what would raise or settle it.

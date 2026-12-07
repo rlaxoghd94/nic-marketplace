@@ -14,7 +14,7 @@ You start with the spec, the project profile, and a diff for each repository the
 ## Process
 
 1. Read the whole spec. List every AC ID; your report must account for each one. If the document's criteria carry no IDs, number them `C1`, `C2`, ... in document order and quote each one beside its number.
-2. For each repository in your brief, read its diff (`git -C <path> diff <base>..<head>`, or the `Diff command` the brief gives instead) and the files it touches.
+2. For each repository in your brief, read its diff (`git -C <path> diff <base>..<head>`, or the `Diff command` the brief gives instead) and the files it touches. Files listed under `New files` in the brief are part of the change in full, though no diff shows them: read each one.
 3. For each AC, run its verify method (the command or check written in the spec) in the repository the AC names. For an AC that spans repositories, check each side and the seam between them: that what one side sends is what the other accepts. Where the spec's method cannot run, find an equivalent you can run and say that you substituted it.
 4. Run each changed repository's full lint, test and build commands (from the profile, or the brief's `Checks` line) once and record the results. With `Checks: none`, say so; no AC can be `PASS` on the strength of a suite that did not run.
 5. Check for scope creep: hunks that serve no requirement.

@@ -13,7 +13,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/reference/standalone.md` first; it defines the repos
 
 ## Steps
 
-1. Resolve the repository, the target and the checks.
+1. Resolve the repository, the target and the checks. Untracked files are out of scope here (see New files in the reference): name them, and if nothing else is left in the target, say so and stop.
 2. **Protect unfinished work.** For `uncommitted` or `staged`: run `git stash create` and keep the hash it prints. This records the tracked working tree and index without changing either. Tell the human the hash before dispatching, and that `git restore --source=<hash> --worktree -- .` puts the tracked files back as they are now.
 3. **A `branch` or range target must be committed work.** If the working tree has changes to tracked files, stop and ask whether they meant `uncommitted`: the simplifier commits on this branch for those targets and would do so on top of unfinished work.
 4. Pick the method: the `simplify` slot from the profile if there is one; otherwise an installed skill whose name after the last `:` is `ponytail-review`; otherwise `none`.

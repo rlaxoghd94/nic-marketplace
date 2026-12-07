@@ -42,7 +42,7 @@ Four of the agents are also useful outside the pipeline. These commands need no 
 | `/the-factory:risk [uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
 | `/the-factory:critique <document path \| topic>` | Find gaps and unverifiable criteria in a spec |
 
-With no target they look at your uncommitted changes if there are any, otherwise at the current branch against the default branch. Untracked files are left out until you `git add` them.
+With no target they look at your uncommitted changes if there are any, otherwise at the current branch against the default branch. Nothing has to be staged or committed: new, untracked files count as part of your uncommitted changes. Only `simplify` leaves untracked files out until you `git add` them, because it cannot snapshot them.
 
 On uncommitted or staged work, `simplify` first records a snapshot with `git stash create` and tells you the hash; it then edits the working tree without committing or staging, so `git diff` shows exactly what it did and `git restore --source=<hash> --worktree -- .` undoes it. A result from these commands is not a factory approval.
 

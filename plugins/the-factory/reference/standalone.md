@@ -16,15 +16,19 @@ A target names the change to look at. Resolve it from the argument:
 
 | Argument | Meaning | Diff command |
 | --- | --- | --- |
-| `uncommitted` | everything not yet committed, staged or not | `git diff HEAD` |
+| `uncommitted` | everything not yet committed: staged, unstaged, and new files git does not track yet | `git diff HEAD`, plus the new files |
 | `staged` | what is in the index | `git diff --cached` |
 | `branch` | commits on this branch since it left the default branch | `git diff $(git merge-base HEAD <default-branch>)..HEAD` |
 | `<a>..<b>` | an explicit range | `git diff <a>..<b>` |
-| none | `uncommitted` if `git status --porcelain` shows changes to tracked files, otherwise `branch` | |
+| none | `uncommitted` if `git status --porcelain` shows anything, otherwise `branch` | |
 
 Find `<default-branch>` from the profile if there is one, otherwise from `git symbolic-ref refs/remotes/origin/HEAD`, otherwise ask.
 
-If the diff is empty, say so and stop. Untracked files are never part of a target; if `git ls-files --others --exclude-standard` lists any, name them and say that `git add` brings them in.
+**New files.** `git diff HEAD` does not show files git is not tracking, and a change is often mostly new files. For an `uncommitted` target, list them with `git ls-files --others --exclude-standard` and pass them in the brief as `New files:`. They are part of the change in full. Nothing has to be staged or committed for a standalone run, and you never ask the human to stage anything so that an agent can see it.
+
+The one exception is `/the-factory:simplify`, which edits files: untracked files cannot be covered by its snapshot, so it leaves them out, names them, and says that `git add` brings them in.
+
+The target is empty only when the diff is empty and there are no new files. Then say so and stop.
 
 ## Checks
 
@@ -43,6 +47,7 @@ Standalone run. No Work file: reply with the full result.
 Language: <en|ko>
 Repo: <name>    Work dir: <physical path>
 Target: <uncommitted | staged | range a..b>    Diff command: <command>
+New files: <paths, for an uncommitted target; omit if none>
 Project profile: <path>        (or)        Checks: <...>
 ```
 
