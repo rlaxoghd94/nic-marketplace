@@ -3,7 +3,7 @@ name: implementer
 description: Builder for the-factory. Dispatched with one task from the planner's assignment table to implement it inside the files that task owns, run the project's checks, and commit locally. Several may run in parallel, each in its own worktree. Does not plan, review, or touch files outside its task.
 tools: Read, Edit, Write, Grep, Glob, Bash
 model: sonnet
-effort: medium
+effort: high
 autoCompactWindow: 150000
 color: green
 ---

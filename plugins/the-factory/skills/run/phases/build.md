@@ -6,8 +6,8 @@ Goal of these phases: the spec implemented on one local topic branch per reposit
 
 ## 1. Plan (`phase: plan`)
 
-- **Scale S**: write one row yourself: `T1`, the repository, all requirement IDs, `implementer`, `sonnet/medium`, owns = the files the explorer identified, `parallel: no`.
-- **Scale M or L**: dispatch the planner. Copy its Tasks table into `STATE.md` unchanged, then check it: every AC is covered, every task names exactly one repository, and no two `parallel: yes` tasks in the same repository own the same file. If the check fails, send it back once with the specific defect.
+- **Scale S**: write one row yourself: `T1`, the repository, all requirement IDs, `implementer`, `sonnet/high`, owns = the files the explorer identified, `parallel: no`.
+- **Scale M or L**: dispatch the planner (at scale L with `model: fable` and `effort: high`; at M its own default). Copy its Tasks table into `STATE.md` unchanged, then check it: every AC is covered, every task names exactly one repository, and no two `parallel: yes` tasks in the same repository own the same file. If the check fails, send it back once with the specific defect.
 - `SPEC-GAP` from the planner: set `phase: interview`, list the gaps in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>` to settle them, and stop.
 - **Re-plan** (after feedback, a spec change or a merge conflict): give the planner the current table and the cause. Merged tasks keep their IDs and stay `done`; replaced tasks become `retired`.
 

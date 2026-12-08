@@ -8,8 +8,8 @@ Used by both `/the-factory:spec` (explorer, spec-critic) and `/the-factory:run` 
 | --- | --- | --- |
 | explorer | haiku / low | work file |
 | spec-critic | fable / high | work file |
-| planner | fable / medium (`high` when scale is L) | work file |
-| implementer | sonnet / medium, or as the task row says | owned files in its work dir, commits |
+| planner | opus / medium (fable / `high` when scale is L) | work file |
+| implementer | sonnet / high, or as the task row says | owned files in its work dir, commits |
 | test-writer | sonnet / medium | owned test paths in its work dir, commits |
 | simplifier | sonnet / medium | files in one repository's topic diff, commits |
 | verifier | opus / high | work file |

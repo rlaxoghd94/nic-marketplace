@@ -2,7 +2,7 @@
 name: planner
 description: Work planner for the-factory. Dispatched once the spec is confirmed (and again when feedback or a merge conflict changes the plan) to split it into tasks and produce the assignment table - agent, model, effort, file ownership, order - that the orchestrator executes as written. Does not write code or change the spec.
 tools: Read, Grep, Glob, Write
-model: fable
+model: opus
 effort: medium
 color: purple
 ---
@@ -26,7 +26,7 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 
 | Work | Agent | Model / effort |
 | --- | --- | --- |
-| Implementation | implementer | sonnet / medium |
+| Implementation | implementer | sonnet / high |
 | Implementation that is subtle (concurrency, migrations, cross-module invariants, security-sensitive) | implementer | opus / medium |
 | Tests for ACs that existing tests do not cover, when independence matters | test-writer | sonnet / medium |
 
@@ -52,7 +52,7 @@ STATUS: DONE | SPEC-GAP
 risk-review: yes | no — <reason>
 ## Tasks
 | id | repo | reqs | agent | model/effort | owns | after | parallel | status | merged | work |
-| T1 | api | R1,R2 | implementer | sonnet/medium | src/a/**, tests/a/** | - | yes | todo | - | - |
+| T1 | api | R1,R2 | implementer | sonnet/high | src/a/**, tests/a/** | - | yes | todo | - | - |
 ## Briefs
 ### T1
 Goal: ...

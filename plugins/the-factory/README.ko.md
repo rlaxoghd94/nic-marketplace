@@ -27,7 +27,7 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 | 명령 | 하는 일 |
 | --- | --- |
 | `/the-factory:init [single\|workspace] [경로]` | 홈마다 한 번. 영어/한국어 선택, 저장소별 명령 탐지, 게이트에 저장소 등록, 연동 확인 |
-| `/the-factory:spec <주제> [요청]` | 사람과 대화하며 spec 작성·수정. fable / high로 고정 |
+| `/the-factory:spec <주제> [요청]` | 사람과 대화하며 spec 작성·수정. 세션의 모델과 추론 수준을 그대로 사용 |
 | `/the-factory:run <주제>` | 확정된 spec으로 계획·구현·검증, 또는 기록된 상태에서 재개 |
 | `/the-factory:ship <주제> [pr]` | 승인 후 변경된 저장소마다 커밋과 push, 선택적으로 저장소별 PR 생성 |
 
@@ -67,8 +67,8 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | --- | --- | --- | --- |
 | explorer | 근거가 달린 저장소 사실 조사 | 작업 파일 | haiku / low |
 | spec-critic | spec의 구멍과 검증 불가능한 기준 지적 | 작업 파일 | fable / high |
-| planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | fable / medium |
-| implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현 | 소유 파일 | sonnet / medium |
+| planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | opus / medium, scale L은 fable / high |
+| implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현 | 소유 파일 | sonnet / high |
 | test-writer | 코드가 아니라 spec에서 테스트 작성 | 소유 테스트 경로 | sonnet / medium |
 | simplifier | 동작은 그대로 두고 diff 축소 | 주제 diff | sonnet / medium |
 | verifier | 인수 기준을 실행해 항목별 판정 | 작업 파일 | opus / high |

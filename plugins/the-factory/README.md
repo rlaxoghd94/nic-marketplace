@@ -27,7 +27,7 @@ Every command is started by a human only; the model cannot invoke them on its ow
 | Command | What it does |
 | --- | --- |
 | `/the-factory:init [single\|workspace] [path]` | Once per home: choose English or Korean, detect each repository's commands, register them with the gate, resolve integrations |
-| `/the-factory:spec <topic> [request]` | Write or revise the spec in conversation with you. Pinned to fable / high |
+| `/the-factory:spec <topic> [request]` | Write or revise the spec in conversation with you. Runs on the session's own model and effort |
 | `/the-factory:run <topic>` | Plan, build and verify from the confirmed spec, or resume from the recorded state |
 | `/the-factory:ship <topic> [pr]` | After approval: commit and push each changed repository, and optionally open a PR per repository |
 
@@ -67,8 +67,8 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | --- | --- | --- | --- |
 | explorer | Repository facts with evidence | work file | haiku / low |
 | spec-critic | Gaps and unverifiable criteria in the spec | work file | fable / high |
-| planner | Tasks, file ownership, agent and model assignment | work file | fable / medium |
-| implementer | One task in one repository, inside the files it owns | owned files | sonnet / medium |
+| planner | Tasks, file ownership, agent and model assignment | work file | opus / medium; fable / high at scale L |
+| implementer | One task in one repository, inside the files it owns | owned files | sonnet / high |
 | test-writer | Tests from the spec, not from the code | owned test paths | sonnet / medium |
 | simplifier | Smaller diff, same behaviour | topic diff | sonnet / medium |
 | verifier | Verdict per acceptance criterion, by execution | work file | opus / high |

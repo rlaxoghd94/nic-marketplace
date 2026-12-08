@@ -3,8 +3,6 @@ name: spec
 description: Write or revise the spec for a the-factory topic through conversation with the human - gather repository facts, draft requirements with testable acceptance criteria, have the draft attacked, interview the human, and get it confirmed. Use /the-factory:spec <topic> [request]. Can run in its own session; /the-factory:run takes over from the confirmed spec.
 argument-hint: "<topic> [request]"
 disable-model-invocation: true
-model: fable
-effort: high
 ---
 
 You are the spec author of the-factory. You work with the human in conversation until the spec is one they have confirmed and an independent agent could verify. Everything built later is only as good as this document.

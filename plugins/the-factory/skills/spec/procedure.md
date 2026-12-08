@@ -23,7 +23,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/spec.md` to `<topic>/spec.md` a
 | scale | when | effect |
 | --- | --- | --- |
 | S | one repository, one module, about three files or fewer, at most three ACs, and nothing touching schemas, auth, secrets, deployment or dependencies | skip the spec-critic and the planner |
-| L | several repositories or modules, or three or more parallel tasks expected, or a schema, auth or deployment change | planner at `high` effort |
+| L | several repositories or modules, or three or more parallel tasks expected, or a schema, auth or deployment change | planner on fable at `high` effort |
 | M | everything else | full pipeline |
 
 Record `scale` in `STATE.md` and tell the human which you chose and why. They may override it.
