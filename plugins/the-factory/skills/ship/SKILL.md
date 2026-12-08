@@ -35,7 +35,7 @@ Show all messages to the human together and apply their edits before committing.
 
 With more than one repository, tell the human the order you will push in (the order of the Repos table) and let them change it; a consumer usually goes after the thing it depends on.
 
-For each repository: `git push -u origin <branch>`. The gate asks the human to confirm each one. If they decline one, stop there: later repositories are not pushed, and you report exactly which were pushed and which were not.
+For each repository: `git push -u origin <branch>`. The gate refuses the push unless the branch's tree is the approved one, and otherwise asks the human to confirm each one. A refusal is not something to work around: report it and stop. If they decline one, stop there: later repositories are not pushed, and you report exactly which were pushed and which were not.
 
 Never force-push, never push to a default branch, never push any other branch.
 

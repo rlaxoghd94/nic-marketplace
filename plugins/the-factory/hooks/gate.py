@@ -5,6 +5,10 @@
    human decision. Main session -> permission prompt ("ask"); bypassPermissions
    mode -> deny, because a prompt is not guaranteed there; any subagent, and any
    the-factory agent running as its own session (a herdr pane), -> deny.
+   A push or pull request from a topic's branch is checked against the record
+   first: unless that topic is `approved` and the branch's tree is the tree the
+   human approved, it is denied in every mode. Task branches and force pushes
+   of a topic branch are always denied.
 2. Write boundaries for the-factory subagents: inside `.the-factory/` they may
    write only under a `work/` directory, and the read-only roles may not write
    anywhere else.
@@ -63,6 +67,62 @@ def factory_root(cwd):
     return None
 
 
+GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)")
+FORCE = re.compile(r"\s(--force\b|--force-with-lease\b|-f\b|\+\S)")
+
+
+def git(repo, *args):
+    out = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=5)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def topic_rows(home):
+    """Yield (topic, phase, branch, approved_tree) for every Repos row of every topic."""
+    base = os.path.join(home, ".the-factory")
+    for topic in sorted(os.listdir(base)):
+        state = os.path.join(base, topic, "STATE.md")
+        if not os.path.isfile(state):
+            continue
+        phase, in_repos = "", False
+        for line in open(state, encoding="utf-8", errors="replace"):
+            line = line.strip()
+            if line.startswith("phase:"):
+                phase = line.split(":", 1)[1].strip()
+            elif line.startswith("## "):
+                in_repos = line == "## Repos"
+            elif in_repos and line.startswith("|"):
+                cells = [c.strip() for c in line.strip("|").split("|")]
+                if len(cells) >= 4 and cells[1] not in ("branch", "") and not set(cells[1]) <= set("-: "):
+                    yield topic, phase, cells[1], cells[3]
+
+
+def approval_problem(home, command, cwd):
+    """None if this command does not concern a topic branch or the approval holds; else the reason to deny."""
+    match = GIT_DIR_ARG.search(command)
+    repo = match.group(1).strip("\"'") if match else (cwd or ".")
+    current = git(repo, "branch", "--show-current")
+    rows = list(topic_rows(home))
+    branches = {row[2] for row in rows}
+    words = set(re.split(r"[\s:\"'+]+", command))
+    for branch in branches:
+        if any(name.startswith(branch + "--") for name in words | {current}):
+            return "task branches of topic branch %s are never pushed" % branch
+    concerned = {b for b in branches if b == current or b in words}
+    for branch in sorted(concerned):
+        if GIT_PUSH.search(command) and FORCE.search(command):
+            return "a topic branch (%s) is never force-pushed" % branch
+        tree = git(repo, "rev-parse", branch + "^{tree}")
+        if not tree:
+            return "cannot read the tree of %s in %s" % (branch, repo)
+        mine = [(t, phase, approved) for t, phase, b, approved in rows if b == branch]
+        if not any(phase == "approved" and approved == tree for _, phase, approved in mine):
+            topic = mine[0][0]
+            return ("%s belongs to topic '%s', and its current content is not what a human approved "
+                    "(phase %s). Run /the-factory:run %s and approve the result first"
+                    % (branch, topic, mine[0][1] or "unknown", topic))
+    return None
+
+
 def remote_action(command):
     if GIT_PUSH.search(command):
         return "git push"
@@ -90,6 +150,11 @@ def main():
             return
         if in_subagent or role:  # a role also covers an agent running as its own session in a herdr pane
             decide("deny", "the-factory: agents never touch the remote (%s). Report back instead." % action)
+        home = factory_root(data.get("cwd"))
+        if home and (action == "git push" or action.startswith("gh pr")):
+            problem = approval_problem(home, tool_input.get("command") or "", data.get("cwd"))
+            if problem:
+                decide("deny", "the-factory: %s refused: %s." % (action, problem))
         if data.get("permission_mode") == "bypassPermissions":
             decide("deny", "the-factory: %s needs a human decision, and bypassPermissions mode cannot "
                            "guarantee a prompt. Switch permission mode or run it yourself." % action)
