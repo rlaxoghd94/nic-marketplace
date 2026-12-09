@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from string import Template
@@ -14,6 +15,7 @@ from string import Template
 import yaml
 
 from detail import verify_detail
+from facts import check_facts
 from preflight import git
 from project import SETS, check_id, describe, load_project
 from validate import TITLES, load_diagram
@@ -167,7 +169,7 @@ def preview(repo, stage, run, include_erd=False):
         out = Path(work) / "out"
         out.mkdir()
         for rel, path in entries.items():
-            if rel == "project.yml":
+            if rel in {"project.yml", "facts.yml"}:
                 continue
             parts = Path(rel).parts
             stem, suffix = path.stem, path.suffix
@@ -225,6 +227,8 @@ def preview(repo, stage, run, include_erd=False):
             if len(sequence_targets[app]) > 5:
                 raise ValueError(f"{app}: sequence 대상은 최대 5개입니다.")
         shutil.copyfile(entries["project.yml"], out / "project.yml")
+        if "facts.yml" in entries:
+            shutil.copyfile(entries["facts.yml"], out / "facts.yml")
         models = {rel: load_diagram(entries[rel], kind, repo) for rel, (_, kind) in sources.items()}
         details = {app: [] for app in apps}
         for rel, (app, kind) in sources.items():
@@ -314,7 +318,8 @@ def preview(repo, stage, run, include_erd=False):
                 intro=f"앱 {len(apps)}개 · 공통 모듈 {module_count - len(apps)}개",
                 nav_title="앱 목록",
                 items=links,
-                resource=link("project.yml", "모듈과 분류 근거"),
+                resource=link("project.yml", "모듈과 분류 근거")
+                + (" · " + link("facts.yml", "의존 관계 추출 기록") if "facts.yml" in entries else ""),
                 body=grid(figure for _, figure in repo_cards),
                 inventory=inventory,
             )
@@ -360,7 +365,7 @@ def prior_files(root):
             or ".." in p.parts
             or str(p) != name
             or not (
-                name == "project.yml"
+                name in {"project.yml", "facts.yml"}
                 or re.fullmatch(
                     r"module-dependency(?:-[a-z0-9-]+)?\.(d2|svg|png|md)", name
                 )
@@ -469,8 +474,11 @@ def main():
             raise ValueError(
                 "작업 대상 또는 HEAD가 바뀌었습니다. preflight부터 다시 실행하세요."
             )
+        if args.action != "publish":
+            project = load_project(repo, stage)
+            print("\n".join(check_facts(repo, stage, project)), file=sys.stderr)
         if args.action == "classify":
-            print(describe(load_project(repo, stage)))
+            print(describe(project))
         elif args.action == "preview":
             preview(repo, stage, run, args.include_erd)
         else:

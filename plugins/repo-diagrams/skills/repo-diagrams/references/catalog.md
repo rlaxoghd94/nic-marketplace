@@ -31,6 +31,33 @@ dependencies:
 
 module-dependency의 노드 ID 집합과 방향 있는 의존 관계는 이 인벤토리와 일치해야 한다. 분할할 때는 전체 그림의 합집합을 검사한다. 앱·공통·외부의 구분은 노드 라벨에 표시한다. 이 그림의 화살표는 일관되게 **사용하는 쪽 → 의존하는 쪽**이다. data-flow에서는 **데이터 생산자 → 소비자**로 읽는다. 호출·데이터 전달 방향을 섞지 않는다.
 
+모듈의 패키지 이름이 ID나 디렉터리 이름과 다르면 `names: ["@shop/money"]`처럼 모듈에 적는다. 다른 모듈의 매니페스트에 이 이름이 있는데 의존 관계가 없으면 경고가 나온다.
+
+## 의존 관계 추출 기록
+
+STAGE/facts.yml에는 모듈 의존 관계를 어떻게 뽑았는지와 그 결과를 적는다. project.yml과 함께 게시되어 다음 실행에서 같은 방법을 다시 쓴다.
+
+```yaml
+extraction:
+  - id: workspace-list
+    method: builtin            # builtin | tool | script | manual
+    command: "pnpm list -r --depth 0 --json"
+    covers: [billing, money]   # 이 방법으로 나가는 의존을 조사한 모듈
+    note: 출력의 dependencies 중 workspace 링크만 사용
+edges:
+  - from: billing
+    to: money
+    by: workspace-list
+  - from: billing
+    to: test-kit
+    by: workspace-list
+    omit: devDependencies에만 있는 테스트 전용 의존
+```
+
+- command에는 실제로 실행한 전체 명령을 적는다. script는 스크립트 실행 명령과 함께 note에 파싱한 파일과 규칙을 적는다. manual은 command 없이 note에 읽은 파일을 적는다.
+- edges에는 추출 결과에서 저장소 안의 모듈 또는 external로 향하는 관계를 **빠짐없이** 옮긴다. omit이 없는 간선은 모두 project.yml의 dependencies에 있어야 하고, omit이 있는 간선은 dependencies에 없어야 한다.
+- dependencies에는 있지만 edges에 없는 관계는 수동 확인으로 집계된다.
+
 ## 고정 세트
 
 | 대상 | 종류 | 방향 | 포함 기준 |
@@ -51,7 +78,7 @@ sequence는 문서·통합 테스트와 실제 진입점을 대조해 핵심 업
 
 ## 파일명과 재실행
 
-- 저장소 수준은 `docs/diagrams/project.yml`과 `module-dependency.{d2,svg,png,md}`. 앱은 `docs/diagrams/<앱 ID>/` 아래에 둔다.
+- 저장소 수준은 `docs/diagrams/project.yml`, `facts.yml`과 `module-dependency.{d2,svg,png,md}`. 앱은 `docs/diagrams/<앱 ID>/` 아래에 둔다.
 - 단일 그림은 `<종류>/<종류>`. 여러 대상이 있는 종류는 대상별 kebab-case ID를 쓴다. HTTP는 method + route, UI는 라우트/페이지 심볼, 이벤트는 실제 이벤트/핸들러 ID를 사용한다. 예를 들어 POST /orders는 `sequence/post-orders.d2`다. 한국어 표시명과 파일 ID는 독립적이다.
 - 공백·슬래시·밑줄은 하이픈으로 정규화하고 영문 대문자는 소문자로 쓴다. 이름이 충돌하면 안정적인 모듈·경로 식별자를 포함한다. 탐색 순번, 한글 표시명의 임의 번역, 생성 시각을 ID로 쓰지 않는다. 처음 한 번 정한 이름은 기존 원본과 근거를 대조해 그대로 사용한다.
 - 분할 시 `<기본 이름>-<하위 영역 slug>`를 사용한다. sequence를 분할한 경우 각 D2에 주석 한 줄 `# target: post-orders`처럼 원래 대상 ID를 넣는다. 분할한 여러 장은 상위 5개 중 한 대상으로 센다. 기존 단일 그림에 README 참조가 있으면 해당 이름에 근거가 있는 개요를 유지한다. 다른 페이지나 엔드포인트가 사라져도 남아 있는 파일명을 바꾸지 않는다.

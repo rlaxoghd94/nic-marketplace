@@ -1,0 +1,13 @@
+extraction:
+- id: npm-workspaces
+  method: script
+  command: python3 read_workspace_dependencies.py
+  covers: [storefront, catalog-api, catalog]
+  note: 각 package.json의 dependencies에서 워크스페이스 멤버 이름만 골랐습니다.
+edges:
+- from: storefront
+  to: catalog
+  by: npm-workspaces
+- from: catalog-api
+  to: catalog
+  by: npm-workspaces

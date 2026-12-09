@@ -74,6 +74,8 @@ class WorkflowTest(unittest.TestCase):
 
     def expected_files(self, stage, project):
         expected = {Path("project.yml"), Path("index.html")}
+        if (stage / "facts.yml").is_file():
+            expected.add(Path("facts.yml"))
         for module in project["modules"]:
             if module["role"] == "app":
                 expected.update(Path(module["id"]) / name for name in ("index.html", "version.txt"))
