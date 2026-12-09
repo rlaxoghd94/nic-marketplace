@@ -49,6 +49,15 @@ def bounds(a, b):
     return Rect(min(a[0], b[0]), min(a[1], b[1]), abs(b[0] - a[0]), abs(b[1] - a[1]))
 
 
+def uml_member(row):
+    name, value = row["id"], row["label"]
+    if name.endswith("()") and value.startswith("async ("):
+        return "async " + name[:-2] + value[6:]
+    if name.endswith("()") and value.startswith("("):
+        return name[:-2] + value
+    return f"{name}: {value}"
+
+
 @dataclass
 class Scene:
     frames: list = field(default_factory=list)
@@ -81,6 +90,7 @@ class Layout:
         self.track = theme["track"]
         self.lh = theme["line_height"]
         self.scene = Scene()
+        self.label_width = theme["class_label_width"] if model["kind"] == "class" else theme["label_width"]
         self.nodes = {n["id"]: n for n in model.get("nodes", [])}
         self.edges = model.get("edges", [])
         self.anchors = {}
@@ -99,7 +109,7 @@ class Layout:
         for paragraph in str(text).split("\n"):
             line = ""
             for char in paragraph:
-                if line and self.width(line + char, style) > self.theme["label_width"]:
+                if line and self.width(line + char, style) > self.label_width:
                     prefix, space, suffix = (line + char).rpartition(" ")
                     if space:
                         result.append(prefix.rstrip())
@@ -138,6 +148,8 @@ class Layout:
             if match:
                 title, app_type, other = match.groups()
                 role = app_type or other
+        elif kind == "class":
+            detail = ""  # Member and type evidence is listed in the companion Markdown.
         else:
             detail = detail.rsplit("/", 1)[-1]
         return role, title, detail
@@ -174,7 +186,11 @@ class Layout:
     def node_size(self, node):
         w, h = self.header_size(node)
         rows = node.get("rows", [])
-        if rows:
+        if rows and node.get("shape") == "class":
+            sizes = [self.extent(uml_member(row), "caption") for row in rows]
+            w = max(w, max(width for width, _ in sizes) + 2 * self.pad)
+            h += sum(height + self.theme["inline_gap"] for _, height in sizes)
+        elif rows:
             key_w = max(self.extent(r["id"], "caption")[0] for r in rows)
             val_w = max(self.extent(r["label"], "detail")[0] for r in rows)
             w = max(w, key_w + val_w + 3 * self.pad)
@@ -212,6 +228,18 @@ class Layout:
         height = self.header_size(node)[1]
         self.card_header(node, Rect(x, y, w, height))
         y += height
+        if node.get("shape") == "class":
+            for methods in (False, True):
+                rows = [r for r in node["rows"] if r["id"].endswith("()") == methods]
+                if rows:
+                    self.scene.lines.append(([(x, y), (rect.right, y)], "border", False))
+                for row in rows:
+                    text = uml_member(row)
+                    height = self.extent(text, "caption")[1] + self.theme["inline_gap"]
+                    self.ports[key, row["id"]] = Rect(x, y, w, height)
+                    self.label(text, Rect(x + self.pad, y, 0, height), "caption", "start")
+                    y += height
+            return
         for row in node.get("rows", []):
             height = self.row_height(row)
             self.scene.lines.append(([(x, y), (rect.right, y)], "border", False))
@@ -223,7 +251,13 @@ class Layout:
             y += height
 
     def layered(self, horizontal, tree=False):
-        layers = graph_layers(self.nodes, self.edges, expand_cycles=not tree)
+        ranks_from = self.edges
+        if self.model["kind"] == "class":
+            ranks_from = [
+                {"src": e["dst"], "dst": e["src"]} if e["label"] in {"extends", "implements"} else e
+                for e in self.edges
+            ]
+        layers = graph_layers(self.nodes, ranks_from, expand_cycles=not tree)
         axis = 0 if horizontal else 1
         ranks = {key: i for i, level in enumerate(layers) for key in level}
         gaps = [self.gap] * len(layers)
@@ -788,7 +822,10 @@ class Layout:
             location = label_space(segments) if label else None
             if label and location is None:
                 continue
-            self.scene.lines.append((pts, "edge", True))
+            relation = "edge"
+            if self.model["kind"] == "class" and label in {"extends", "implements", "depends on"}:
+                relation = label
+            self.scene.lines.append((pts, relation, True))
             self.routes.extend(segments)
             if label:
                 self.label(label, location, "caption")

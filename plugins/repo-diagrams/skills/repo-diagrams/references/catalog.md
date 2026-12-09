@@ -38,12 +38,12 @@ module-dependency의 노드 ID 집합과 방향 있는 의존 관계는 이 인�
 | 저장소 | module-dependency | LR | 모듈, 공통모듈, 근거가 있는 외부 시스템 |
 | app | route-map / component-tree | TD | 라우트·페이지 / 페이지별 주요 컴포넌트 |
 | app | state-flow | LR | store에서 화면으로 전파되는 상태와 API 호출 |
-| app / webapi / worker | component | TD | 업무 레이어와 의존 관계 |
+| app / webapi / worker | component | TD | 실제 레이어, 팩터리·DI 선택 조건과 구체 구현체 |
 | app / webapi / worker | sequence | 선언 순서 | 핵심 사용자 흐름 / 엔드포인트 / 이벤트 처리 중 최대 5개 |
 | app / worker | state-machine | LR | 복잡한 UI 상태가 있을 때 / 이벤트 상태와 실패·재시도 전이 |
 | app / webapi / worker | deployment | TD | IaC, Dockerfile, k8s, CI/CD에 명시된 배포 단위 |
-| webapi / worker | class | TD | 도메인 모델과 핵심 인터페이스 |
-| webapi / worker | erd | LR | 확인한 DB 스키마와 키·참조. worker는 DB를 쓸 때 |
+| webapi / worker | class | TD | 도메인 모델, 계약·구현체 계보와 핵심 메서드 시그니처 |
+| webapi / worker | erd | LR | 명시적으로 요청한 경우에만 근거가 있는 테이블과 키·참조 |
 | webapi / worker | data-flow | LR | 외부 서비스·스트림·큐 경계. worker는 retry·DLQ·멱등성 처리 포함 |
 | worker | timing | 시간축 | 타임아웃·재시도 간격·폴링 주기 중 근거 있는 값 |
 

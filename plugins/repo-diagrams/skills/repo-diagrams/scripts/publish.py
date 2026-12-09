@@ -13,6 +13,7 @@ from string import Template
 
 import yaml
 
+from detail import verify_detail
 from preflight import git
 from project import SETS, check_id, describe, load_project
 from validate import TITLES, load_diagram
@@ -72,9 +73,9 @@ def page(title, *, context, intro, nav_title, items, body, resource="", inventor
     )
 
 
-def card(rel, kind, name, *, size=None, reason=None):
+def card(rel, kind, name, *, size=None, reason=None, title=None):
     base = Path(rel).with_suffix("")
-    title = TITLES[kind] if name == kind else f"{TITLES[kind]} · {name}"
+    title = title or (TITLES[kind] if name == kind else f"{TITLES[kind]} · {name}")
     anchor = f"{kind}--{name}"
     item = f"<li>{link('#' + anchor, title)}</li>"
     if reason:
@@ -93,6 +94,14 @@ def card(rel, kind, name, *, size=None, reason=None):
         f'role="region" aria-label="{label} 확대 보기"><a href="{img}"><img src="{img}" '
         f'alt="{label}" width="{width}" height="{height}"></a></div></figure>'
     )
+
+
+def grid(figures):
+    return '<div class="diagram-grid">' + "".join(figures) + "</div>"
+
+
+def app_section(kind):
+    return "구현 상세" if kind in {"class", "component", "erd", "timing"} else "구조와 흐름"
 
 
 def element_notes(model):
@@ -125,7 +134,7 @@ def notes(model, extra):
     return "\n".join(rows) + "\n"
 
 
-def preview(repo, stage, run):
+def preview(repo, stage, run, include_erd=False):
     from render import render_diagram
 
     project = load_project(repo, stage)
@@ -134,7 +143,7 @@ def preview(repo, stage, run):
     entries = inputs(stage)
     sources = {}
     omitted = {}
-    app_cards = {app: [] for app in apps}
+    app_cards = {app: {"구조와 흐름": [], "구현 상세": []} for app in apps}
     repo_cards = []
     graph_nodes, graph_edges = set(), set()
     represented = set()
@@ -171,6 +180,8 @@ def preview(repo, stage, run):
                 app, kind = parts[:2]
             else:
                 raise ValueError(f"유형별 고정 세트에 없는 경로: {rel}")
+            if kind == "erd" and not include_erd and suffix in {".d2", ".md"}:
+                continue
             expected = ".yaml" if kind == "timing" else ".d2"
             if suffix == ".md":
                 if path.with_suffix(expected).is_file():
@@ -186,6 +197,10 @@ def preview(repo, stage, run):
                 represented.add((app, kind))
             else:
                 raise ValueError(f"허용하지 않은 확장자: {rel}")
+        if not include_erd:
+            for app, kind in allowed:
+                if kind == "erd":
+                    omitted[app, kind] = "ERD는 명시적으로 요청한 경우에 생성합니다."
         if represented & omitted.keys():
             raise ValueError("같은 종류 전체를 생성하면서 동시에 생략할 수 없습니다.")
         missing = allowed - represented - omitted.keys()
@@ -210,10 +225,17 @@ def preview(repo, stage, run):
             if len(sequence_targets[app]) > 5:
                 raise ValueError(f"{app}: sequence 대상은 최대 5개입니다.")
         shutil.copyfile(entries["project.yml"], out / "project.yml")
+        models = {rel: load_diagram(entries[rel], kind, repo) for rel, (_, kind) in sources.items()}
+        details = {app: [] for app in apps}
+        for rel, (app, kind) in sources.items():
+            if kind in {"component", "class"}:
+                details[app].append(models[rel])
+        verify_detail(repo, details, {app for app, kind in allowed if kind == "class"})
         for rel, (app, kind) in sources.items():
             path = entries[rel]
-            model = load_diagram(path, kind, repo)
+            model = models[rel]
             evidence.update(ref.split("#", 1)[0] for _, _, ref in element_notes(model))
+            evidence.update(ref.split("#", 1)[0] for pair in model.get("bindings", ()) for ref in pair)
             if app is None:
                 graph_nodes.update(n["id"] for n in model["nodes"])
                 graph_edges.update((e["src"], e["dst"]) for e in model["edges"])
@@ -227,13 +249,14 @@ def preview(repo, stage, run):
             size = render_diagram(
                 model, dest.with_suffix(".svg"), dest.with_suffix(".png")
             )
-            cards = app_cards[app] if app else repo_cards
+            cards = app_cards[app][app_section(kind)] if app else repo_cards
             cards.append(
                 card(
                     Path(rel).relative_to(app) if app else rel,
                     kind,
                     path.stem,
                     size=size,
+                    title=model.get("title"),
                 )
             )
         ids = {m["id"] for m in project["modules"] + project.get("external", [])}
@@ -245,8 +268,11 @@ def preview(repo, stage, run):
         for (app, kind), reason in sorted(omitted.items()):
             rel = f"{app}/{kind}/{kind}.md"
             (out / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(entries[rel], out / rel)
-            app_cards[app].append(card(f"{kind}/{kind}.md", kind, kind, reason=reason))
+            if kind == "erd" and not include_erd:
+                (out / rel).write_text(f"# 데이터베이스 스키마\n\n생략 사유: {reason}\n")
+            else:
+                shutil.copyfile(entries[rel], out / rel)
+                app_cards[app][app_section(kind)].append(card(f"{kind}/{kind}.md", kind, kind, reason=reason))
         links = []
         for app, module in sorted(apps.items()):
             app_type = {"app": "프런트엔드", "webapi": "웹 API", "worker": "워커"}[
@@ -255,7 +281,12 @@ def preview(repo, stage, run):
             links.append(
                 f'<li><a href="{app}/index.html">{app}<small>{app_type}</small></a></li>'
             )
-            items, figures = zip(*app_cards[app])
+            items, sections = [], []
+            for heading, cards in app_cards[app].items():
+                if cards:
+                    nav, figures = zip(*cards)
+                    items.extend(nav)
+                    sections.append(f'<section class="sample"><div class="sample-head"><h2>{heading}</h2></div>{grid(figures)}</section>')
             context = (
                 link("../index.html", "저장소 개요")
                 + f"<span>{app_type}</span>"
@@ -268,7 +299,7 @@ def preview(repo, stage, run):
                     intro=module["reason"],
                     nav_title="목차",
                     items=items,
-                    body="".join(figures),
+                    body="".join(sections),
                 )
             )
             (out / app / "version.txt").write_text(run["version"] + "\n")
@@ -284,7 +315,7 @@ def preview(repo, stage, run):
                 nav_title="앱 목록",
                 items=links,
                 resource=link("project.yml", "모듈과 분류 근거"),
-                body="".join(figure for _, figure in repo_cards),
+                body=grid(figure for _, figure in repo_cards),
                 inventory=inventory,
             )
         )
@@ -429,6 +460,7 @@ def main():
     cli.add_argument("action", choices=("classify", "preview", "publish"))
     cli.add_argument("repo", type=Path)
     cli.add_argument("stage", type=Path)
+    cli.add_argument("--include-erd", action="store_true", help="명시적으로 요청한 ERD를 preview에 포함")
     args = cli.parse_args()
     repo, stage = args.repo.resolve(), args.stage.resolve()
     try:
@@ -440,7 +472,7 @@ def main():
         if args.action == "classify":
             print(describe(load_project(repo, stage)))
         elif args.action == "preview":
-            preview(repo, stage, run)
+            preview(repo, stage, run, args.include_erd)
         else:
             publish(repo, stage)
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:

@@ -103,7 +103,7 @@ class WorkflowTest(unittest.TestCase):
                     for module in project["modules"]:
                         self.assertIn(module["id"], classification)
                         self.assertIn(module["reason"], classification)
-                    self.cli("preview", repo, stage)
+                    invoke(sys.executable, SCRIPTS / "publish.py", "preview", repo, stage, "--include-erd")
                     preview = stage / ".preview"
                     expected = self.expected_files(stage, project)
                     self.assertEqual(file_names(preview), expected)
@@ -133,6 +133,45 @@ class WorkflowTest(unittest.TestCase):
                     else:
                         self.assertEqual(first_svgs, svgs)
 
+    def test_preview_checks_factory_coverage_across_detail_sheets(self):
+        fixture = FIXTURES / "single-api"
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            repo = self.checkout(work, fixture)
+            (repo / "exporters.py").write_text(
+                "class Exporter:\n    def export(self, invoice): pass\n"
+                "class CsvExporter(Exporter): pass\nclass JsonExporter(Exporter): pass\n"
+                "def create_exporter(kind) -> Exporter:\n"
+                "    if kind == 'csv': return CsvExporter()\n    return JsonExporter()\n"
+            )
+            stage = work / "stage"
+            self.prepare(repo, fixture, stage)
+            app = stage / "billing-api"
+            def node(symbol, body=""):
+                return f'{symbol}: "{symbol}" {{\n  tooltip: "exporters.py#{symbol}"\n{body}}}\n'
+            def sheet(kind, slug, body):
+                (app / kind / (slug + ".d2")).write_text("direction: down\n" + body)
+
+            factory = node("create_exporter") + node("CsvExporter")
+            sheet("component", "component-export", factory)
+            self.assertIn("JsonExporter", self.cli("preview", repo, stage, ok=False).stderr)
+            sheet("component", "component-json", node("JsonExporter"))
+            member = 'export(): "None" {\n tooltip: "exporters.py#Exporter.export"\n}\n'
+            contract = node("Exporter", "shape: class\n" + member)
+            sheet("class", "class-export", contract)
+            self.assertIn("인자 누락: invoice", self.cli("preview", repo, stage, ok=False).stderr)
+            contract = contract.replace('export(): "None"', 'export(): "(invoice)"')
+            sheet("class", "class-export", contract)
+            self.assertIn("구현체 누락", self.cli("preview", repo, stage, ok=False).stderr)
+            types = "".join(node(n, "shape: class\n") for n in ("CsvExporter", "JsonExporter"))
+            sheet("class", "class-export", contract + types)
+            self.assertIn("상속·구현 관계 누락", self.cli("preview", repo, stage, ok=False).stderr)
+            links = "".join(f'{n} -> Exporter: "extends" {{\n tooltip: "exporters.py#{n}"\n}}\n'
+                            for n in ("CsvExporter", "JsonExporter"))
+            sheet("class", "class-export", contract + types + links)
+            self.cli("preview", repo, stage)
+            self.assertTrue((stage / ".preview/billing-api/class/class-export.svg").is_file())
+
     def test_stale_preview_and_removed_target(self):
         fixture = FIXTURES / "single-api"
         with tempfile.TemporaryDirectory() as tmp:
@@ -143,6 +182,10 @@ class WorkflowTest(unittest.TestCase):
             self.cli("preview", repo, stage)
             self.cli("publish", repo, stage)
             docs = repo / "docs" / "diagrams"
+            self.assertFalse((docs / "billing-api/erd/erd.svg").exists())
+            self.assertIn("명시적으로 요청", (docs / "billing-api/erd/erd.md").read_text())
+            self.assertIn("청구서 조회의 HTTP·저장 계층", (docs / "billing-api/index.html").read_text())
+            self.assertIn("청구서 조회의 HTTP·저장 계층", (docs / "billing-api/component/component.svg").read_text())
             evidence = repo / "api.py"
             original = evidence.read_bytes()
             evidence.write_bytes(original + b"\n# working-tree edit after review\n")

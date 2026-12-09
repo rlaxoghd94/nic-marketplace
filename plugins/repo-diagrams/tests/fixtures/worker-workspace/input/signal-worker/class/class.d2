@@ -6,7 +6,7 @@ worker: "SignalWorker" {
   phase: "str" {
     tooltip: "workers/signal-worker/alert_worker.py#SignalWorker"
   }
-  process(): "None" {
+  process(): "(alert: Alert): None" {
     tooltip: "workers/signal-worker/alert_worker.py#process"
   }
 }
@@ -17,7 +17,7 @@ alert: "Alert" {
   name: "str" {
     tooltip: "packages/alert-schema/alert_schema.py#Alert"
   }
-  from_line(): "Alert" {
+  from_line(): "(line): Alert" {
     tooltip: "packages/alert-schema/alert_schema.py#from_line"
   }
 }

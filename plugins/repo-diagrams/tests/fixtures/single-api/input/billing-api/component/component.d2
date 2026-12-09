@@ -1,21 +1,23 @@
+# title: 청구서 조회의 HTTP·저장 계층
 direction: down
-
-handler: "GET /invoices" {
-  tooltip: "api.py#do_GET"
+http: "HTTP" {
+  tooltip: "api.py#InvoiceHandler"
+  handler: "InvoiceHandler.do_GET" {
+    tooltip: "api.py#InvoiceHandler.do_GET"
+  }
 }
-
-store: "Invoice store" {
+storage: "저장소" {
   tooltip: "api.py#InvoiceStore"
+  store: "InvoiceStore.list_invoices" {
+    tooltip: "api.py#InvoiceStore.list_invoices"
+  }
 }
-
-db: "Billing database" {
-  tooltip: "schema.sql"
+db: "SQLite" {
+  tooltip: "api.py#InvoiceStore.list_invoices"
 }
-
-handler -> store: "list_invoices()" {
-  tooltip: "api.py#do_GET"
+http.handler -> storage.store: "store.list_invoices()" {
+  tooltip: "api.py#InvoiceHandler.do_GET"
 }
-
-store -> db: "SELECT" {
-  tooltip: "api.py#list_invoices"
+storage.store -> db: "invoice JOIN customer" {
+  tooltip: "api.py#InvoiceStore.list_invoices"
 }

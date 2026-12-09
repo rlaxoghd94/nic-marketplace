@@ -11,7 +11,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "skills/repo-diagrams/scripts")
 )
 from layout import Layout, bounds, graph_layers
-from render import ASSETS, render_diagram
+from render import ASSETS, render_diagram, svg
 
 
 THEME = yaml.safe_load((ASSETS / "theme.yaml").read_text(encoding="utf-8"))
@@ -26,6 +26,23 @@ def edge(src, dst, label="reads"):
 
 
 class RendererTest(unittest.TestCase):
+    def test_uml_members_and_relations(self):
+        implementation = dict(node("adapter"), shape="class", rows=[
+            {"id": "execute()", "label": "(job: Job): Result"},
+            {"id": "queue", "label": "Queue"},
+        ])
+        for relation, dashed in (("implements", True), ("extends", False)):
+            model = {"kind": "class", "nodes": [implementation, node("contract")],
+                     "edges": [edge("adapter", "contract", relation)]}
+            layout = Layout(model, THEME, ASSETS)
+            root, _ = svg(layout, layout.run())
+            self.assertLess(layout.ports["adapter", "queue"].y, layout.ports["adapter", "execute()"].y)
+            self.assertIn("execute(job: Job): Result", list(root.itertext()))
+            self.assertLess(layout.anchors["contract"].bottom, layout.anchors["adapter"].y)
+            line = root.find("polyline[@marker-end='url(#generalization)']")
+            self.assertIsNotNone(line)
+            self.assertEqual("stroke-dasharray" in line.attrib, dashed)
+
     def test_module_cards_use_explicit_role_and_manifest(self):
         known = dict(
             node("api"),

@@ -15,6 +15,7 @@ track: 12
 min_width: 132
 min_height: 52
 label_width: 244
+class_label_width: 360
 time_width: 600
 stroke_width: 1.5
 arrow_size: 8

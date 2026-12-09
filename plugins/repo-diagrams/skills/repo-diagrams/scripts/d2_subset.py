@@ -57,8 +57,19 @@ def parse_d2(source, kind):
     edges = []
     header = "shape: sequence-diagram" if kind == "sequence" else f"direction: {DIRECTIONS[kind]}"
     seen_header = False
+    title = None
+    bindings = []
     for number, raw in enumerate(source.splitlines(), 1):
         line = raw.strip()
+        if line.startswith("# title:"):
+            if title is not None:
+                raise ValueError(f"line {number}: duplicate diagram title")
+            title = _value(line.removeprefix("# title:").strip(), number)
+        if line.startswith("# binding:"):
+            pair = line.removeprefix("# binding:").strip().split(" -> ")
+            if kind != "component" or len(pair) != 2 or not all("#" in ref for ref in pair):
+                raise ValueError(f"line {number}: component binding requires file#Contract -> file#Implementation")
+            bindings.append(tuple(pair))
         if not line or line.startswith("#"):
             continue
         block = stack[-1]
@@ -138,4 +149,4 @@ def parse_d2(source, kind):
             if port is not None:
                 edge[field + "_port"] = port
         edge.setdefault("evidence", None)
-    return {"kind": kind, "nodes": nodes, "edges": edges, "lanes": []}
+    return {"kind": kind, "title": title, "bindings": bindings, "nodes": nodes, "edges": edges, "lanes": []}

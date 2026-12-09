@@ -62,7 +62,7 @@ def svg(layout, scene):
     w = math.ceil(max(b.right for b in areas)) + margin - x0
     h = math.ceil(max(b.bottom for b in areas)) + margin - y0
     kind = layout.model["kind"]
-    heading = TITLES[kind]
+    heading = layout.model.get("title") or TITLES[kind]
     if kind == "sequence":
         summary = f"참여자 {len(layout.nodes)}  ·  메시지 {len(layout.edges)}"
     elif kind == "timing":
@@ -113,6 +113,13 @@ def svg(layout, scene):
     element(
         marker, "path", d=f"M0,0 L{size},{size / 2} L0,{size} Z", fill=colors["edge"]
     )
+    if any(kind in {"extends", "implements"} for _, kind, _ in scene.lines):
+        side = size * 1.5
+        triangle = element(defs, "marker", id="generalization", markerWidth=side + 2,
+                           markerHeight=side + 2, markerUnits="userSpaceOnUse",
+                           refX=side + 1, refY=side / 2 + 1, orient="auto")
+        element(triangle, "path", d=f"M1,1 L{side + 1},{side / 2 + 1} L1,{side + 1} Z",
+                fill=colors["background"], stroke=colors["edge"])
     element(root, "rect", x=x0, y=y0, width=w, height=h, fill=colors["background"])
 
     family_names = f"DiagramFace, {family}"
@@ -178,8 +185,8 @@ def svg(layout, scene):
     def line(pts, kind, arrow):
         attrs = {}
         if arrow:
-            attrs["marker_end"] = "url(#direction)"
-        if kind == "guide":
+            attrs["marker_end"] = "url(#generalization)" if kind in {"extends", "implements"} else "url(#direction)"
+        if kind in {"guide", "implements", "depends on"}:
             attrs["stroke_dasharray"] = (
                 f"{number(theme['track'] / 2)} {number(theme['track'] / 2)}"
             )
@@ -188,7 +195,7 @@ def svg(layout, scene):
             "polyline",
             points=" ".join(f"{number(x)},{number(y)}" for x, y in pts),
             fill="none",
-            stroke=colors[kind],
+            stroke=colors["edge" if arrow else kind],
             stroke_width=theme["stroke_width"],
             stroke_linejoin="round",
             **attrs,

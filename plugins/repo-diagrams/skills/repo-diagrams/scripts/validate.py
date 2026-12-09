@@ -134,6 +134,9 @@ def load_diagram(source: Path, kind: str, repo: Path) -> dict:
             raise ValueError(f"repository directory does not exist: {repo}")
         data = Path(source).read_text(encoding="utf-8")
         model = _timing(data) if kind == "timing" else parse_d2(data, kind)
+        for contract, concrete in model.get("bindings", ()):
+            evidence_file(repo, contract)
+            evidence_file(repo, concrete)
         for node in model["nodes"]:
             _evidence(node, node["id"], repo)
             for row in node["rows"]:
