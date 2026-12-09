@@ -1,0 +1,21 @@
+direction: down
+
+handler: "GET /invoices" {
+  tooltip: "api.py#do_GET"
+}
+
+store: "Invoice store" {
+  tooltip: "api.py#InvoiceStore"
+}
+
+db: "Billing database" {
+  tooltip: "schema.sql"
+}
+
+handler -> store: "list_invoices()" {
+  tooltip: "api.py#do_GET"
+}
+
+store -> db: "SELECT" {
+  tooltip: "api.py#list_invoices"
+}

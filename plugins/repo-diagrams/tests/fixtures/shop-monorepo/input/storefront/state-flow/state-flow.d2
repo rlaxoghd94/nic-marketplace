@@ -1,0 +1,41 @@
+direction: right
+
+loader: "loadCatalog" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+api: "Product API" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+store: "state.products / status" {
+  tooltip: "apps/storefront/shop.js#state"
+}
+
+page: "CatalogPage" {
+  tooltip: "apps/storefront/shop.js#CatalogPage"
+}
+
+list: "ProductList" {
+  tooltip: "apps/storefront/shop.js#ProductList"
+}
+
+loader -> api: "GET /api/products" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+api -> store: "Product JSON via loadCatalog" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+loader -> store: "Updates request status" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+store -> page: "Status selects content" {
+  tooltip: "apps/storefront/shop.js#CatalogPage"
+}
+
+store -> list: "Products supply rows" {
+  tooltip: "apps/storefront/shop.js#ProductList"
+}

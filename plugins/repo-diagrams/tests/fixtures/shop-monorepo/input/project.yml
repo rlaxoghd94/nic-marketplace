@@ -1,0 +1,33 @@
+modules:
+- id: storefront
+  path: apps/storefront
+  role: app
+  manifest: apps/storefront/package.json
+  type: app
+  evidence:
+  - apps/storefront/shop.js#ShopApp
+  - apps/storefront/shop.js#loadCatalog
+  reason: 브라우저의 해시 경로에 맞춰 상품 목록과 소개 화면을 표시합니다.
+- id: catalog-api
+  path: apps/catalog-api
+  role: app
+  manifest: apps/catalog-api/package.json
+  type: webapi
+  evidence:
+  - apps/catalog-api/server.js#listProducts
+  reason: 상품 목록을 JSON으로 제공하는 HTTP 서비스를 실행합니다.
+- id: catalog
+  path: packages/catalog
+  role: common
+  manifest: packages/catalog/package.json
+  evidence:
+  - packages/catalog/index.js#products
+  - packages/catalog/index.js#formatPrice
+  reason: 두 앱이 사용하는 상품 데이터와 금액 표시 함수를 내보냅니다.
+dependencies:
+- from: storefront
+  to: catalog
+  evidence: apps/storefront/package.json
+- from: catalog-api
+  to: catalog
+  evidence: apps/catalog-api/package.json

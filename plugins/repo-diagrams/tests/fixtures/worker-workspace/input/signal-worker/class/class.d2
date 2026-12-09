@@ -1,0 +1,27 @@
+direction: down
+
+worker: "SignalWorker" {
+  tooltip: "workers/signal-worker/alert_worker.py#SignalWorker"
+  shape: class
+  phase: "str" {
+    tooltip: "workers/signal-worker/alert_worker.py#SignalWorker"
+  }
+  process(): "None" {
+    tooltip: "workers/signal-worker/alert_worker.py#process"
+  }
+}
+
+alert: "Alert" {
+  tooltip: "packages/alert-schema/alert_schema.py#Alert"
+  shape: class
+  name: "str" {
+    tooltip: "packages/alert-schema/alert_schema.py#Alert"
+  }
+  from_line(): "Alert" {
+    tooltip: "packages/alert-schema/alert_schema.py#from_line"
+  }
+}
+
+worker -> alert: "Processes" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}

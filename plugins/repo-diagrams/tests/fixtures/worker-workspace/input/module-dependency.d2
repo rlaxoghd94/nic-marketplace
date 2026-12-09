@@ -1,0 +1,13 @@
+direction: right
+
+signal-worker: "signal-worker (app type: worker)" {
+  tooltip: "workers/signal-worker/pyproject.toml"
+}
+
+alert-schema: "alert-schema (common)" {
+  tooltip: "packages/alert-schema/pyproject.toml"
+}
+
+signal-worker -> alert-schema: "imports" {
+  tooltip: "workers/signal-worker/pyproject.toml"
+}

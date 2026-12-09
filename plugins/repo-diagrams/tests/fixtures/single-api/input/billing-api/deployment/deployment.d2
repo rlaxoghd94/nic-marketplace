@@ -1,0 +1,16 @@
+direction: down
+
+container: "Billing API container" {
+  tooltip: "Dockerfile"
+  server: "Python HTTP server · 8080" {
+    tooltip: "api.py"
+  }
+}
+
+volume: "Docker volume at /data" {
+  tooltip: "Dockerfile"
+}
+
+container.server -> volume: "Open billing.sqlite" {
+  tooltip: "Dockerfile"
+}

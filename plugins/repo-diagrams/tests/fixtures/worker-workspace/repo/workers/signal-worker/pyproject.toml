@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "signal-worker"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = ["alert-schema==1.0.0"]
+
+[project.scripts]
+signal-worker = "alert_worker:main"
+
+[tool.uv.sources]
+alert-schema = { workspace = true }
+
+[tool.setuptools]
+py-modules = ["alert_worker"]

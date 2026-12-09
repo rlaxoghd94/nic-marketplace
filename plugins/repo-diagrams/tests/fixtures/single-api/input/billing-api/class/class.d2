@@ -1,0 +1,27 @@
+direction: down
+
+handler: "InvoiceHandler" {
+  tooltip: "api.py#InvoiceHandler"
+  shape: class
+  store: "InvoiceStore" {
+    tooltip: "api.py#InvoiceHandler"
+  }
+  do_GET(): "None" {
+    tooltip: "api.py#do_GET"
+  }
+}
+
+store: "InvoiceStore" {
+  tooltip: "api.py#InvoiceStore"
+  shape: class
+  database: "SQLite path" {
+    tooltip: "api.py#InvoiceStore"
+  }
+  list_invoices(): "Invoice records" {
+    tooltip: "api.py#list_invoices"
+  }
+}
+
+handler -> store: "uses" {
+  tooltip: "api.py#do_GET"
+}

@@ -1,0 +1,21 @@
+direction: down
+
+router: "Hash route selection" {
+  tooltip: "apps/storefront/shop.js#ShopApp"
+}
+
+home: "#/ · Catalog" {
+  tooltip: "apps/storefront/shop.js#CatalogPage"
+}
+
+about: "#/about · About" {
+  tooltip: "apps/storefront/shop.js#AboutPage"
+}
+
+router -> home: "Default route" {
+  tooltip: "apps/storefront/shop.js#ShopApp"
+}
+
+router -> about: "Matches #/about" {
+  tooltip: "apps/storefront/shop.js#ShopApp"
+}

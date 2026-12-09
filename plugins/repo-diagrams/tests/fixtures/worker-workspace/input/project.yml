@@ -1,0 +1,22 @@
+modules:
+- id: signal-worker
+  path: workers/signal-worker
+  role: app
+  manifest: workers/signal-worker/pyproject.toml
+  type: worker
+  evidence:
+  - workers/signal-worker/alert_worker.py#main
+  - workers/signal-worker/alert_worker.py#process
+  - workers/signal-worker/alert_worker.py#ReadyHandler
+  reason: 표준 입력에서 경보를 차례로 소비하고 단계별 신호를 출력합니다. HTTP는 준비 상태 확인용입니다.
+- id: alert-schema
+  path: packages/alert-schema
+  role: common
+  manifest: packages/alert-schema/pyproject.toml
+  evidence:
+  - packages/alert-schema/alert_schema.py#Alert
+  reason: 입력 레코드를 해석하는 Alert 모델을 제공합니다.
+dependencies:
+- from: signal-worker
+  to: alert-schema
+  evidence: workers/signal-worker/pyproject.toml

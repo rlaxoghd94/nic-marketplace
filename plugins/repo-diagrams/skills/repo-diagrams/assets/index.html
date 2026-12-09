@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title</title>
+<style>
+:root {
+  color-scheme:light;
+  /* Catppuccin Latte (https://catppuccin.com/palette/) */
+  --paper:#e6e9ef; --card:#eff1f5; --drawing:$drawing_background; --ink:#4c4f69;
+  --muted:#5c5f77; --line:#bcc0cc; --accent:#8839ef; --pad:24px;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 system-ui,sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:4px; }
+a:hover { text-decoration-thickness:2px; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.wrap { display:grid; grid-template-columns:clamp(184px,14vw,224px) minmax(0,1fr); column-gap:32px; padding:32px 32px 64px; }
+.columns { display:contents; }
+header { grid-column:2; grid-row:1; padding-bottom:24px; border-bottom:1px solid var(--line); }
+.context { display:flex; align-items:center; gap:16px; margin-bottom:12px; color:var(--muted); font-size:14px; }
+.context:empty { display:none; }
+.revision, .context a:last-child:not(:first-child), nav small, .scope { font:13px/1.5 ui-monospace,monospace; font-variant-numeric:tabular-nums; }
+.context a:last-child:not(:first-child) { margin-left:auto; color:var(--muted); }
+h1 { margin:0; font-size:1.5rem; font-weight:600; line-height:1.15; }
+h1 small { margin-inline-start:4px; color:var(--accent); font-size:.875rem; font-weight:500; white-space:nowrap; }
+header p { margin:8px 0 0; max-width:72ch; color:var(--muted); }
+aside { grid-column:1; grid-row:1 / 3; align-self:start; position:sticky; top:32px; max-height:calc(100vh - 64px); overflow:auto; border-right:1px solid var(--line); padding:4px 20px 12px 0; }
+nav h2 { margin:0 0 12px; font-size:.875rem; font-weight:600; line-height:1.25; }
+nav ul { list-style:none; margin:0; padding:0; }
+nav li + li { border-top:1px solid var(--line); }
+nav li a { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding:8px 0; color:var(--ink); text-decoration:none; }
+nav li a:hover { color:var(--accent); text-decoration:underline; }
+nav small, .scope { color:var(--muted); }
+nav .resource { margin-top:16px; }
+main { grid-column:2; grid-row:2; min-width:0; container-type:inline-size; padding-top:24px; }
+.diagram-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr)); align-items:start; --gutter:20px; gap:var(--gutter); }
+@container (min-width:900px) {
+  .diagram-grid.packed { grid-auto-flow:row dense; grid-auto-rows:4px; row-gap:0; reading-flow:grid-rows; }
+  .packed > * { grid-row-end:span var(--rows); order:var(--rank,0); }
+  .diagram-grid > .wide { grid-column:span 2; }
+  .diagram-grid > .panorama { grid-column:1 / -1; }
+}
+.diagram-grid > * { min-width:0; margin:0; border:1px solid var(--line); border-radius:12px; overflow:hidden; background:var(--drawing); }
+@media screen {
+  .diagram-grid > :has(.sheet) {
+    position:relative; overflow:visible;
+    box-shadow:0 1px 2px rgb(48 52 70 / .16), 0 4px 10px -3px rgb(48 52 70 / .24);
+  }
+  .diagram-grid figcaption { border-radius:11px 11px 0 0; }
+  .diagram-grid .sheet { border-radius:0 0 11px 11px; }
+  .diagram-grid > :has(.sheet)::after {
+    content:""; position:absolute; inset:-1px; border-radius:inherit; pointer-events:none;
+    box-shadow:0 8px 18px -4px rgb(48 52 70 / .32); opacity:0;
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    .diagram-grid > :has(.sheet)::after { transition:opacity 180ms ease-in-out; }
+  }
+  .diagram-grid > :has(.sheet):focus-within::after { opacity:1; }
+  @media (hover:hover) {
+    .diagram-grid > :has(.sheet):hover::after { opacity:1; }
+  }
+}
+.diagram-grid > :only-child { grid-column:1 / -1; justify-self:start; width:100%; max-width:calc(var(--natural,640px) + 2 * var(--pad)); }
+figure { --preview-width:clamp(calc(var(--natural) * .92),min(1200px,calc(56vh * var(--aspect))),var(--natural)); margin:0; cursor:zoom-in; }
+figure, .omission, .sample { scroll-margin-top:24px; }
+figcaption, .sample-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px 16px; }
+figcaption { padding:12px var(--pad); background:var(--card); border-bottom:1px solid var(--line); }
+figcaption :is(h2,h3), .omission h2 { margin:0; font-size:1rem; font-weight:600; line-height:1.28; }
+figcaption a, .sample-head a { display:inline-flex; align-items:center; min-height:32px; font-size:14px; white-space:nowrap; }
+.scope { display:block; margin-bottom:4px; font-weight:400; }
+.sheet { width:100%; overflow-x:auto; background:var(--drawing); }
+.sheet:focus-visible { outline-offset:-3px; }
+.sheet a { display:block; position:relative; overflow:hidden; width:min(100%,var(--preview-width)); aspect-ratio:var(--aspect); margin-inline:auto; cursor:zoom-in; }
+.sheet a:focus-visible { outline-offset:-3px; }
+.sheet img { position:absolute; bottom:0; left:0; display:block; width:100%; height:auto; }
+.sample + .sample { margin-top:48px; }
+.sample-head { margin-bottom:16px; }
+.sample-head h2 { margin:0; font-size:1.25rem; line-height:1.2; font-weight:600; }
+.diagram-grid > .omission { padding:20px var(--pad); background:var(--card); }
+.omission p { margin:12px 0 8px; color:var(--muted); }
+html:has(.viewer[open]) { overflow:hidden; }
+.viewer { width:min(92vw, max(560px, calc(72dvh * var(--image-ratio)))); max-width:none; max-height:82dvh; padding:0; overflow:hidden;
+  color:var(--ink); border:1px solid var(--line); border-radius:12px; background:var(--paper); }
+.viewer[open] { display:flex; flex-direction:column; }
+.viewer::backdrop { background:rgb(76 79 105 / .45); }
+.viewer-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:12px var(--pad); background:var(--card); border-bottom:1px solid var(--line); }
+.viewer h2 { flex:1 1 12ch; min-width:0; margin:0 8px 0 0; font-size:1rem; font-weight:600; overflow-wrap:anywhere; }
+.viewer button { min-width:40px; min-height:36px; padding:4px 8px; cursor:pointer; border:1px solid var(--line);
+  border-radius:6px; background:var(--card); color:inherit; font:inherit; }
+.viewer button:hover { border-color:var(--muted); }
+.viewer-stage { position:relative; flex:0 1 auto; aspect-ratio:var(--image-ratio); min-height:min(240px,32dvh); overflow:hidden; background:var(--drawing);
+  cursor:grab; touch-action:none; user-select:none; }
+.viewer-stage:active { cursor:grabbing; }
+.viewer-stage img { position:absolute; inset:0 auto auto 0; max-width:none; transform-origin:0 0; pointer-events:none; }
+@media(max-width:760px) {
+  :root { --pad:16px; }
+  .wrap { display:flex; flex-direction:column; gap:20px; padding:20px 16px 48px; }
+  header { padding-bottom:20px; }
+  aside { position:static; max-height:none; align-self:stretch; border:0; padding:0; }
+  nav h2 { margin-bottom:4px; }
+  nav ul { display:flex; flex-wrap:wrap; gap:0 16px; }
+  nav li + li { border:0; }
+  nav li a { font-size:14px; }
+  nav .resource { margin-top:8px; }
+  main { padding:0; }
+  .sheet a { width:min(100%,var(--natural)); min-width:calc(var(--natural) * .92); }
+  .viewer-bar { gap:4px; }
+}
+@media print {
+  body { background:white; }
+  aside { display:none; }
+  .wrap, .columns { display:block; }
+  main { container-type:normal; }
+  .diagram-grid { display:block; }
+  .diagram-grid > * { break-inside:avoid; margin-bottom:16px; }
+  .sheet a, .sheet img { min-width:0; max-width:100%; }
+}
+</style>
+</head>
+<body><div class="wrap">
+<header><div class="context">$context</div><h1>$title$byline</h1>$intro</header>
+<div class="columns"><aside><nav aria-label="$nav_title"><h2>$nav_title</h2><ul>$items</ul>$resource</nav></aside>
+<main><div class="diagram-grid">$body</div></main></div></div>
+$inventory
+<dialog class="viewer" aria-labelledby="viewer-title">
+  <div class="viewer-bar"><h2 id="viewer-title"></h2>
+    <button type="button" data-action="out" aria-label="축소">−</button>
+    <button type="button" data-action="in" aria-label="확대">+</button>
+    <button type="button" data-action="fit">전체 보기</button>
+    <button type="button" data-action="close" autofocus>닫기</button>
+  </div>
+  <div class="viewer-stage" tabindex="0" role="region" aria-label="다이어그램. 드래그 또는 방향키로 이동하고 휠로 확대하거나 축소합니다."></div>
+</dialog>
+<script>
+$packing
+
+// Auto margins center smaller previews. Center the scroll position when a preview overflows.
+if ('ResizeObserver' in window) {
+  const centerPreviews = new ResizeObserver(entries => {
+    for (const {target: sheet} of entries) {
+      if (sheet.scrollWidth > sheet.clientWidth) {
+        sheet.scrollLeft = (sheet.scrollWidth - sheet.clientWidth) / 2;
+      }
+    }
+  });
+  for (const sheet of document.querySelectorAll('.sheet')) centerPreviews.observe(sheet);
+}
+
+const viewer = document.querySelector('.viewer');
+if (typeof viewer.showModal === 'function') {
+  const stage = viewer.querySelector('.viewer-stage');
+  const picture = new Image();
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+  let source, scale, fit, x, y, drag;
+
+  function draw() {
+    const width = picture.width * scale, height = picture.height * scale;
+    const visibleX = Math.min(width, 64), visibleY = Math.min(height, 64);
+    x = clamp(x, visibleX - width, stage.clientWidth - visibleX);
+    y = clamp(y, visibleY - height, stage.clientHeight - visibleY);
+    picture.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+  }
+  function fitPicture() {
+    fit = Math.max(.001, Math.min((stage.clientWidth - 24) / picture.width, (stage.clientHeight - 24) / picture.height));
+    scale = fit;
+    x = (stage.clientWidth - picture.width * scale) / 2;
+    y = (stage.clientHeight - picture.height * scale) / 2;
+    draw();
+  }
+  function zoom(factor, cx = stage.clientWidth / 2, cy = stage.clientHeight / 2) {
+    const next = clamp(scale * factor, Math.min(.25, fit), Math.max(4, fit * 8));
+    x = cx - (cx - x) * next / scale;
+    y = cy - (cy - y) * next / scale;
+    scale = next;
+    draw();
+  }
+  for (const link of document.querySelectorAll('.sheet a')) link.setAttribute('aria-haspopup', 'dialog');
+  document.querySelector('main').addEventListener('click', event => {
+    const figure = event.target.closest('figure');
+    if (!figure || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const targetLink = event.target.closest('a');
+    const link = figure.querySelector('.sheet a');
+    if (!link || (targetLink && targetLink !== link) || window.getSelection().toString()) return;
+    event.preventDefault();
+    source = link;
+    const thumbnail = link.querySelector('img');
+    const origin = figure.querySelector('.sheet').getBoundingClientRect();
+    picture.width = Number(thumbnail.getAttribute('width'));
+    picture.height = Number(thumbnail.getAttribute('height'));
+    viewer.style.setProperty('--image-ratio', picture.width / picture.height);
+    picture.alt = thumbnail.alt;
+    picture.src = link.href;
+    stage.replaceChildren(picture);
+    viewer.querySelector('h2').textContent = thumbnail.alt;
+    viewer.showModal();
+    fitPicture();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const dest = viewer.getBoundingClientRect();
+      const from = 'translate(' + (origin.left - dest.left) + 'px,' + (origin.top - dest.top) +
+        'px) scale(' + origin.width / dest.width + ',' + origin.height / dest.height + ')';
+      viewer.animate([{transformOrigin:'0 0', transform:from}, {transformOrigin:'0 0', transform:'none'}],
+        {duration:180, easing:'ease-out'});
+    }
+  });
+  viewer.addEventListener('click', event => {
+    const action = event.target.closest('button')?.dataset.action;
+    if (action === 'in') zoom(1.25);
+    if (action === 'out') zoom(.8);
+    if (action === 'fit') fitPicture();
+    if (action === 'close' || event.target === viewer) viewer.close();
+  });
+  viewer.addEventListener('close', () => {
+    drag = null;
+    source.focus({preventScroll:true});
+  });
+  window.addEventListener('resize', () => { if (viewer.open) fitPicture(); });
+  stage.addEventListener('wheel', event => {
+    event.preventDefault();
+    const rect = stage.getBoundingClientRect();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1;
+    zoom(Math.exp(clamp(-event.deltaY * unit * .002, -1, 1)), event.clientX - rect.left, event.clientY - rect.top);
+  }, {passive:false});
+  stage.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button) return;
+    drag = {id:event.pointerId, x:event.clientX - x, y:event.clientY - y};
+    stage.setPointerCapture(event.pointerId);
+  });
+  stage.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    x = event.clientX - drag.x;
+    y = event.clientY - drag.y;
+    draw();
+  });
+  stage.addEventListener('lostpointercapture', () => { drag = null; });
+  stage.addEventListener('keydown', event => {
+    const step = {ArrowLeft:[48,0], ArrowRight:[-48,0], ArrowUp:[0,48], ArrowDown:[0,-48]}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    x += step[0]; y += step[1];
+    draw();
+  });
+}
+</script>
+</body></html>

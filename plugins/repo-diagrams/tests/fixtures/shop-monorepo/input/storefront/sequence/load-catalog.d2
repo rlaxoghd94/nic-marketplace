@@ -1,0 +1,37 @@
+shape: sequence-diagram
+
+browser: "Browser" {
+  tooltip: "apps/storefront/shop.js"
+}
+
+loader: "loadCatalog" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+api: "Product API" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+app: "ShopApp" {
+  tooltip: "apps/storefront/shop.js#ShopApp"
+}
+
+browser -> loader: "Run entry module" {
+  tooltip: "apps/storefront/shop.js"
+}
+
+loader -> app: "Render loading state" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+loader -> api: "GET /api/products" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+api -> loader: "200 JSON" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+loader -> app: "Render ready state" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}

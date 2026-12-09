@@ -1,0 +1,29 @@
+direction: down
+
+app: "Storefront UI" {
+  tooltip: "apps/storefront/shop.js#ShopApp"
+}
+
+loader: "Catalog loader" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+api: "Catalog HTTP API" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+formatter: "Price formatter" {
+  tooltip: "packages/catalog/index.js#formatPrice"
+}
+
+loader -> api: "GET /api/products" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+loader -> app: "Updates page" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+app -> formatter: "Formats row prices" {
+  tooltip: "apps/storefront/shop.js#ProductList"
+}

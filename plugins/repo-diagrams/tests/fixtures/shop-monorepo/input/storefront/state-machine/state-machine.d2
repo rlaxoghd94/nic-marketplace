@@ -1,0 +1,29 @@
+direction: right
+
+idle: "idle" {
+  tooltip: "apps/storefront/shop.js#state"
+}
+
+loading: "loading" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+ready: "ready" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+failed: "failed" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+idle -> loading: "Start request" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+loading -> ready: "Response decoded" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}
+
+loading -> failed: "Request or decoding error" {
+  tooltip: "apps/storefront/shop.js#loadCatalog"
+}

@@ -1,0 +1,37 @@
+direction: right
+
+line: "JSON line from stdin" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}
+
+alert: "Validated alert" {
+  tooltip: "packages/alert-schema/alert_schema.py#from_line"
+}
+
+watch: "watch record on stdout" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+ack: "ACK file check" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+urgent: "urgent record on stdout" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+line -> alert: "Validate name" {
+  tooltip: "packages/alert-schema/alert_schema.py#from_line"
+}
+
+alert -> watch: "Emit first signal" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+watch -> ack: "Poll for ACK" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+ack -> urgent: "Retry after timeout" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}

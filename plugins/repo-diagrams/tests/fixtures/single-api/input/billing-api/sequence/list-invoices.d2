@@ -1,0 +1,41 @@
+shape: sequence-diagram
+
+client: "HTTP client" {
+  tooltip: "api.py#do_GET"
+}
+
+handler: "InvoiceHandler" {
+  tooltip: "api.py#InvoiceHandler"
+}
+
+store: "InvoiceStore" {
+  tooltip: "api.py#InvoiceStore"
+}
+
+db: "SQLite" {
+  tooltip: "api.py#list_invoices"
+}
+
+client -> handler: "GET /invoices" {
+  tooltip: "api.py#do_GET"
+}
+
+handler -> store: "list_invoices()" {
+  tooltip: "api.py#do_GET"
+}
+
+store -> db: "SELECT invoices with customers" {
+  tooltip: "api.py#list_invoices"
+}
+
+db -> store: "Rows" {
+  tooltip: "api.py#list_invoices"
+}
+
+store -> handler: "Invoice records" {
+  tooltip: "api.py#list_invoices"
+}
+
+handler -> client: "200 JSON" {
+  tooltip: "api.py#do_GET"
+}

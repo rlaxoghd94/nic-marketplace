@@ -1,0 +1,11 @@
+{
+  "name": "@shop/catalog-api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@shop/catalog": "1.0.0"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

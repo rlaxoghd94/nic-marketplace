@@ -1,0 +1,29 @@
+direction: down
+
+loop: "Input loop" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}
+
+model: "Alert parser" {
+  tooltip: "packages/alert-schema/alert_schema.py#from_line"
+}
+
+worker: "Signal worker" {
+  tooltip: "workers/signal-worker/alert_worker.py#SignalWorker"
+}
+
+probe: "Readiness server" {
+  tooltip: "workers/signal-worker/alert_worker.py#ReadyHandler"
+}
+
+loop -> probe: "Starts health thread" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}
+
+loop -> model: "Parses input line" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}
+
+loop -> worker: "Processes valid alerts" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}

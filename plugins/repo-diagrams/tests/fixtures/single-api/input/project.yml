@@ -1,0 +1,12 @@
+modules:
+- id: billing-api
+  path: .
+  role: app
+  manifest: pyproject.toml
+  type: webapi
+  evidence:
+  - api.py#InvoiceHandler
+  - schema.sql
+  - Dockerfile
+  reason: HTTP 요청으로 청구서 목록을 제공합니다.
+dependencies: []

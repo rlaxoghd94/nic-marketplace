@@ -1,0 +1,29 @@
+direction: right
+
+idle: "idle" {
+  tooltip: "workers/signal-worker/alert_worker.py#SignalWorker"
+}
+
+watch: "watch" {
+  tooltip: "workers/signal-worker/alert_worker.py#ATTEMPTS"
+}
+
+urgent: "urgent" {
+  tooltip: "workers/signal-worker/alert_worker.py#ATTEMPTS"
+}
+
+idle -> watch: "Begin alert" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+watch -> urgent: "First ACK timeout" {
+  tooltip: "workers/signal-worker/alert_worker.py#ATTEMPTS"
+}
+
+urgent -> idle: "ACK received or final timeout" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+watch -> idle: "ACK received" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}

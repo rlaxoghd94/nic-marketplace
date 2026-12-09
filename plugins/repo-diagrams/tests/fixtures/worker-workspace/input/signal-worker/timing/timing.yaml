@@ -1,0 +1,23 @@
+lanes:
+  - id: attempts
+    label: Acknowledgement timeouts when no ACK arrives
+    evidence: workers/signal-worker/alert_worker.py#ATTEMPTS
+    relative: true
+    events:
+      - id: watch
+        label: Wait after initial notification
+        duration_ms: 1000
+        evidence: workers/signal-worker/alert_worker.py#ATTEMPTS
+      - id: urgent
+        label: Wait after retry
+        duration_ms: 2000
+        evidence: workers/signal-worker/alert_worker.py#ATTEMPTS
+  - id: polling
+    label: Single poll sleep bound
+    evidence: workers/signal-worker/alert_worker.py#process
+    relative: true
+    events:
+      - id: sleep
+        label: Up to 100 ms
+        duration_ms: 100
+        evidence: workers/signal-worker/alert_worker.py#POLL_MS

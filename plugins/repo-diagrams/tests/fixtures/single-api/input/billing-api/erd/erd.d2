@@ -1,0 +1,30 @@
+direction: right
+
+customer: "customer" {
+  tooltip: "schema.sql"
+  shape: sql-table
+  id: "INTEGER PRIMARY KEY" {
+    tooltip: "schema.sql"
+  }
+  name: "TEXT NOT NULL" {
+    tooltip: "schema.sql"
+  }
+}
+
+invoice: "invoice" {
+  tooltip: "schema.sql"
+  shape: sql-table
+  id: "INTEGER PRIMARY KEY" {
+    tooltip: "schema.sql"
+  }
+  customer_id: "INTEGER NOT NULL" {
+    tooltip: "schema.sql"
+  }
+  amount_cents: "INTEGER NOT NULL" {
+    tooltip: "schema.sql"
+  }
+}
+
+invoice.customer_id -> customer.id: "references" {
+  tooltip: "schema.sql"
+}

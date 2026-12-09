@@ -1,0 +1,49 @@
+shape: sequence-diagram
+
+loop: "Input loop" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}
+
+parser: "Alert" {
+  tooltip: "packages/alert-schema/alert_schema.py#from_line"
+}
+
+worker: "SignalWorker" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+out: "Standard output" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+ack: "ACK directory" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+loop -> parser: "from_line(line)" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}
+
+parser -> loop: "Return Alert" {
+  tooltip: "packages/alert-schema/alert_schema.py#from_line"
+}
+
+loop -> worker: "process(alert)" {
+  tooltip: "workers/signal-worker/alert_worker.py#main"
+}
+
+worker -> out: "Emit watch event" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+worker -> ack: "Poll until first timeout" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+worker -> out: "Retry with urgent event" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}
+
+worker -> ack: "Poll until final timeout" {
+  tooltip: "workers/signal-worker/alert_worker.py#process"
+}

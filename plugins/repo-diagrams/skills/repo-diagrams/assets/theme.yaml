@@ -1,0 +1,42 @@
+font: font.ttf
+font_size: 16
+detail_size: 12
+caption_size: 14
+title_size: 22
+line_height: 24
+detail_height: 20
+icon_size: 16
+inline_gap: 8
+text_gap: 4
+padding: 16
+margin: 32
+gap: 48
+track: 12
+min_width: 132
+min_height: 52
+label_width: 244
+time_width: 600
+stroke_width: 1.5
+arrow_size: 8
+radius: 8
+panel_radius: 16
+png_zoom: 1.6
+# Catppuccin Frappé (https://catppuccin.com/palette/)
+colors:
+  background: '#303446'
+  text: '#c6d0f5'
+  muted: '#b5bfe2'
+  edge: '#babbf1'
+  border: '#838ba7'
+  node: '#414559'
+  group: '#292c3c'
+  header: '#414559'
+  accent: '#81c8be'
+  guide: '#737994'
+roles:
+  app: '#a6d189'
+  webapi: '#8caaee'
+  worker: '#ef9f76'
+  common: '#ca9ee6'
+  external: '#f4b8e4'
+  module: '#b5bfe2'

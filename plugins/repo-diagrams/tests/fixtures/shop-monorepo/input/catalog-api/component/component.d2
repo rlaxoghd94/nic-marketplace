@@ -1,0 +1,21 @@
+direction: down
+
+http: "HTTP server" {
+  tooltip: "apps/catalog-api/server.js"
+}
+
+handler: "Product handler" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+catalog: "Shared catalog" {
+  tooltip: "packages/catalog/index.js#products"
+}
+
+http -> handler: "Dispatch requests" {
+  tooltip: "apps/catalog-api/server.js"
+}
+
+handler -> catalog: "Reads products" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}

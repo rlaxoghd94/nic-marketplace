@@ -1,0 +1,25 @@
+shape: sequence-diagram
+
+caller: "HTTP client" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+handler: "Product handler" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+catalog: "Catalog module" {
+  tooltip: "packages/catalog/index.js#products"
+}
+
+caller -> handler: "GET /api/products" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+handler -> catalog: "Read products" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
+
+handler -> caller: "200 JSON" {
+  tooltip: "apps/catalog-api/server.js#listProducts"
+}
