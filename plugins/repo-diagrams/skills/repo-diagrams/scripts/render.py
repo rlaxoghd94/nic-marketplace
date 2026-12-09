@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 import yaml
 
-from layout import Layout, Rect
+from layout import Rect, arrange
 from validate import TITLES
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
@@ -41,6 +41,11 @@ SYMBOLS = {
     "common": "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10",
     "external": "M12 5H4v15h15v-8 M13 3h8v8 M21 3l-11 11",
     "module": "M3 6h7l2 3h9v11H3z",
+    "application": "M12 3v6 M12 9 5 15 M12 9l7 6 M3 15h4v5H3z M17 15h4v5h-4z M10 3h4",
+    "presentation": "M3 5h18v14H3z M3 9h18 M7 13h5",
+    "business": "M12 3l9 5v8l-9 5-9-5V8z M12 12l9-4 M12 12 3 8 M12 12v9",
+    "domain": "M12 3 3 8l9 5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5",
+    "infra": "M7 18a4 4 0 0 1 0-8 5 5 0 0 1 10 0 4 4 0 0 1 0 8z",
 }
 
 
@@ -203,6 +208,9 @@ def svg(layout, scene):
 
     for r, kind in scene.frames:
         rect(r, kind)
+    for r, role in scene.outlines:
+        element(root, "rect", x=r.x, y=r.y, width=r.w, height=r.h, rx=theme["panel_radius"],
+                fill="none", stroke=theme["roles"][role], stroke_width=theme["stroke_width"])
     for pts, kind, arrow in scene.lines:
         if kind == "guide":
             line(pts, kind, arrow)
@@ -240,8 +248,8 @@ def svg(layout, scene):
 
 def render_diagram(model, svg_path: Path, png_path: Path):
     theme = yaml.safe_load((ASSETS / "theme.yaml").read_text(encoding="utf-8"))
-    layout = Layout(model, theme, ASSETS)
-    root, drawing_height = svg(layout, layout.run())
+    layout, scene = arrange(model, theme, ASSETS)
+    root, drawing_height = svg(layout, scene)
     source = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     with tempfile.TemporaryDirectory() as directory:
         # librsvg uses the native font stack. Give fontconfig only our bundled face.

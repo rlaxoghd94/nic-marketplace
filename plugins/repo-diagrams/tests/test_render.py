@@ -10,7 +10,7 @@ from PIL import Image
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "skills/repo-diagrams/scripts")
 )
-from layout import Layout, bounds, graph_layers
+from layout import Layout, arrange, bounds, graph_layers
 from render import ASSETS, render_diagram, svg
 
 
@@ -75,6 +75,56 @@ class RendererTest(unittest.TestCase):
         band = scene.frames[0][0]
         self.assertEqual(layout.anchors["parent"].cx, band.cx)
         self.assertEqual(layout.anchors["a"].x, band.x + layout.pad)
+
+    def test_nodes_beside_a_container_stay_centered(self):
+        nodes = [node("entry"), node("group"), node("a", "group"), node("b", "group"), node("leaf")]
+        edges = [edge("entry", "a"), edge("b", "leaf")]
+        for kind in ("component", "deployment"):
+            with self.subTest(kind=kind):
+                layout = Layout({"kind": kind, "nodes": nodes, "edges": edges}, THEME, ASSETS)
+                layout.run()
+                middle = layout.enclosures["group"].cx
+                self.assertEqual(layout.anchors["entry"].cx, middle)
+                self.assertEqual(layout.anchors["leaf"].cx, middle)
+
+    def test_declared_layers_become_named_coloured_bands(self):
+        nodes = [node(k) for k in ("api", "other", "svc", "repo")]
+        model = {
+            "kind": "component", "nodes": nodes,
+            "edges": [edge("api", "svc"), edge("svc", "repo")],
+            "layers": [
+                {"type": "presentation", "label": "API endpoints", "nodes": ["api", "other"]},
+                {"type": "business", "label": "Services", "nodes": ["svc"]},
+                {"type": "domain", "label": "Storage", "nodes": ["repo"]},
+            ],
+        }
+        layout, scene = arrange(model, THEME, ASSETS)
+        self.assertEqual([role for _, role in scene.outlines], ["presentation", "business", "domain"])
+        self.assertEqual([role for role, _, _ in scene.icons], ["presentation", "business", "domain"])
+        names = [line for line in scene.labels if line[0] in ("API endpoints", "Services", "Storage")]
+        self.assertEqual([line[5] for line in names], ["presentation", "business", "domain"])
+        for (band, _), layer in zip(scene.outlines, model["layers"]):
+            row = [layout.anchors[k] for k in layer["nodes"]]
+            self.assertEqual((row[0].x + row[-1].right) / 2, band.cx)
+            for rect in row:
+                self.assertTrue(band.y < rect.y and rect.bottom < band.bottom)
+        root, _ = svg(layout, scene)
+        strokes = {el.get("stroke") for el in root.iter() if el.get("fill") == "none"}
+        self.assertTrue({THEME["roles"][k] for k in ("presentation", "business", "domain")} <= strokes)
+
+    def test_layer_order_is_searched_until_edges_route(self):
+        nodes = [node(k) for k in ("a", "b", "c", "x", "y", "z")]
+        model = {
+            "kind": "component", "nodes": nodes,
+            "edges": [edge("a", "z"), edge("b", "y"), edge("c", "x"), edge("a", "c")],
+            "layers": [
+                {"type": "presentation", "label": "Top", "nodes": ["a", "b", "c"]},
+                {"type": "domain", "label": "Bottom", "nodes": ["x", "y", "z"]},
+            ],
+        }
+        layout, _ = arrange(model, THEME, ASSETS)
+        self.assertEqual(sorted(layout.anchors), ["a", "b", "c", "x", "y", "z"])
+        self.assertEqual(model["layers"][0]["nodes"], ["a", "b", "c"])
 
     def test_only_the_labelled_rank_gap_grows(self):
         layout = Layout(

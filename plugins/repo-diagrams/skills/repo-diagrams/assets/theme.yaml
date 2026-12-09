@@ -41,3 +41,8 @@ roles:
   common: '#ca9ee6'
   external: '#f4b8e4'
   module: '#b5bfe2'
+  application: '#e5c890'
+  presentation: '#8caaee'
+  business: '#a6d189'
+  domain: '#ef9f76'
+  infra: '#f4b8e4'

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from itertools import islice, permutations, product
 from math import ceil
 import re
 
@@ -65,6 +66,7 @@ class Scene:
     lines: list = field(default_factory=list)
     labels: list = field(default_factory=list)
     icons: list = field(default_factory=list)
+    outlines: list = field(default_factory=list)
 
 
 class Layout:
@@ -338,7 +340,10 @@ class Layout:
         for key, node in self.nodes.items():
             children[node.get("parent")].append(key)
         if bands and not any(n.get("parent") for n in self.nodes.values()):
-            levels = graph_layers(self.nodes, self.edges)
+            named = self.model.get("layers") or []
+            levels = [layer["nodes"] for layer in named] or graph_layers(self.nodes, self.edges)
+            icon, inline = self.theme["icon_size"], self.theme["inline_gap"]
+            tag = max(icon, self.theme["detail_height"]) + self.pad / 2 if named else 0
             y = 0
             dims = [
                 (
@@ -348,21 +353,36 @@ class Layout:
                 for level in levels
             ]
             band_width = max(w for w, _ in dims) + 2 * self.pad
-            for level, (w, h) in zip(levels, dims):
+            for layer in named:
+                band_width = max(
+                    band_width, self.extent(layer["label"], "detail")[0] + icon + inline + 2 * self.pad
+                )
+            for index, (level, (w, h)) in enumerate(zip(levels, dims)):
                 self.scene.frames.append(
                     (
                         Rect(
                             0,
                             y,
                             band_width,
-                            h + 2 * self.pad,
+                            h + 2 * self.pad + tag,
                         ),
                         "group",
                     )
                 )
+                if named:
+                    layer = named[index]
+                    band = self.scene.frames[-1][0]
+                    self.scene.outlines.append((band, layer["type"]))
+                    top = y + self.pad / 2
+                    self.scene.icons.append((layer["type"], self.pad, top + (tag - self.pad / 2 - icon) / 2))
+                    name = Rect(self.pad + icon + inline, top, 0, tag - self.pad / 2)
+                    self.label(layer["label"], name, "detail", "start", layer["type"])
+                    self.blocked.append(
+                        Rect(0, y, icon + inline + self.extent(layer["label"], "detail")[0] + 2 * self.pad, tag)
+                    )
                 x = (band_width - w) / 2
                 for k in level:
-                    self.node(k, x, y + self.pad + (h - self.size[k][1]) / 2)
+                    self.node(k, x, y + tag + self.pad + (h - self.size[k][1]) / 2)
                     x += self.size[k][0] + self.gap
                 # A fan-out needs room above and below the middle routing lane.
                 captions = [
@@ -381,7 +401,7 @@ class Layout:
                     if len(captions) > 1
                     else self.gap
                 )
-                y += h + 2 * self.pad + gutter
+                y += h + 2 * self.pad + tag + gutter
             return
 
         sizes = {}
@@ -436,11 +456,12 @@ class Layout:
         y = 0
         for level in graph_layers(roots, relations):
             for k in level:
+                stretch = bands and children[k]
                 place(
                     k,
-                    (width - sizes[k][0]) / 2 if not bands else 0,
+                    0 if stretch else (width - sizes[k][0]) / 2,
                     y,
-                    width if bands else None,
+                    width if stretch else None,
                 )
                 y += sizes[k][1] + self.gap
 
@@ -857,6 +878,26 @@ class Layout:
             for edge in self.edges:
                 self.route(edge, horizontal)
         return self.scene
+
+
+def arrange(model, theme, assets, attempts=400):
+    """Lay out the model; for declared layers, search node orders until every edge routes."""
+    first = None
+    orders = product(*(permutations(layer["nodes"]) for layer in model.get("layers") or []))
+    for order in islice(orders, attempts):
+        candidate = dict(model)
+        if order:
+            candidate["layers"] = [
+                dict(layer, nodes=list(nodes)) for layer, nodes in zip(model["layers"], order)
+            ]
+        layout = Layout(candidate, theme, assets)
+        try:
+            return layout, layout.run()
+        except ValueError as err:
+            first = first or err
+            if not str(err).startswith("split diagram"):
+                break
+    raise first
 
 
 def graph_layers(nodes, edges, expand_cycles=False):

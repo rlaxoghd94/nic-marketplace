@@ -86,7 +86,8 @@ def card(rel, kind, name, *, size=None, reason=None, title=None):
             f"<p>{html.escape(reason)}</p>{link(rel, '생략 사유')}</section>"
         )
     width, height, drawing_height = size
-    span = "panorama" if width >= 1200 else "wide" if width >= 680 else ""
+    # Cards are thumbnails: the span follows the drawing's shape, the viewer shows it full size.
+    span = "wide" if width >= 680 and width / drawing_height >= 2 else ""
     img = html.escape(f"{base}.svg", quote=True)
     label = html.escape(title, quote=True)
     return item, (

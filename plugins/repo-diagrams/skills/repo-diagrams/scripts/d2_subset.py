@@ -18,6 +18,8 @@ NODE = re.compile(rf"({MEMBER}):\s*{QUOTED}\s*\{{")
 EDGE = re.compile(rf"({PATH})\s*->\s*({PATH}):\s*{QUOTED}\s*\{{")
 TOOLTIP = re.compile(rf"tooltip:\s*{QUOTED}")
 SHAPE = re.compile(r"shape:\s*(rectangle|class|sql-table)")
+LAYER_TYPES = ("application", "presentation", "business", "domain", "infra")
+LAYER = re.compile(rf"({'|'.join(LAYER_TYPES)})\s+{QUOTED}\s*=\s*({ID}(?:\s*,\s*{ID})*)")
 RESERVED = set("""
 _ 3d animated arrowhead bold border-radius class classes constraint direction
 double-border fill fill-pattern font font-color font-size height icon italic label
@@ -59,6 +61,7 @@ def parse_d2(source, kind):
     seen_header = False
     title = None
     bindings = []
+    layers = []
     for number, raw in enumerate(source.splitlines(), 1):
         line = raw.strip()
         if line.startswith("# title:"):
@@ -70,6 +73,14 @@ def parse_d2(source, kind):
             if kind != "component" or len(pair) != 2 or not all("#" in ref for ref in pair):
                 raise ValueError(f"line {number}: component binding requires file#Contract -> file#Implementation")
             bindings.append(tuple(pair))
+        if line.startswith("# layer:"):
+            match = LAYER.fullmatch(line.removeprefix("# layer:").strip())
+            if kind != "component" or not match:
+                raise ValueError(
+                    f"line {number}: component layer requires <{'|'.join(LAYER_TYPES)}> \"name\" = id, id"
+                )
+            layers.append({"type": match[1], "label": _value(match[2], number),
+                           "nodes": [key.strip() for key in match[3].split(",")]})
         if not line or line.startswith("#"):
             continue
         block = stack[-1]
@@ -149,4 +160,12 @@ def parse_d2(source, kind):
             if port is not None:
                 edge[field + "_port"] = port
         edge.setdefault("evidence", None)
-    return {"kind": kind, "title": title, "bindings": bindings, "nodes": nodes, "edges": edges, "lanes": []}
+    if layers:
+        placed = [key for layer in layers for key in layer["nodes"]]
+        flat = [node["id"] for node in nodes]
+        if any(node["parent"] for node in nodes):
+            raise ValueError("layers cannot be combined with node containers; use one or the other")
+        if len(placed) != len(set(placed)) or set(placed) != set(flat):
+            stray = sorted(set(flat) ^ set(placed)) or sorted({k for k in placed if placed.count(k) > 1})
+            raise ValueError(f"every node belongs to exactly one layer: {', '.join(stray)}")
+    return {"kind": kind, "title": title, "bindings": bindings, "layers": layers, "nodes": nodes, "edges": edges, "lanes": []}

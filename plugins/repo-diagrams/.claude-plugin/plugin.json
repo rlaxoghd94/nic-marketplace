@@ -1,6 +1,6 @@
 {
   "name": "repo-diagrams",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "로컬 저장소의 모듈과 앱별 주요 흐름을 코드 근거가 있는 다이어그램으로 문서화합니다.",
   "author": { "name": "nic" },
   "keywords": ["diagrams", "documentation", "architecture", "d2"]

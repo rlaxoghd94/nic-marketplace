@@ -65,6 +65,19 @@ class DiagramValidation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "containers"):
             self.load(nested, "state-flow")
 
+    def test_component_layers_cover_every_node_once(self):
+        body = node("api") + node("svc") + node("repo") + edge("api", "svc")
+        head = '# layer: presentation "API" = api\n# layer: business "Services" = svc\n'
+        model = self.load(head + '# layer: domain "Storage" = repo\ndirection: down\n' + body)
+        self.assertEqual([(l["type"], l["label"], l["nodes"]) for l in model["layers"]],
+                         [("presentation", "API", ["api"]), ("business", "Services", ["svc"]), ("domain", "Storage", ["repo"])])
+        with self.assertRaisesRegex(ValueError, "exactly one layer: repo"):
+            self.load(head + "direction: down\n" + body)
+        with self.assertRaisesRegex(ValueError, "component layer requires"):
+            self.load('# layer: magic "X" = api\ndirection: down\n' + body)
+        with self.assertRaisesRegex(ValueError, "component layer requires"):
+            self.load('# layer: domain "X" = a\ndirection: right\n' + node("a"), "data-flow")
+
     def test_container_and_row_endpoints(self):
         src = "direction: down\nbox: \"Group\" {\n tooltip: \"src.py\"\n" + node("child") + "}\n"
         model = self.load(src + node("other") + edge("box.child", "other"))
