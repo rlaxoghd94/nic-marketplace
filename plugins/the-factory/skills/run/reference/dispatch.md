@@ -1,12 +1,13 @@
 # Dispatching agents
 
-Used by both `/the-factory:spec` (explorer, spec-critic) and `/the-factory:run` (the rest). Agents are addressed as `the-factory:<role>`. They share nothing with you or with each other except the brief you write and the files you point to. What you leave out of a brief is as deliberate as what you put in.
+Used by both `/the-factory:spec` (librarian, explorer, spec-critic) and `/the-factory:run` (the rest). Agents are addressed as `the-factory:<role>`. They share nothing with you or with each other except the brief you write and the files you point to. What you leave out of a brief is as deliberate as what you put in.
 
 ## Roster
 
 | role | default model / effort | writes |
 | --- | --- | --- |
 | explorer | haiku / low | work file |
+| librarian | haiku / low | work file, and the wiki in ingest mode |
 | spec-critic | fable / high | work file |
 | planner | opus / medium (fable / `high` when scale is L) | work file |
 | implementer | sonnet / high, or as the task row says | owned files in its work dir, commits |
@@ -22,7 +23,7 @@ Pass `model` and `effort` to the Agent tool only where the task row or this tabl
 There are two ways, with the same briefs and the same rules either way:
 
 - **Agent tool** (default): spawn `the-factory:<role>` with the brief as its prompt.
-- **herdr pane**: when the session runs inside herdr (`HERDR_ENV=1`) and PROJECT.md does not say `panes: off`, each agent runs as its own Claude Code session in its own pane, so the human can watch it. Read `panes.md`, next to this file, and follow it for starting, awaiting and closing.
+- **rex pane**: when the session runs inside rex (`REX_BLOCK` is set) and PROJECT.md does not say `panes: off`, every agent runs as its own Claude Code session in its own pane, so the human can watch it. Read `panes.md`, next to this file, and follow it for starting, awaiting and closing.
 
 Check once per session which applies, say which in one line to the human, and use it for every agent.
 
@@ -43,16 +44,17 @@ Give each role exactly these inputs:
 
 | role | give | never give |
 | --- | --- | --- |
-| explorer | numbered questions about one repository | the spec draft's intended answers |
-| spec-critic | path to `spec.md`; paths to the explorers' work files | - |
-| planner | path to `spec.md`; explorers' work files; scale; the repository table. On a re-plan also: the current task table, and the feedback items or merge conflict that caused it | implementers' work files |
+| librarian | `Wiki: <absolute path>` and `Mode`. Query: the request and the questions it raises. Ingest: `Sources` (the topic's `spec.md` and every `attempts/` file) and `As-of: <repo>=<short sha>` per repository | work files; anything not approved by the human |
+| explorer | numbered questions about one repository; the librarian's `Leads`, marked `Leads to confirm` | the spec draft's intended answers |
+| spec-critic | path to `spec.md`; paths to the explorers' and the librarian's work files | - |
+| planner | path to `spec.md`; explorers' work files; the librarian's work file if one exists; scale; the repository table. On a re-plan also: the current task table, and the feedback items or merge conflict that caused it | implementers' work files |
 | implementer | from the planner: its task brief and the contracts it is party to. From the spec, pasted as text: the Constraints section and its own requirement sections. For a fix task: per failure the AC text, the verifier's command, expected vs actual, location; and the previous fix's work file when the same AC failed before | the whole spec; other tasks' briefs or work files; the verifier's full report |
-| test-writer | its task brief, contracts, pasted Constraints and requirement sections, owned test paths | anything written by an implementer of this topic |
+| test-writer | its task brief, contracts, pasted Constraints and requirement sections, owned test paths | anything written by an implementer of this topic; the wiki |
 | simplifier | one repository's `base` and `head`; the spec's Constraints; the public interfaces the spec names, including those other repositories depend on; `Simplify skill: <resolved name or none>` | - |
-| verifier | path to `spec.md`; every repository's `base` and `head`; `Baseline: <path>` for a repository that has a baseline file | every work file, every earlier verdict, `attempts/`, your own opinion of the result |
+| verifier | path to `spec.md`; every repository's `base` and `head`; `Baseline: <path>` for a repository that has a baseline file | every work file, every earlier verdict, `attempts/`, the wiki, your own opinion of the result |
 | risk-reviewer | every repository's `base` and `head`; the spec's Goal and Constraints | implementers' and the verifier's work files |
 
-The verifier's value is that it has not heard the builders' account. Keep it that way even when it would save time.
+The verifier's value is that it has not heard the builders' account. Keep it that way even when it would save time. The wiki is part of that account: it is written from earlier builds, so neither the verifier nor the test-writer is ever pointed at it.
 
 ## Parallel work
 

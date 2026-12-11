@@ -47,6 +47,10 @@ One pull request per repository, against its `default-branch`, in push order. Wr
 
 ## 5. Close the topic
 
-Set `phase: shipped` in `STATE.md` and record each pushed commit and PR URL in its `next` line. Then delete `LOG.md`, `baseline-*.md`, `work/`, `wt/`, and every `attempts/` file except the last. What remains is `spec.md`, the final report, and a one-screen `STATE.md`.
+Set `phase: shipped` in `STATE.md` and record each pushed commit and PR URL in its `next` line.
 
-Report to the human: per repository, the branch, the commit and the PR URL if any; then anything from the report's Not verified section that is still open.
+**File it in the wiki.** Unless `memory` in PROJECT.md is `off`, dispatch `the-factory:librarian` in ingest mode before deleting anything, as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md` describes: the wiki's path, the topic's `spec.md` and every `attempts/` file as sources, and each repository's shipped commit as `As-of`. The earlier reports hold the human's rejections, which is why this runs before the cleanup. `nothing to file` is a normal answer. If it fails, say so and mention `/the-factory:librarian ingest <topic>`; shipping is already done and is not undone.
+
+Then delete `LOG.md`, `baseline-*.md`, `work/`, `wt/`, and every `attempts/` file except the last. What remains is `spec.md`, the final report, and a one-screen `STATE.md`.
+
+Report to the human: per repository, the branch, the commit and the PR URL if any; the wiki pages the librarian changed, if any; then anything from the report's Not verified section that is still open.

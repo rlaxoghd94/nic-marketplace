@@ -38,9 +38,10 @@ H/.the-factory/           H is the factory home: a repository root, or a workspa
     attempts/<N>.md       the report for attempt N and the human's decision
     work/                 agent outputs for the current attempt; emptied when the attempt closes
     wt/<task-id>/         git worktree of a task running in parallel; removed after its merge
+  wiki/                   the librarian's memory across topics; you never read or write it
 ```
 
-Inside herdr, agents run in their own panes (`reference/panes.md`); `STATE.md` lists the open ones.
+Inside rex, agents run in their own panes (`reference/panes.md`); `STATE.md` lists the open ones.
 
 ## Start
 

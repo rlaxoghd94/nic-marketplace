@@ -4,9 +4,13 @@ Goal: a `spec.md` the human has confirmed, in which every requirement can be che
 
 ## 1. Gather facts (`phase: spec`)
 
-Write down the questions about the repository that the request raises: where the affected code lives, what already exists, which conventions apply. Dispatch the explorer in scout mode with those questions; with several repositories, one explorer per repository the request touches, in one message. Do not ask the human for anything the repository can answer.
+Write down the questions about the repository that the request raises: where the affected code lives, what already exists, which conventions apply.
 
-Every dispatch in this procedure follows `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md`, including its choice between the Agent tool and herdr panes.
+**Recall first.** If `memory` in PROJECT.md is not `off` and the wiki (PROJECT.md's `wiki:` line, relative to the home) has an `index.md`, dispatch the librarian in query mode with the request and those questions, and wait for it. Its `Decisions` are what the human already settled: write them into the draft as Constraints with the page they came from, and do not ask about them again unless the request contradicts one. Its `Leads` are a cache of the code: pass them to the explorer as `Leads to confirm`, and drop a question only when a lead answers it and the explorer confirms the lead. With no wiki yet, skip this.
+
+Then dispatch the explorer in scout mode with those questions; with several repositories, one explorer per repository the request touches, in one message. Do not ask the human for anything the repository can answer.
+
+Every dispatch in this procedure follows `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md`, including its choice between the Agent tool and rex panes.
 
 ## 2. Draft the spec
 
@@ -32,7 +36,7 @@ If the draft is heading past roughly 800 lines or a dozen requirements, say so a
 
 ## 4. Critique (M and L)
 
-Dispatch the spec-critic with the spec and the explorer's work file. Route its `Needs facts` items to the explorer.
+Dispatch the spec-critic with the spec, the explorer's work file, and the librarian's if there is one, so that it does not raise what a recorded decision already answers. Route its `Needs facts` items to the explorer.
 
 ## 5. Interview (`phase: interview`)
 

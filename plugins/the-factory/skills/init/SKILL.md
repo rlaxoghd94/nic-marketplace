@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up or refresh the-factory in a folder - a single repository, or a workspace folder holding several repositories (symlinks are fine). Chooses the working language (English or Korean), detects each repository's format/lint/test/build commands, registers the repositories with the push gate, and resolves the optional skill integrations. Run once per home before /the-factory:spec.
+description: Set up or refresh the-factory in a folder - a single repository, or a workspace folder holding several repositories (symlinks are fine). Chooses the working language (English or Korean), detects each repository's format/lint/test/build commands, registers the repositories with the push gate, and resolves the skill integrations. Run once per home before /the-factory:spec, after /the-factory:setup has passed on this machine.
 argument-hint: "[single|workspace] [path] [refresh]"
 disable-model-invocation: true
 ---
@@ -29,15 +29,9 @@ The **home** `H` is the folder that will hold `.the-factory/`. It is either a gi
 
 5. **Register each repository.** For each one, resolve its physical path (`cd <path> && pwd -P`) and its common git directory (`git rev-parse --path-format=absolute --git-common-dir`), then write the absolute path of `H` into `<common-dir>/info/the-factory-home`. This is how the gate recognises the repository when it is reached by its real path or from a worktree. If that file already names a different home, tell the human and ask before replacing it.
 
-6. **Detect the profiles.** Dispatch one `the-factory:explorer` per repository, in one message, in profile mode. Brief: `Repo`, its physical path as `Work dir`, `Language`, `Work file: H/.the-factory/work/profile-<repo>.md`, and the fields a Repos row and a Conventions line need. Fill the Repos table and Conventions from what they found. Leave `UNKNOWN` where they reported `UNKNOWN`; do not guess from the stack.
+6. **Detect the profiles.** Dispatch one `the-factory:explorer` per repository, in one message, in profile mode. Brief: `Repo`, its physical path as `Work dir`, `Language`, `Work file: H/.the-factory/work/profile-<repo>.md`, and the fields a Repos row and a Conventions line need. Inside rex with `panes` not `off`, start them as panes (`${CLAUDE_PLUGIN_ROOT}/skills/run/reference/panes.md`), with each brief file next to its work file; there is no `STATE.md` here, so close each pane as soon as its work file is read. Fill the Repos table and Conventions from what they found. Leave `UNKNOWN` where they reported `UNKNOWN`; do not guess from the stack.
 
-7. **Resolve integrations.** For each row of the Integrations table, look in this session's available skills for one whose name after the last `:` equals the `skill` column. Write `resolved: <full name>` or `missing`. Do not install anything. For missing ones, give the install commands and say what happens without them:
-
-   | slot | default skill | install | without it |
-   | --- | --- | --- | --- |
-   | interview, pr-body | `grilling`, `pr` | `/plugin install mattpocock-skills@claude-plugins-official` | plain numbered questions; plain PR body |
-   | simplify | `ponytail-review` | `/plugin marketplace add DietrichGebert/ponytail` then `/plugin install ponytail@ponytail` | the simplifier's built-in ladder |
-   | prose | `humanizer` | `/plugin marketplace add blader/humanizer` then `/plugin install humanizer@humanizer` | drafts are used as written |
+7. **Resolve integrations.** For each row of the Integrations table, look in this session's available skills for one whose name after the last `:` equals the `skill` column. Write `resolved: <full name>` or `missing`. Do not install anything. If any is missing, name them and point to `/the-factory:setup`, which lists the install command for each and says which are required.
 
 8. **Confirm with the human.** Show PROJECT.md. Ask them to correct commands, fill in the `UNKNOWN` ones they know, and remove repositories the factory should not touch. Apply their corrections; for a removed repository also delete its `the-factory-home` file.
 
