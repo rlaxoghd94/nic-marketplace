@@ -26,6 +26,7 @@ Every command is started by a human only; the model cannot invoke them on its ow
 
 | Command | What it does |
 | --- | --- |
+| `/the-factory:setup` | Once per machine: check the required and recommended tools and skills, and print install commands |
 | `/the-factory:init [single\|workspace] [path]` | Once per home: choose English or Korean, detect each repository's commands, register them with the gate, resolve integrations |
 | `/the-factory:spec <topic> [request]` | Write or revise the spec in conversation with you. Runs on the session's own model and effort |
 | `/the-factory:run <topic>` | Plan, build and verify from the confirmed spec, or resume from the recorded state |
@@ -45,6 +46,20 @@ Four of the agents are also useful outside the pipeline. These commands need no 
 `path` is a repository or worktree directory; without it they use the one you are in. With no target they look at your uncommitted changes if there are any, otherwise at the current branch against the default branch. Nothing has to be staged or committed: new, untracked files count as part of your uncommitted changes. Only `simplify` leaves untracked files out until you `git add` them, because it cannot snapshot them.
 
 On uncommitted or staged work, `simplify` first records a snapshot with `git stash create` and tells you the hash; it then edits the working tree without committing or staging, so `git diff` shows exactly what it did and `git restore --source=<hash> --worktree -- .` undoes it. A result from these commands is not a factory approval.
+
+### Memory
+
+The librarian keeps a wiki in the home, so a topic starts from what earlier topics settled instead of from nothing. `spec` asks it what is already known before drafting, and `ship` has it file what the topic taught. Both are skipped with `memory: off` in `PROJECT.md`.
+
+| Command | What it does |
+| --- | --- |
+| `/the-factory:librarian <question>` | Ask what the wiki knows; the answer names the pages it came from |
+| `/the-factory:librarian ingest <topic \| file>` | File a topic or a document by hand, for work that did not go through `ship` |
+| `/the-factory:librarian note <text>` | File something you state as a decision |
+
+The wiki has three kinds of page: `decisions/` (what a human stated), `map/` (where things live, stamped with the commit they were true at), and `gotchas/` (what went wrong and how it is really checked). Code facts from the wiki are treated as leads for the explorer to confirm. The verifier and the test-writer are never shown the wiki.
+
+Where the wiki lives is the `wiki:` line of `PROJECT.md`: `.the-factory/wiki` by default, or an absolute path such as an existing Obsidian vault. The folder is plain Markdown with wikilinks and opens in Obsidian as it is.
 
 The planner, implementer, test-writer and explorer have no command of their own: without a plan, a task and owned files they do nothing the main session would not do.
 
@@ -66,6 +81,7 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | Agent | Purpose | Writes | Model / effort |
 | --- | --- | --- | --- |
 | explorer | Repository facts with evidence | work file | haiku / low |
+| librarian | Recall from and file into the wiki | work file, wiki | haiku / low |
 | spec-critic | Gaps and unverifiable criteria in the spec | work file | fable / high |
 | planner | Tasks, file ownership, agent and model assignment | work file | opus / medium; fable / high at scale L |
 | implementer | One task in one repository, inside the files it owns | owned files | sonnet / high |
@@ -85,6 +101,7 @@ None of them can spawn other agents, talk to the human, or reach the remote.
 | No silent push in `bypassPermissions` mode | the hook returns `deny` there, because a prompt is not guaranteed |
 | Read-only agents write nothing but their work file | the hook denies their other `Edit`/`Write` calls |
 | Subagents cannot alter the spec, state or reports | the hook denies writes in `.the-factory/` outside `work/` |
+| Only the librarian writes the wiki, and it writes nothing else | the hook allows its writes under the `wiki:` folder and denies the rest |
 | Only the approved content ships | the hook denies a push or pull request from a topic branch unless the topic is `approved` and the branch's tree hash is the one recorded at approval; `ship` checks the same before it starts |
 | Task branches are never pushed, topic branches never force-pushed | the hook returns `deny` |
 | File ownership, test independence, no behaviour change in simplification | agent instructions only |
@@ -95,7 +112,8 @@ The gate is active under a factory home and inside every repository `init` regis
 
 ```
 .the-factory/
-  PROJECT.md            language, mode, repositories and their commands, integrations, limits
+  PROJECT.md            language, mode, repositories and their commands, integrations, wiki location, limits
+  wiki/                 the librarian's pages: index.md, log.md, decisions/, map/, gotchas/
   <topic>/
     spec.md             requirements and acceptance criteria
     STATE.md            phase, attempt, repositories touched, task table, next action
@@ -109,7 +127,7 @@ In single mode `init` keeps this folder out of git through `.git/info/exclude` u
 
 ## Integrations
 
-Optional. Each is called by name if installed, and the step falls back if it is not. Change or disable them per repository in the Integrations table of `PROJECT.md`.
+`/the-factory:setup` checks all of these and prints the install command for what is missing. mattpocock-skills is required; the others are recommended, and their step falls back without them. Change or disable a slot in the Integrations table of `PROJECT.md`.
 
 | Slot | Default skill | Used in | Fallback |
 | --- | --- | --- | --- |
@@ -130,19 +148,20 @@ claude plugin marketplace add /path/to/nic-marketplace
 claude plugin install the-factory@nic-marketplace --scope user
 ```
 
-Then, in a repository or a workspace folder, run `/the-factory:init`. Use `--scope local` to enable the plugin for one project only. Requires `python3` on the path for the gate.
+Then run `/the-factory:setup` once, and `/the-factory:init` in a repository or a workspace folder. Use `--scope local` to enable the plugin for one project only. Requires `python3` on the path for the gate.
 
-## Watching agents in herdr
+## Watching agents in rex
 
-When `/the-factory:spec` or `/the-factory:run` runs in a terminal pane managed by [herdr](https://herdr.dev) (`HERDR_ENV=1`), each agent starts as its own Claude Code session in its own pane, next to the orchestrator, and the pane is closed once its result is recorded. Outside herdr, or with `panes: off` in `PROJECT.md`, agents run as in-process subagents. Nothing else changes: same briefs, same work files, same gate.
+When a command runs in a rex terminal pane (`REX_BLOCK` is set), every agent it dispatches starts as its own Claude Code session in its own pane, next to the orchestrator, and the pane is closed once its result is recorded. Outside rex, or with `panes: off` in `PROJECT.md`, agents run as in-process subagents. Nothing else changes: same briefs, same work files, same gate.
 
 - A pane agent runs under your own Claude Code settings. If it stops on a permission prompt, the orchestrator tells you which pane is waiting and you answer there.
-- At most four agent panes are open at once. Open panes are listed in `STATE.md`, so a restarted session can settle or close them.
-- `init` and the standalone agent skills always use in-process subagents.
+- There is no cap on panes: a wave of six tasks opens six. They stack three to a column to the right of the orchestrator. Open panes are listed in `STATE.md`, so a restarted session can settle or close them.
+- `init` uses panes too. The standalone commands and `/the-factory:librarian` use them when a factory home is found, and in-process subagents otherwise.
 
 ## Limits and known gaps
 
 - Model and effort defaults live in each agent's frontmatter; the planner may raise an implementer to opus per task.
 - `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`.
-- herdr pane mode has not been exercised end to end. A per-task effort override cannot be passed to a pane agent; it runs at the agent's default effort.
+- rex pane mode and the librarian have not been exercised end to end. A pane agent that stops on a permission prompt is noticed only when its wait times out (`pane-timeout-minutes`), unless you see it first.
+- The wiki has no lint or consolidation pass yet. The librarian updates pages in place and changes at most five per ingest.
 - Whether an `ask` from a hook still prompts in every permission mode is not documented, which is why the gate denies in `bypassPermissions`.
