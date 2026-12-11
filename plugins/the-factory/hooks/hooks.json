@@ -1,9 +1,9 @@
 {
-  "description": "the-factory gate: human approval before anything reaches a remote, and write boundaries for factory subagents",
+  "description": "the-factory gate: human approval before anything reaches a remote, write boundaries for factory subagents, and rex panes for agents when the session runs inside rex",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|Agent|Task",
         "hooks": [
           {
             "type": "command",

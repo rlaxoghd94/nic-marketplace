@@ -101,6 +101,7 @@ None of them can spawn other agents, talk to the human, or reach the remote.
 | No silent push in `bypassPermissions` mode | the hook returns `deny` there, because a prompt is not guaranteed |
 | Read-only agents write nothing but their work file | the hook denies their other `Edit`/`Write` calls |
 | Subagents cannot alter the spec, state or reports | the hook denies writes in `.the-factory/` outside `work/` |
+| Inside rex, agents start in panes | when the session runs inside rex and `panes` is not `off`, the hook denies the Agent tool for the-factory agents; outside rex it stays out of the way |
 | Only the librarian writes the wiki, and it writes nothing else | the hook allows its writes under the `wiki:` folder and denies the rest |
 | Only the approved content ships | the hook denies a push or pull request from a topic branch unless the topic is `approved` and the branch's tree hash is the one recorded at approval; `ship` checks the same before it starts |
 | Task branches are never pushed, topic branches never force-pushed | the hook returns `deny` |

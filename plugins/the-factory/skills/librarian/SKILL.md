@@ -34,7 +34,7 @@ Usage: `/the-factory:librarian <question>`, `/the-factory:librarian ingest <topi
    - Ingest of a file: the source is that file. It must exist; do not go looking for one that might have been meant.
    - `As-of` lists every repository in PROJECT.md's Repos table.
 
-3. **Dispatch** `the-factory:librarian` with the brief. Inside rex, follow `${CLAUDE_PLUGIN_ROOT}/reference/standalone.md`, Panes.
+3. **Dispatch** `the-factory:librarian` with the brief. If the gate refuses the Agent tool, follow `${CLAUDE_PLUGIN_ROOT}/reference/standalone.md`, Panes.
 
 4. **Relay** the result as it came back. For a query, add nothing from your own knowledge of the code: `Leads` are as old as their `as-of` says, and you say so. For an ingest, list the pages changed, or that there was nothing to file.
 

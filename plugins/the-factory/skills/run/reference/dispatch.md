@@ -20,12 +20,9 @@ Pass `model` and `effort` to the Agent tool only where the task row or this tabl
 
 ## How an agent is started
 
-There are two ways, with the same briefs and the same rules either way:
+Spawn `the-factory:<role>` with the Agent tool, the brief as its prompt.
 
-- **Agent tool** (default): spawn `the-factory:<role>` with the brief as its prompt.
-- **rex pane**: when the session runs inside rex (`REX_BLOCK` is set) and PROJECT.md does not say `panes: off`, every agent runs as its own Claude Code session in its own pane, so the human can watch it. Read `panes.md`, next to this file, and follow it for starting, awaiting and closing.
-
-Check once per session which applies, say which in one line to the human, and use it for every agent.
+You do not decide between the Agent tool and rex panes; the gate does. When the session runs inside a working rex and PROJECT.md does not say `panes: off`, the gate refuses the Agent tool for the-factory agents and says so. From then on read `panes.md`, next to this file, and start, await and close every agent as it describes. The briefs and the rules are the same either way. Outside rex the gate stays out of it and agents run in-process.
 
 ## Brief
 

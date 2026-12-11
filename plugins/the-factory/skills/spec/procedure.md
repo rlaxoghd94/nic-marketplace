@@ -10,7 +10,7 @@ Write down the questions about the repository that the request raises: where the
 
 Then dispatch the explorer in scout mode with those questions; with several repositories, one explorer per repository the request touches, in one message. Do not ask the human for anything the repository can answer.
 
-Every dispatch in this procedure follows `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md`, including its choice between the Agent tool and rex panes.
+Every dispatch in this procedure follows `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md`.
 
 ## 2. Draft the spec
 

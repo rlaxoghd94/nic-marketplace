@@ -41,7 +41,7 @@ H/.the-factory/           H is the factory home: a repository root, or a workspa
   wiki/                   the librarian's memory across topics; you never read or write it
 ```
 
-Inside rex, agents run in their own panes (`reference/panes.md`); `STATE.md` lists the open ones.
+When agents run in rex panes (`reference/panes.md`), `STATE.md` lists the open ones.
 
 ## Start
 

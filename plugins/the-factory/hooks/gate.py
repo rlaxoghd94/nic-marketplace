@@ -12,6 +12,9 @@
 2. Write boundaries for the-factory subagents: inside `.the-factory/` they may
    write only under a `work/` directory, and the read-only roles may not write
    anywhere else. The librarian may also write inside the wiki.
+3. Panes: when the main session runs inside rex and the home's `panes` is not
+   `off`, a the-factory agent may not be started with the Agent tool; it goes to
+   a rex pane. Outside rex nothing is enforced and agents run in-process.
 
 The gate is active when the working directory is under a factory home (a folder
 holding `.the-factory/`), when it is inside a repository that `init` registered
@@ -67,17 +70,39 @@ def factory_root(cwd):
     return None
 
 
-def wiki_dir(home):
-    """The folder the librarian may write: PROJECT.md's `wiki:` line, relative to the home."""
-    value = ""
+def setting(home, key):
+    """Value of a `key: value` line in the home's PROJECT.md, or ''."""
     try:
         for line in open(os.path.join(home, ".the-factory", "PROJECT.md"), encoding="utf-8", errors="replace"):
-            if line.startswith("wiki:"):
-                value = line.split(":", 1)[1].strip()
-                break
+            if line.startswith(key + ":"):
+                return line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return os.path.realpath(os.path.join(home, os.path.expanduser(value or ".the-factory/wiki")))
+    return ""
+
+
+def wiki_dir(home):
+    """The folder the librarian may write: PROJECT.md's `wiki:` line, relative to the home."""
+    value = setting(home, "wiki") or ".the-factory/wiki"
+    return os.path.realpath(os.path.join(home, os.path.expanduser(value)))
+
+
+def pane_required(home, tool_input):
+    """Reason to refuse an in-process the-factory agent, or None. Only ever a reason inside a working rex."""
+    if not str(tool_input.get("subagent_type") or "").startswith(PLUGIN + ":"):
+        return None
+    if not os.environ.get("REX_BLOCK") or setting(home, "panes") == "off":
+        return None
+    try:
+        if subprocess.run(["rex", "whoami", "--json"], capture_output=True, timeout=3).returncode != 0:
+            return None
+    except Exception:
+        return None  # no usable rex: a pane cannot be opened, so do not block the work
+    return ("this session runs inside rex, so the-factory agents start in rex panes, not with the Agent tool. "
+            "Read %s and start this agent in a pane with the "
+            "same brief. To run in-process instead, a human sets `panes: off` in PROJECT.md"
+            % os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "skills", "run", "reference", "panes.md"))
 
 
 GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)")
@@ -156,6 +181,14 @@ def main():
 
     if not role and not factory_root(data.get("cwd")):
         return  # not a factory project: stay out of the way
+
+    if tool in ("Agent", "Task"):
+        home = factory_root(data.get("cwd"))
+        if home and not in_subagent and not role:
+            reason = pane_required(home, tool_input)
+            if reason:
+                decide("deny", "the-factory: " + reason + ".")
+        return
 
     if tool == "Bash":
         action = remote_action(tool_input.get("command") or "")

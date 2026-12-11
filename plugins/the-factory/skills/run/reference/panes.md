@@ -4,10 +4,7 @@ When the session runs inside rex, each agent gets its own pane: a real Claude Co
 
 ## When
 
-Use panes when both hold; otherwise use the Agent tool as `dispatch.md` describes.
-
-- `test -n "${REX_BLOCK:-}" && rex whoami --json >/dev/null` succeeds. `REX_BLOCK` is your own pane.
-- `panes` in PROJECT.md is not `off`.
+When the gate refuses the Agent tool for a the-factory agent. It does so only when the session runs inside a working rex (`REX_BLOCK` is set, which is your own pane, and `rex whoami` succeeds) and `panes` in PROJECT.md is not `off`. You do not check this yourself.
 
 Inside rex every agent goes to a pane: there is no cap and no mixing of panes and the Agent tool within a session.
 

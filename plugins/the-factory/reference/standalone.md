@@ -66,7 +66,7 @@ Add only the inputs the calling skill lists. Agents are addressed as `the-factor
 
 ## Panes
 
-Inside rex (`test -n "${REX_BLOCK:-}"`), when a factory home is found and its `panes` is not `off`, run the agent in a pane as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/panes.md` describes, so the human can watch it. Replace the brief's first line with `Work file: H/.the-factory/work/standalone-<role>.md`, put the brief file next to it, and wait on that work file. There is no `STATE.md` to record the pane in: close it as soon as the work file is read, then delete both files. Without a home, or outside rex, use the Agent tool.
+When the gate refuses the Agent tool because the session runs inside rex, run the agent in a pane as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/panes.md` describes, so the human can watch it. Replace the brief's first line with `Work file: H/.the-factory/work/standalone-<role>.md`, put the brief file next to it, and wait on that work file. There is no `STATE.md` to record the pane in: close it as soon as the work file is read, then delete both files. Without a home, or outside rex, the gate does not refuse and the Agent tool is used.
 
 ## Relaying the result
 
