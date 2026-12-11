@@ -30,6 +30,13 @@ factory가 변경할 수 있는 저장소마다 한 행을 둡니다. `path`는 
 | prose | 보고서, 커밋 메시지, PR 본문 | humanizer | <resolved: 이름 / missing> |
 | pr-body | PR 설명 작성 | pr | <resolved: 이름 / missing> |
 
+## 기억
+
+wiki: .the-factory/wiki
+memory: on
+
+`wiki`는 librarian이 관리하는 폴더입니다. 이 홈 기준 상대 경로이거나, 기존 Obsidian vault 같은 절대 경로를 적습니다. `memory: off`는 `spec`의 자동 조회와 `ship`의 자동 기록을 끕니다. `/the-factory:librarian`은 그대로 동작합니다.
+
 ## 한도
 
 max-attempts: 5
@@ -38,4 +45,4 @@ ship-squash: yes
 panes: auto
 pane-timeout-minutes: 30
 
-`panes: auto`는 세션이 herdr 안에서 돌 때 에이전트마다 herdr pane을 따로 띄웁니다. `off`는 항상 프로세스 내 서브에이전트를 씁니다.
+`panes: auto`는 세션이 rex 안에서 돌 때 에이전트마다 rex pane을 따로 띄웁니다. `off`는 항상 프로세스 내 서브에이전트를 씁니다.

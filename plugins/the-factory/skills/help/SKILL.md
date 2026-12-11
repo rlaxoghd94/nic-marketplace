@@ -13,12 +13,13 @@ Answer in the home's `language` if a factory home is found (the nearest ancestor
 
 ## 1. Commands
 
-Show these two tables. If the argument names one command, show only its row and one example.
+Show these tables. If the argument names one command, show only its row and one example.
 
 Pipeline, in order:
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
+| `/the-factory:setup` | | Check this machine: required and recommended tools and skills, with install commands |
 | `/the-factory:init` | `[single\|workspace] [path] [refresh]` | Set up a home: language, repositories and their commands, integrations |
 | `/the-factory:spec` | `<topic> [request]` | Write or revise the spec with you until you confirm it |
 | `/the-factory:run` | `<topic>` | Plan, build, simplify, verify, and report for your approval; resumes from saved state |
@@ -32,6 +33,14 @@ On their own, in any repository, no `init` needed:
 | `/the-factory:verify` | `<spec path \| topic> [path] [target]` | Check a change against a spec, criterion by criterion |
 | `/the-factory:risk` | `[path] [uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
 | `/the-factory:critique` | `<document path \| topic> [path]` | Find gaps and unverifiable criteria in a spec |
+
+Memory, in a factory home:
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `/the-factory:librarian` | `<question>` | Ask what the wiki knows |
+| `/the-factory:librarian` | `ingest <topic \| file>` | File a topic or a document into the wiki; `ship` does this by itself |
+| `/the-factory:librarian` | `note <text>` | File something you state as a decision |
 
 `path` is a repository or worktree directory; left out, the current directory is used. A target left out means your uncommitted changes if there are any (new untracked files included), otherwise the current branch against the default branch.
 

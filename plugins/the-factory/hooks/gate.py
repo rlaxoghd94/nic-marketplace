@@ -4,14 +4,14 @@
 1. Remote gate: `git push` and state-changing `gh` commands never run without a
    human decision. Main session -> permission prompt ("ask"); bypassPermissions
    mode -> deny, because a prompt is not guaranteed there; any subagent, and any
-   the-factory agent running as its own session (a herdr pane), -> deny.
+   the-factory agent running as its own session (a rex pane), -> deny.
    A push or pull request from a topic's branch is checked against the record
    first: unless that topic is `approved` and the branch's tree is the tree the
    human approved, it is denied in every mode. Task branches and force pushes
    of a topic branch are always denied.
 2. Write boundaries for the-factory subagents: inside `.the-factory/` they may
    write only under a `work/` directory, and the read-only roles may not write
-   anywhere else.
+   anywhere else. The librarian may also write inside the wiki.
 
 The gate is active when the working directory is under a factory home (a folder
 holding `.the-factory/`), when it is inside a repository that `init` registered
@@ -27,7 +27,7 @@ import subprocess
 import sys
 
 PLUGIN = "the-factory"
-READ_ONLY_ROLES = {"explorer", "spec-critic", "planner", "verifier", "risk-reviewer"}
+READ_ONLY_ROLES = {"explorer", "spec-critic", "planner", "verifier", "risk-reviewer", "librarian"}
 
 GIT_PUSH = re.compile(r"\bgit\b(?:\s+(?:-[cC]\s+\S+|-{1,2}[\w-]+(?:=\S+)?))*\s+push\b")
 GH_GROUP = re.compile(
@@ -65,6 +65,19 @@ def factory_root(cwd):
     except Exception:
         pass
     return None
+
+
+def wiki_dir(home):
+    """The folder the librarian may write: PROJECT.md's `wiki:` line, relative to the home."""
+    value = ""
+    try:
+        for line in open(os.path.join(home, ".the-factory", "PROJECT.md"), encoding="utf-8", errors="replace"):
+            if line.startswith("wiki:"):
+                value = line.split(":", 1)[1].strip()
+                break
+    except OSError:
+        pass
+    return os.path.realpath(os.path.join(home, os.path.expanduser(value or ".the-factory/wiki")))
 
 
 GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)")
@@ -148,7 +161,7 @@ def main():
         action = remote_action(tool_input.get("command") or "")
         if not action:
             return
-        if in_subagent or role:  # a role also covers an agent running as its own session in a herdr pane
+        if in_subagent or role:  # a role also covers an agent running as its own session in a rex pane
             decide("deny", "the-factory: agents never touch the remote (%s). Report back instead." % action)
         home = factory_root(data.get("cwd"))
         if home and (action == "git push" or action.startswith("gh pr")):
@@ -162,6 +175,10 @@ def main():
 
     if role:
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+        if role == "librarian":
+            home = factory_root(data.get("cwd"))
+            if home and (os.path.realpath(path) + os.sep).startswith(wiki_dir(home) + os.sep):
+                return
         norm = os.path.abspath(path).replace(os.sep, "/")
         marker = "/.the-factory/"
         segments = norm.split(marker, 1)[1].split("/") if marker in norm else []

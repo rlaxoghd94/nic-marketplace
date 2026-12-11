@@ -30,6 +30,13 @@ Per repository: the commit message convention seen in `git log` (or a rule file 
 | prose | reports, commit messages, PR bodies | humanizer | <resolved: name / missing> |
 | pr-body | pull request description | pr | <resolved: name / missing> |
 
+## Memory
+
+wiki: .the-factory/wiki
+memory: on
+
+`wiki` is the folder the librarian keeps, relative to this home, or an absolute path such as an existing Obsidian vault. `memory: off` stops the automatic recall in `spec` and filing in `ship`; `/the-factory:librarian` still works.
+
 ## Limits
 
 max-attempts: 5
@@ -38,4 +45,4 @@ ship-squash: yes
 panes: auto
 pane-timeout-minutes: 30
 
-`panes: auto` runs each agent in its own herdr pane when the session is inside herdr; `off` always uses in-process subagents.
+`panes: auto` runs each agent in its own rex pane when the session is inside rex; `off` always uses in-process subagents.

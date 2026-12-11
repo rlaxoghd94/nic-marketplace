@@ -26,6 +26,7 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 
 | 명령 | 하는 일 |
 | --- | --- |
+| `/the-factory:setup` | 기기마다 한 번. 필수·권장 도구와 skill을 확인하고 설치 명령 출력 |
 | `/the-factory:init [single\|workspace] [경로]` | 홈마다 한 번. 영어/한국어 선택, 저장소별 명령 탐지, 게이트에 저장소 등록, 연동 확인 |
 | `/the-factory:spec <주제> [요청]` | 사람과 대화하며 spec 작성·수정. 세션의 모델과 추론 수준을 그대로 사용 |
 | `/the-factory:run <주제>` | 확정된 spec으로 계획·구현·검증, 또는 기록된 상태에서 재개 |
@@ -45,6 +46,20 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 `경로`는 저장소나 worktree 디렉터리이고, 생략하면 현재 위치의 저장소를 씁니다. 대상을 생략하면 커밋하지 않은 변경이 있을 때는 그것을, 없을 때는 기본 브랜치 대비 현재 브랜치를 봅니다. stage나 커밋을 해 둘 필요는 없습니다. 추적되지 않는 새 파일도 커밋하지 않은 변경에 포함됩니다. `simplify`만 스냅샷으로 보호할 수 없다는 이유로 추적되지 않는 파일을 `git add` 전까지 제외합니다.
 
 커밋하지 않았거나 staged 상태인 작업에 `simplify`를 돌리면 먼저 `git stash create`로 스냅샷을 남기고 해시를 알려 줍니다. 그다음 커밋이나 staging 없이 작업 트리만 고치므로 `git diff`로 무엇을 했는지 그대로 볼 수 있고, `git restore --source=<해시> --worktree -- .`로 되돌릴 수 있습니다. 이 명령들의 결과는 factory의 승인 기록이 아닙니다.
+
+### 기억
+
+librarian이 홈 안에 위키를 관리합니다. 덕분에 새 주제는 이전 주제에서 정해진 것을 이어받아 시작합니다. `spec`은 초안을 쓰기 전에 이미 알려진 것을 묻고, `ship`은 그 주제에서 배운 것을 기록하게 합니다. `PROJECT.md`에 `memory: off`를 두면 둘 다 건너뜁니다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `/the-factory:librarian <질문>` | 위키에 있는 내용을 묻기. 답에는 출처 페이지가 붙음 |
+| `/the-factory:librarian ingest <주제 \| 파일>` | `ship`을 거치지 않은 작업을 위해 주제나 문서를 직접 기록 |
+| `/the-factory:librarian note <내용>` | 지금 말한 내용을 결정으로 기록 |
+
+위키의 페이지는 세 종류입니다. `decisions/`는 사람이 말한 것, `map/`은 코드의 위치와 연결(사실이었던 커밋 표시 포함), `gotchas/`는 잘못됐던 것과 실제 확인 방법입니다. 위키에서 나온 코드 사실은 explorer가 확인할 단서로만 씁니다. verifier와 test-writer에게는 위키를 보여 주지 않습니다.
+
+위키 위치는 `PROJECT.md`의 `wiki:` 줄에 적습니다. 기본값은 `.the-factory/wiki`이고, 기존 Obsidian vault 같은 절대 경로도 됩니다. 위키링크를 쓴 일반 Markdown 폴더라서 Obsidian에서 그대로 열립니다.
 
 planner, implementer, test-writer, explorer에는 단독 명령이 없습니다. 계획·작업·소유 파일 없이는 메인 세션이 하는 일과 다를 것이 없기 때문입니다.
 
@@ -66,6 +81,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 에이전트 | 목적 | 쓰기 범위 | 모델 / 추론 |
 | --- | --- | --- | --- |
 | explorer | 근거가 달린 저장소 사실 조사 | 작업 파일 | haiku / low |
+| librarian | 위키 조회와 기록 | 작업 파일, 위키 | haiku / low |
 | spec-critic | spec의 구멍과 검증 불가능한 기준 지적 | 작업 파일 | fable / high |
 | planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | opus / medium, scale L은 fable / high |
 | implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현 | 소유 파일 | sonnet / high |
@@ -85,6 +101,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | `bypassPermissions` 모드에서 조용한 push 불가 | 프롬프트가 보장되지 않으므로 hook이 `deny` 반환 |
 | 읽기 전용 에이전트는 작업 파일 외에 쓰지 못함 | hook이 그 밖의 `Edit`/`Write` 호출을 거부 |
 | 서브에이전트는 spec·상태·보고서를 고치지 못함 | hook이 `.the-factory/`에서 `work/` 밖 쓰기를 거부 |
+| 위키는 librarian만 쓰고, librarian은 위키 외에 쓰지 못함 | hook이 `wiki:` 폴더 아래 쓰기만 허용하고 나머지는 거부 |
 | 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함 |
 | 작업 브랜치는 push 불가, 토픽 브랜치는 강제 push 불가 | hook이 `deny` 반환 |
 | 파일 소유, 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |
@@ -95,7 +112,8 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 
 ```
 .the-factory/
-  PROJECT.md            언어, 모드, 저장소와 저장소별 명령, 연동, 한도
+  PROJECT.md            언어, 모드, 저장소와 저장소별 명령, 연동, 위키 위치, 한도
+  wiki/                 librarian의 페이지: index.md, log.md, decisions/, map/, gotchas/
   <주제>/
     spec.md             요구사항과 인수 기준
     STATE.md            단계, 시도 번호, 변경 대상 저장소, 작업 표, 다음 행동
@@ -109,7 +127,7 @@ single 모드에서 `init`은 추적을 선택하지 않는 한 `.git/info/exclu
 
 ## 연동
 
-모두 선택 사항입니다. 설치되어 있으면 이름으로 호출하고, 없으면 대체 방식으로 진행합니다. 저장소별로 `PROJECT.md`의 연동 표에서 바꾸거나 끌 수 있습니다.
+`/the-factory:setup`이 아래 항목을 모두 확인하고 빠진 것의 설치 명령을 보여 줍니다. mattpocock-skills는 필수이고, 나머지는 권장이며 없으면 대체 방식으로 진행합니다. slot은 `PROJECT.md`의 연동 표에서 바꾸거나 끌 수 있습니다.
 
 | slot | 기본 skill | 쓰이는 곳 | 없을 때 |
 | --- | --- | --- | --- |
@@ -130,19 +148,20 @@ claude plugin marketplace add /path/to/nic-marketplace
 claude plugin install the-factory@nic-marketplace --scope user
 ```
 
-그다음 저장소나 워크스페이스 폴더에서 `/the-factory:init`을 실행합니다. 프로젝트 하나에서만 켜려면 `--scope local`을 씁니다. 게이트 실행에 `python3`가 필요합니다.
+그다음 `/the-factory:setup`을 한 번 실행하고, 저장소나 워크스페이스 폴더에서 `/the-factory:init`을 실행합니다. 프로젝트 하나에서만 켜려면 `--scope local`을 씁니다. 게이트 실행에 `python3`가 필요합니다.
 
-## herdr에서 에이전트 지켜보기
+## rex에서 에이전트 지켜보기
 
-`/the-factory:spec`이나 `/the-factory:run`을 [herdr](https://herdr.dev)가 관리하는 터미널 pane에서 실행하면(`HERDR_ENV=1`), 에이전트마다 별도 pane에 Claude Code 세션이 하나씩 뜨고, 결과가 기록되면 그 pane은 닫힙니다. herdr 밖이거나 `PROJECT.md`에 `panes: off`가 있으면 프로세스 내 서브에이전트로 돕니다. 브리프, 작업 파일, 게이트는 그대로입니다.
+명령을 rex 터미널 pane에서 실행하면(`REX_BLOCK` 설정됨), 그 명령이 부르는 에이전트마다 별도 pane에 Claude Code 세션이 하나씩 뜨고, 결과가 기록되면 그 pane은 닫힙니다. rex 밖이거나 `PROJECT.md`에 `panes: off`가 있으면 프로세스 내 서브에이전트로 돕니다. 브리프, 작업 파일, 게이트는 그대로입니다.
 
 - pane 에이전트는 사용자의 Claude Code 설정으로 돕니다. 권한 프롬프트에서 멈추면 orchestrator가 어느 pane이 기다리는지 알려 주고, 답은 그 pane에서 합니다.
-- 에이전트 pane은 동시에 네 개까지 엽니다. 열린 pane은 `STATE.md`에 적히므로 세션을 다시 시작해도 정리할 수 있습니다.
-- `init`과 에이전트 단독 실행 스킬은 항상 프로세스 내 서브에이전트를 씁니다.
+- pane 수에 상한은 없습니다. 작업 여섯 개짜리 wave는 pane 여섯 개를 엽니다. 오케스트레이터 오른쪽에 한 열에 세 개씩 쌓입니다. 열린 pane은 `STATE.md`에 적히므로 세션을 다시 시작해도 정리할 수 있습니다.
+- `init`도 pane을 씁니다. 단독 실행 명령과 `/the-factory:librarian`은 factory 홈이 있으면 pane을, 없으면 프로세스 내 서브에이전트를 씁니다.
 
 ## 한도와 알려진 빈틈
 
 - 모델과 추론 수준의 기본값은 각 에이전트의 frontmatter에 있습니다. planner가 작업별로 implementer를 opus로 올릴 수 있습니다.
 - `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다.
-- herdr pane 모드는 아직 처음부터 끝까지 돌려 보지 못했습니다. 작업별 추론 수준 변경은 pane 에이전트에 전달할 수 없어서 에이전트 기본값으로 돕니다.
+- rex pane 모드와 librarian은 아직 처음부터 끝까지 돌려 보지 못했습니다. 권한 프롬프트에서 멈춘 pane 에이전트는 사람이 먼저 보지 않는 한 대기 시간(`pane-timeout-minutes`)이 끝나야 알아챕니다.
+- 위키에는 아직 점검·통합 단계가 없습니다. librarian은 페이지를 제자리에서 고치고, 한 번 기록할 때 최대 다섯 페이지만 바꿉니다.
 - hook의 `ask`가 모든 권한 모드에서 프롬프트를 띄우는지는 문서에 없습니다. 그래서 `bypassPermissions`에서는 거부하도록 했습니다.

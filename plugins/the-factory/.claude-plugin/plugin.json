@@ -1,7 +1,7 @@
 {
   "name": "the-factory",
-  "version": "0.5.2",
-  "description": "Spec-driven development pipeline with eight bounded subagents and a mandatory human approval gate before anything reaches the remote",
+  "version": "0.6.0",
+  "description": "Spec-driven development pipeline with nine bounded subagents, a wiki that remembers across topics, and a mandatory human approval gate before anything reaches the remote",
   "author": { "name": "nic" },
   "keywords": ["spec", "subagents", "orchestration", "human-in-the-loop", "verification"]
 }
