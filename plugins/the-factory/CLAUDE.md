@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`the-factory` is a Claude Code plugin (one of the plugins in the `nic-marketplace` repo two levels up). It is almost entirely Markdown prompts: skills, agent definitions, templates. The executable code is `hooks/gate.py` and the dashboard server (`skills/dashboard/server.py`, which has unit tests). There is no build or lint step.
+
+## Checking changes
+
+The gate is a PreToolUse hook that reads one JSON payload on stdin. Test it by piping a payload from a folder that contains `.the-factory/` (otherwise it exits silently):
+
+```bash
+mkdir -p /tmp/g/.the-factory && echo '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"/tmp/g","agent_id":"x","agent_type":"the-factory:implementer"}' | python3 hooks/gate.py
+```
+
+Fields that change the decision: `tool_name`, `tool_input`, `cwd`, `agent_id` (set = subagent), `agent_type` (`the-factory:<role>`), `permission_mode`, and env `REX_BLOCK`. No output means allow. Any exception falls back to `ask` (fail closed). Keep it that way.
+
+The dashboard server (`skills/dashboard/server.py`) is the other piece of code. It has unit tests:
+
+```bash
+python3 -m unittest discover -s skills/dashboard -p 'test_*.py' -v
+python3 skills/dashboard/server.py --home skills/dashboard/tests/fixtures/home --port 8799   # then open the URL; ui/index.html?mock=1 works without the server
+```
+
+To try the plugin end to end, install it from the local marketplace (`claude plugin marketplace add /path/to/nic-marketplace`, then `claude plugin install the-factory@nic-marketplace`) and run `/the-factory:init` in a scratch repository.
+
+## Architecture
+
+- **Skills (`skills/<name>/SKILL.md`)** are the slash commands. All have `disable-model-invocation: true`, so only a human starts them. Each one handles `help` and a missing argument by printing its usage. The pipeline skills are `setup`, `init`, `spec`, `run` and `ship`. `simplify`, `verify`, `risk` and `critique` run a single agent standalone and share `reference/standalone.md`. `librarian` and `help` are the others.
+- **Agents (`agents/*.md`)** are the nine subagents. Model, effort, tools and `maxTurns` live in their frontmatter. These defaults are also listed in the README Agents table, so update both together.
+- **Shared procedure files** are read on demand, not inlined:
+  - `skills/run/reference/dispatch.md`: what each agent may be given and how to brief it. `spec`, `run`, `ship` and `librarian` all depend on it.
+  - `skills/run/reference/panes.md`: how agents run as separate Claude sessions in rex panes. `gate.py` points the model here when it denies an Agent-tool call inside rex.
+  - `skills/run/phases/*.md`: the phases of `run`. `skills/spec/procedure.md` is the same for `spec`.
+  - Reference them with `${CLAUDE_PLUGIN_ROOT}/...` from other skills, or `${CLAUDE_SKILL_DIR}/...` from inside the same skill.
+- **Dashboard (`skills/dashboard/`)**: a read-only, standard-library web server plus a vanilla JS UI in `ui/`. It reads `.the-factory/` and the `rex` CLI only. By the user's decision it must never add Claude hooks or write factory files. Its only side effect is `rex focus`, and decisions stay typed by the human in the orchestrator session.
+- **State lives on disk** under `<home>/.the-factory/`: `PROJECT.md`, `wiki/`, and per topic `spec.md`, `STATE.md`, `LOG.md`, `attempts/`, `work/`, `wt/`. Any session can resume from it. `templates/` holds the initial files (`en/` and `ko/` per language; `STATE.md` has one shared version).
+- **The gate and the prompts encode the same rules.** `gate.py` enforces some of them: remote actions need `ask` or are denied, subagents write only under `work/`, read-only roles (`READ_ONLY_ROLES`) write nothing else, only the librarian writes the wiki, a topic branch ships only when `STATE.md` says `approved` and its tree hash matches. The rest are only instructions. The README section "What is enforced, and by what" maps each rule to its mechanism. When you change a rule, update the gate, the skill or agent prompts that describe it, and that table.
+- `gate.py` reads `PROJECT.md` as plain `key: value` lines (`setting`) and reads each topic's `STATE.md` (`topic_rows`): the `phase:` line, plus the branch (column 2) and approved tree (column 4) of the `## Repos` table. If you rename keys or reshape these files in `templates/`, keep the gate's parsers in step.
+- Registered repositories are found through `.git/info/the-factory-home` (the marker `init` writes), and through a `.the-factory/` folder in a parent directory.
+
+## Conventions
+
+- **Keep `README.md` and `README.ko.md` in sync.** Every user-facing change goes into both.
+- **Version bump on every change.** Bump `version` in `.claude-plugin/plugin.json`. If the plugin description changes, also update `description` in `../../.claude-plugin/marketplace.json`. Both describe the plugin as having "nine bounded subagents", so update that count when you add or remove an agent.
+- Adding a command means a new `skills/<name>/SKILL.md`, plus a row in `skills/help/SKILL.md` and in both READMEs.
+- Commit messages are in Korean: `[Factory][ENH|BUG|DOC] <summary>`, then a `[Detail]` line saying what was wrong, a bullet list of changes, and the version bump as the last bullet.
+- Prompt prose style: short, declarative and specific ("Do not...", "Only..."). Each rule says what is enforced and by which mechanism. Avoid hedging.
