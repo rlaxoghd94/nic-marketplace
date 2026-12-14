@@ -201,6 +201,13 @@ class HttpTests(unittest.TestCase):
             code, _ = self.req("GET", path)
             self.assertEqual(code, 404, path)
 
+    def test_foreign_host_refused(self):
+        self.assertEqual(self.req("GET", "/api/state", headers={"Host": f"evil.example:{self.port}"})[0], 403)
+        self.assertEqual(self.req("GET", "/api/state", headers={"Host": f"localhost:{self.port}"})[0], 200)
+        code, _ = self.req("POST", "/api/focus", json.dumps({"pane_id": B3}), {"Host": "evil.example"})
+        self.assertEqual(code, 403)
+        self.assertEqual(self.fake.focused, [])
+
     def test_focus(self):
         hdr = {"Content-Type": "application/json"}
         code, r = self.req("POST", "/api/focus", json.dumps({"pane_id": "block:nope"}), hdr)

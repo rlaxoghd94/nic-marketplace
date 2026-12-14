@@ -499,7 +499,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def foreign_host(self):
+        """True, after answering 403, when Host is not this server: a page that rebinds its own name to 127.0.0.1 gets nothing."""
+        port = self.server.server_address[1]
+        if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return False
+        self.send_json({"error": "foreign host"}, 403)
+        return True
+
     def do_GET(self):
+        if self.foreign_host():
+            return
         path = urlparse(self.path).path
         try:
             if path in ("/", "/index.html"):
@@ -572,6 +582,8 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(1)
 
     def do_POST(self):
+        if self.foreign_host():
+            return
         path = urlparse(self.path).path
         if path != "/api/focus":
             return self.send_json({"error": "not found"}, 404)
