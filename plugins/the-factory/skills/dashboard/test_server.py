@@ -208,6 +208,16 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(code, 403)
         self.assertEqual(self.fake.focused, [])
 
+    def test_dropped_connection_is_quiet(self):
+        import contextlib, io, socket, struct, time
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            s = socket.create_connection(("127.0.0.1", self.port))
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close sends RST
+            s.close()
+            time.sleep(0.3)
+        self.assertEqual(err.getvalue(), "")
+
     def test_focus(self):
         hdr = {"Content-Type": "application/json"}
         code, r = self.req("POST", "/api/focus", json.dumps({"pane_id": "block:nope"}), hdr)

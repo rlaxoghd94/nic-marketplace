@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -617,6 +618,12 @@ class DashboardServer(ThreadingHTTPServer):
     def shutdown(self):
         self.stopping = True
         super().shutdown()
+
+    def handle_error(self, request, client_address):
+        """A browser dropping a connection is not an error worth a traceback."""
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def find_home(start):
