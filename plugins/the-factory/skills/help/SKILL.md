@@ -34,6 +34,12 @@ On their own, in any repository, no `init` needed:
 | `/the-factory:risk` | `[path] [uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
 | `/the-factory:critique` | `<document path \| topic> [path]` | Find gaps and unverifiable criteria in a spec |
 
+Watching, in a factory home:
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `/the-factory:dashboard` | `[stop] [port]` | Open the live dashboard in the browser, or stop it |
+
 Memory, in a factory home:
 
 | Command | Arguments | What it does |

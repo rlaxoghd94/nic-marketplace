@@ -1,0 +1,113 @@
+{
+ "topic": "checkout-retry",
+ "n": 2,
+ "scale": "M",
+ "repos": [
+  {
+   "repo": "api",
+   "branch": "factory/checkout-retry",
+   "base": "main",
+   "head": "4be01d9",
+   "tree": "a3f91c2e8d0b4f6a"
+  },
+  {
+   "repo": "web",
+   "branch": "factory/checkout-retry",
+   "base": "main",
+   "head": "77c2a10",
+   "tree": "c71e0b8a9f3d21e4"
+  }
+ ],
+ "acs": [
+  {
+   "id": "AC-1",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "pnpm test retry.spec.ts → 12 passed"
+  },
+  {
+   "id": "AC-2",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "backoff 1s, 2s, 4s seen in retry.log"
+  },
+  {
+   "id": "AC-3",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "duplicate charge test → 0 extra charges"
+  },
+  {
+   "id": "AC-4",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "playwright retry-banner.spec → 4 passed"
+  },
+  {
+   "id": "AC-5",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "banner hides after success (screenshot in work file)"
+  },
+  {
+   "id": "AC-6",
+   "repo": "api, web",
+   "verdict": "PASS",
+   "evidence": "retry_state field sent by api, read by web"
+  },
+  {
+   "id": "AC-7",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "no retry on 4xx declines → 3 cases"
+  },
+  {
+   "id": "AC-8",
+   "repo": "api",
+   "verdict": "UNVERIFIED",
+   "evidence": "provider sandbox unreachable from agent"
+  },
+  {
+   "id": "AC-9",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "axe: retry banner has role=status"
+  },
+  {
+   "id": "AC-10",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "metric payment_retry_total emitted"
+  }
+ ],
+ "approved_trees": null,
+ "markdown": "# Attempt 2: checkout-retry\n",
+ "summary": "Failed card payments are now retried up to three times with backoff, and the checkout page shows the retry state. Nine of ten criteria pass by execution; AC-8 needs the payment provider's sandbox, which the verifier could not reach. One new environment variable must be set before deploy.",
+ "not_verified": [
+  "AC-8 — real provider retry with a soft decline. Check yourself: run pnpm e2e:payments --sandbox with your sandbox key."
+ ],
+ "risks": [
+  "MEDIUM api/config — PAYMENT_RETRY_MAX has no default in production config; deploy without it disables retry (confidence: high)"
+ ],
+ "human_checks": [
+  "PAYMENT_RETRY_MAX is set in the deploy pipeline.",
+  "Pre-existing failure cart.legacy.spec fails on base too."
+ ],
+ "look_first": [
+  {
+   "location": "api/src/payments/retry.ts:42",
+   "why": "idempotency key reuse across retries"
+  },
+  {
+   "location": "web/src/checkout/RetryBanner.tsx:18",
+   "why": "polling stops on unmount"
+  }
+ ],
+ "assumptions": [
+  "t2 — the spec did not say whether retries survive a server restart; they do not.",
+  "t4 — new interface field retry_state on the checkout response."
+ ],
+ "simplification": "ponytail-review · +341 → +268",
+ "decision": "pending",
+ "feedback": null
+}

@@ -1,0 +1,90 @@
+{
+ "topic": "checkout-retry",
+ "n": 1,
+ "scale": "M",
+ "repos": [
+  {
+   "repo": "api",
+   "branch": "factory/checkout-retry",
+   "base": "main",
+   "head": "4be01d9",
+   "tree": "a3f91c2e8d0b4f6a"
+  },
+  {
+   "repo": "web",
+   "branch": "factory/checkout-retry",
+   "base": "main",
+   "head": "77c2a10",
+   "tree": "c71e0b8a9f3d21e4"
+  }
+ ],
+ "acs": [
+  {
+   "id": "AC-1",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "pnpm test retry.spec.ts → 12 passed"
+  },
+  {
+   "id": "AC-2",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "backoff 1s, 2s, 4s seen in retry.log"
+  },
+  {
+   "id": "AC-3",
+   "repo": "api",
+   "verdict": "FAIL",
+   "evidence": "duplicate charge seen on timeout"
+  },
+  {
+   "id": "AC-4",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "playwright retry-banner.spec → 4 passed"
+  },
+  {
+   "id": "AC-5",
+   "repo": "web",
+   "verdict": "FAIL",
+   "evidence": "banner stays after success"
+  },
+  {
+   "id": "AC-6",
+   "repo": "api, web",
+   "verdict": "PASS",
+   "evidence": "retry_state field sent by api, read by web"
+  },
+  {
+   "id": "AC-7",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "no retry on 4xx declines → 3 cases"
+  },
+  {
+   "id": "AC-8",
+   "repo": "api",
+   "verdict": "UNVERIFIED",
+   "evidence": "provider sandbox unreachable from agent"
+  },
+  {
+   "id": "AC-9",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "axe: retry banner has role=status"
+  }
+ ],
+ "approved_trees": null,
+ "markdown": "# Attempt 1: checkout-retry\n",
+ "summary": "Retry with backoff works; duplicate-charge protection and banner dismissal fail.",
+ "not_verified": [
+  "AC-8 — provider sandbox unreachable from agent."
+ ],
+ "risks": [],
+ "human_checks": [],
+ "look_first": [],
+ "assumptions": [],
+ "simplification": "not run",
+ "decision": "rejected",
+ "feedback": "Retries charge the card twice when the provider times out. The banner never goes away after success."
+}

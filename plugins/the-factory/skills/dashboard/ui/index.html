@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" class="latte">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>the-factory dashboard</title>
+<script>
+  // Set the theme before first paint so the page never flashes the wrong palette.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('factory.theme'); } catch (e) {}
+    if (t !== 'latte' && t !== 'frappe') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'frappe' : 'latte';
+    document.documentElement.className = t;
+  })();
+</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<div id="banner" class="banner" role="alert" hidden></div>
+<div id="app" class="shell"><main class="main"><p class="desc">Loading…</p></main></div>
+<div id="modal-root"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

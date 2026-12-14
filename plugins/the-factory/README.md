@@ -61,6 +61,14 @@ The wiki has three kinds of page: `decisions/` (what a human stated), `map/` (wh
 
 Where the wiki lives is the `wiki:` line of `PROJECT.md`: `.the-factory/wiki` by default, or an absolute path such as an existing Obsidian vault. The folder is plain Markdown with wikilinks and opens in Obsidian as it is.
 
+### Dashboard
+
+| Command | What it does |
+| --- | --- |
+| `/the-factory:dashboard [stop] [port]` | Open a live dashboard in the browser, or stop it |
+
+It shows every topic's phase and attempts, the agents of the current attempt with their model, effort and working directory, the open rex panes, and what is waiting on you, and it opens each attempt's report as a page. It updates on its own as the files change. It reads `.the-factory/` and `rex` and nothing else: no hook, and it writes no factory file. Approve and Reject on a report only copy the reply and focus the orchestrator's pane, because a decision still has to be typed there by you. It is `skills/dashboard/server.py`, Python standard library only, on 127.0.0.1.
+
 The planner, implementer, test-writer and explorer have no command of their own: without a plan, a task and owned files they do nothing the main session would not do.
 
 ## Single repository or workspace

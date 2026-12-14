@@ -1,0 +1,648 @@
+// the-factory dashboard UI. Vanilla JS, no build. Renders /api/state and
+// /api/topics/<t>/attempts/<n>; ?mock=1 reads ui/mock/*.json instead.
+// The dashboard never decides: buttons copy text and focus a rex pane, the human sends.
+'use strict';
+
+const MOCK = new URLSearchParams(location.search).has('mock');
+const PHASES = ['spec', 'interview', 'plan', 'build', 'simplify', 'verify', 'report', 'awaiting-human', 'approved', 'shipped'];
+
+let S = null;              // last /api/state
+let mockOffset = 0;        // mock mode: shift "now" so elapsed times match the sample story
+let offline = false;
+const reports = new Map(); // "topic/n" -> report JSON | {error}
+const attemptSig = new Map(); // "topic/n" -> JSON of the state's attempts[] entry, to refetch on change
+const openDetails = new Map(); // details key -> open?
+const compareOn = new Set(); // "topic/n" with the comparison shown
+const drafts = new Map();  // topic -> feedback draft
+
+// ---------- helpers ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dash = (v) => (v === null || v === undefined || v === '' ? '–' : esc(v));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: not remembered */ } },
+};
+function hhmm(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? '–' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+function elapsed(iso) {
+  const t = Date.parse(iso);
+  if (isNaN(t)) return '–';
+  const m = Math.max(0, Math.floor((Date.now() - mockOffset - t) / 60000));
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+const shortId = (id) => String(id || '').replace(/^block:/, '').slice(-8);
+let toastTimer;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+}
+
+// ---------- data ----------
+async function getJSON(url) {
+  const r = await fetch(url, { cache: 'no-store' });
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* non-JSON body */ }
+  if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
+  return j;
+}
+const api = {
+  state: () => getJSON(MOCK ? '/ui/mock/state.json' : '/api/state'),
+  attempt: (t, n) => getJSON(MOCK ? `/ui/mock/attempt-${encodeURIComponent(t)}-${n}.json`
+    : `/api/topics/${encodeURIComponent(t)}/attempts/${n}`),
+  async focus(id) {
+    if (MOCK) return { ok: true, mock: true };
+    const r = await fetch('/api/focus', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pane_id: id }) });
+    try { return await r.json(); } catch (e) { return { ok: false, error: `HTTP ${r.status}` }; }
+  },
+};
+
+async function focusPane(id, name) {
+  try {
+    const r = await api.focus(id);
+    if (r.mock) toast(`Mock mode: would focus ${name || id}.`);
+    else if (r.ok) toast(`Focused ${name || shortId(id)} in rex.`);
+    else toast(`Could not focus the pane: ${r.error || 'unknown error'}`);
+    return !!r.ok;
+  } catch (e) {
+    toast('Could not reach the dashboard server.');
+    return false;
+  }
+}
+
+// ---------- routing ----------
+function route() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === 'topic' && parts[1]) {
+    if (parts[2] === 'attempt' && /^\d+$/.test(parts[3] || '')) return { view: 'report', topic: parts[1], n: +parts[3] };
+    return { view: 'dash', topic: parts[1] };
+  }
+  return { view: 'dash', topic: null };
+}
+const topicHref = (t) => `#/topic/${encodeURIComponent(t)}`;
+const reportHref = (t, n) => `#/topic/${encodeURIComponent(t)}/attempt/${n}`;
+const findTopic = (name) => (S && S.topics || []).find((t) => t.name === name) || null;
+function defaultTopic() {
+  if (!S || !S.topics || !S.topics.length) return null;
+  const w = (S.waiting || []).find((x) => findTopic(x.topic));
+  return w ? w.topic : S.topics[0].name;
+}
+const isWaiting = (name) => (S.waiting || []).some((w) => w.topic === name);
+const rexOn = () => !!(S && S.rex && S.rex.available);
+
+// ---------- icons ----------
+const ICON = {
+  logo: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21V9l6 4V9l6 4V5h6v16z"/></svg>',
+  sun: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  chev: '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+};
+
+// ---------- theme ----------
+const dark = () => document.documentElement.classList.contains('frappe');
+function themeButton() {
+  const d = dark();
+  return `<button type="button" class="btn theme" data-act="theme" data-k="theme" aria-pressed="${d}" aria-label="Dark theme">${d ? ICON.sun : ICON.moon}<span>${d ? 'Light' : 'Dark'}</span></button>`;
+}
+function toggleTheme() {
+  const t = dark() ? 'latte' : 'frappe';
+  document.documentElement.className = t;
+  store.set('factory.theme', t);
+  render();
+}
+
+// ---------- pieces ----------
+function sidebar(current) {
+  const topics = S.topics || [];
+  const repos = (S.repos || []).length;
+  const links = topics.map((t) => {
+    const cur = t.name === current;
+    let meta;
+    if (isWaiting(t.name) && !cur) meta = '<span class="needs"><span class="dot s" style="background:var(--peach)"></span>needs you</span>';
+    else {
+      const showN = ['plan', 'build', 'simplify', 'verify', 'report', 'awaiting-human'].includes(t.phase) && t.attempt != null;
+      meta = `<span class="meta">${dash(t.phase)}${showN ? ` · #${esc(t.attempt)}` : ''}</span>`;
+    }
+    return `<a class="topic${t.phase === 'shipped' ? ' done' : ''}" href="${topicHref(t.name)}" data-k="nav-${esc(t.name)}"${cur ? ' aria-current="page"' : ''}><span class="wrap">${esc(t.name)}</span>${meta}</a>`;
+  }).join('');
+  return `<nav class="side" aria-label="Factory home and topics">
+    <div class="brand">${ICON.logo}<span>the-factory</span></div>
+    <div class="group"><div class="label">Home</div>
+      <div class="mono wrap">${dash(S.home)}${S.mode ? ` (${esc(S.mode)})` : ''}</div>
+      <div class="desc">${repos} repo${repos === 1 ? '' : 's'} · panes: ${dash(S.panes_mode)} · ${rexOn() ? 'rex' : 'no rex'}</div>
+    </div>
+    <div class="topics"><div class="label">Topics</div>${links || '<div class="desc">No topics yet.</div>'}</div>
+    <div class="side-foot desc"><div>Read-only. Decisions are typed by you in the orchestrator session.</div>${MOCK ? '<div>Mock data (?mock=1)</div>' : ''}</div>
+  </nav>`;
+}
+
+function stepper(phase) {
+  const i = PHASES.indexOf(phase);
+  return `<ol class="stepper" aria-label="Pipeline phase">${PHASES.map((p, j) =>
+    `<li class="${i >= 0 && j < i ? 'past' : ''}"${j === i ? ' aria-current="step"' : ''}>${p}</li>`).join('')}</ol>`;
+}
+
+function waitingCard() {
+  const items = S.waiting || [];
+  const rows = items.map((w, i) => {
+    let actions = '';
+    if (w.kind === 'decision') {
+      actions = `<div class="actions">
+        <a class="btn" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Open report</a>
+        <button type="button" class="btn" data-act="feedback" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-fb">Give feedback</button>
+        <button type="button" class="btn primary" data-act="approve" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-ap">Approve</button></div>`;
+    } else if (w.kind === 'permission') {
+      actions = rexOn() && w.pane_id ? `<button type="button" class="btn" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>` : '';
+    } else if (w.kind === 'spec') {
+      actions = `<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="w${i}-spec">Answer in spec session</button>`;
+    }
+    const title = w.title && w.title.startsWith(w.topic) ? w.title : `${w.topic} · ${w.title || w.kind}`;
+    return `<div class="row"><div class="row-text"><div class="row-title">${esc(title)}</div>
+      ${w.detail ? `<div class="${w.kind === 'permission' ? 'mono desc' : 'desc'} wrap">${esc(w.detail)}</div>` : ''}</div>${actions}</div>`;
+  }).join('');
+  return `<section class="card" aria-labelledby="inbox-h">
+    <div class="card-h"><h2 id="inbox-h"><span class="dot" style="background:${items.length ? 'var(--peach)' : 'var(--green)'}"></span>Waiting on you · ${items.length}</h2>
+      <span class="desc">all topics · STATE.md, attempts/, rex capture</span></div>
+    ${rows || '<p class="empty desc">Nothing is waiting on you.</p>'}
+  </section>`;
+}
+
+function decisionPill(a) {
+  const d = a.decision;
+  const color = d === 'approved' ? 'green' : d === 'rejected' ? 'red' : 'peach';
+  return `<span class="pill ${color}"><span class="dot s" style="background:var(--${color})"></span>${esc(d || 'no decision')}</span>`;
+}
+const acText = (a) => (a.ac_total != null ? `AC ${a.ac_pass ?? '–'}/${a.ac_total}` : 'AC –');
+
+function taskStatus(t) {
+  if (t.pane && t.pane.state === 'permission') return '<span class="pill peach">waiting on you</span>';
+  switch (t.status) {
+    case 'running': return '<span class="pill blue">running</span>';
+    case 'done': return `<span class="pill green">done${t.merged === 'yes' ? ' · merged' : ''}</span>`;
+    case 'blocked': return '<span class="pill red">blocked</span>';
+    case 'todo': return `<span class="pill">todo${t.after && t.after !== '-' ? ` · after ${esc(t.after)}` : ''}</span>`;
+    default: return `<span class="pill">${dash(t.status)}</span>`;
+  }
+}
+function workDir(topic, t) {
+  if (t.parallel === 'yes' && t.status !== 'todo') return `wt/${esc(t.id)} · …--${esc(t.id)}`;
+  const r = (topic.repos || []).find((x) => x.repo === t.repo);
+  return `${t.repo ? esc(t.repo) + '/' : '–'}${r && r.branch && t.status !== 'todo' ? ` · ${esc(r.branch)}` : ''}`;
+}
+function paneCell(t) {
+  if (!t.pane) return `<td class="sub">${t.status === 'done' ? 'closed' : '–'}</td>`;
+  if (!rexOn() || t.pane.state === 'gone') return `<td class="sub mono">${esc(t.pane.name || shortId(t.pane.id))}${t.pane.state === 'gone' ? ' (gone)' : ''}</td>`;
+  return `<td class="pane-cell"><button type="button" class="linkbtn" data-act="focus" data-id="${esc(t.pane.id)}" data-name="${esc(t.pane.name)}" data-k="tp-${esc(t.id)}" aria-label="Jump to pane ${esc(t.pane.name)}">${esc(t.pane.name || shortId(t.pane.id))}</button></td>`;
+}
+function taskTable(topic) {
+  const tasks = topic.tasks || [];
+  if (!tasks.length) return '<p class="desc">No tasks yet. The planner writes the task table in the plan phase.</p>';
+  const rows = tasks.map((t) => `<tr>
+    <th scope="row" class="mono">${esc(t.id)}</th>
+    <td>${dash(t.agent)}</td>
+    <td class="mono" style="white-space:nowrap">${t.model || t.effort ? `${dash(t.model)} / ${dash(t.effort)}` : '–'}</td>
+    <td>${taskStatus(t)}</td>
+    <td class="mono sub">${workDir(topic, t)}</td>
+    <td>${t.status === 'running' && t.started_at ? `<span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : '–'}</td>
+    ${paneCell(t)}</tr>`).join('');
+  return `<div class="tbl-wrap"><table class="t" style="min-width:680px">
+    <thead><tr><th scope="col" style="width:7%">Task</th><th scope="col" style="width:15%">Agent</th><th scope="col" style="width:16%">Model / effort</th>
+    <th scope="col" style="width:16%">Status</th><th scope="col" style="width:26%">Working dir · branch</th><th scope="col" style="width:8%">Elapsed</th><th scope="col" style="width:12%">Pane</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+function attemptsCard(topic) {
+  const atts = topic.attempts || [];
+  const cur = topic.attempt;
+  const hasCurReport = atts.some((a) => a.n === cur);
+  const trail = atts.slice().reverse().map((a) => a.ac_pass ?? '?');
+  if (cur != null && !hasCurReport) trail.push('?');
+  const blocks = [];
+  const open = (k, def) => (openDetails.has(k) ? openDetails.get(k) : def);
+
+  if (cur != null && !hasCurReport) {
+    const k = `${topic.name}/att-${cur}`;
+    const started = (topic.log || []).slice().reverse().find((l) => new RegExp(`attempt ${cur}\\b`).test(l.event || ''));
+    blocks.push(`<details data-k="${esc(k)}"${open(k, true) ? ' open' : ''}>
+      <summary>${ICON.chev}<span style="font-weight:700">#${esc(cur)}</span>
+        <span class="pill blue"><span class="dot s" style="background:var(--blue)"></span>in progress · ${dash(topic.phase)}</span>
+        <span class="desc">${started ? `started ${hhmm(started.time)} · ` : ''}${(topic.tasks || []).length} tasks</span>
+        <span class="desc push">AC —</span></summary>
+      <div class="att-body">${taskTable(topic)}</div></details>`);
+  }
+  atts.forEach((a) => {
+    const k = `${topic.name}/att-${a.n}`;
+    const isCur = a.n === cur;
+    const body = `${a.summary ? `<div class="wrap">${esc(a.summary)}</div>` : ''}
+      ${a.feedback ? `<div class="quote">“${esc(a.feedback)}”</div>` : ''}
+      ${isCur ? taskTable(topic) : ''}
+      <div class="actions"><a class="btn small" href="${reportHref(topic.name, a.n)}" data-k="${esc(k)}-open">Open report</a></div>`;
+    blocks.push(`<details data-k="${esc(k)}"${open(k, isCur) ? ' open' : ''}>
+      <summary>${ICON.chev}<span style="font-weight:700">#${esc(a.n)}</span>${decisionPill(a)}
+        <span class="desc">${a.ac_fail ? `${a.ac_fail} fail · ` : ''}${a.ac_unverified ? `${a.ac_unverified} not verified · ` : ''}${a.mtime ? `report ${hhmm(a.mtime)}` : ''}</span>
+        <span class="desc push">${acText(a)}</span></summary>
+      <div class="att-body${isCur ? '' : ' indent'}">${body}</div></details>`);
+  });
+  return `<section class="card" aria-labelledby="att-h">
+    <div class="card-h"><h2 id="att-h">Attempts · ${esc(topic.name)}</h2>
+      <span class="desc">attempts/&lt;N&gt;.md${trail.length ? ` · AC passed: ${trail.map(esc).join(' → ')}` : ''}</span></div>
+    ${blocks.join('') || '<p class="empty desc">No attempt has started yet.</p>'}
+  </section>`;
+}
+
+function activityCard(topic) {
+  const log = (topic.log || []).slice(0, 12);
+  return `<section class="card pad" aria-labelledby="log-h"><h2 id="log-h">Activity</h2>
+    ${log.length ? `<div class="mono log">${log.map((l) => `<div class="wrap"><span>${hhmm(l.time)}</span> ${esc(l.event)}</div>`).join('')}</div>`
+      : '<p class="desc">LOG.md is empty.</p>'}</section>`;
+}
+
+function panesCard(topic) {
+  const panes = topic.panes || [];
+  const dotColor = { working: 'var(--blue)', permission: 'var(--peach)', gone: 'var(--s1)', unknown: 'var(--s1)' };
+  const label = { working: 'working', permission: 'permission prompt', gone: 'gone', unknown: 'unknown' };
+  const items = panes.map((p, i) => `<div class="pane">
+    <div class="pane-top"><span class="dot" style="background:${dotColor[p.state] || 'var(--s1)'}"></span>
+      ${rexOn() && p.state !== 'gone' ? `<button type="button" class="linkbtn mono" data-act="focus" data-id="${esc(p.id)}" data-name="${esc(p.name)}" data-k="pane-${i}" aria-label="Jump to pane ${esc(p.name)}">${esc(p.name || shortId(p.id))}</button>`
+        : `<span class="mono" style="min-height:44px;display:inline-flex;align-items:center">${esc(p.name || shortId(p.id))}</span>`}
+      <span class="desc push">${esc(label[p.state] || p.state || 'unknown')}</span></div>
+    ${p.last_line ? `<div class="mono last">› ${esc(p.last_line)}</div>` : ''}</div>`).join('');
+  return `<section class="card pad" aria-labelledby="panes-h"><h2 id="panes-h">Open panes · rex</h2>
+    ${rexOn() ? '' : '<p class="desc">rex is not available here, so pane state is unknown and pane actions are hidden.</p>'}
+    ${items ? `<div class="panes">${items}</div>` : '<p class="desc">This topic has no open panes.</p>'}</section>`;
+}
+
+function errorsCard(topic) {
+  if (!topic.errors || !topic.errors.length) return '';
+  return `<section class="card pad errors" aria-labelledby="err-h"><h2 id="err-h">Some files could not be read</h2>
+    <ul class="list">${topic.errors.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></section>`;
+}
+
+function headerBranch(topic) {
+  const b = [...new Set((topic.repos || []).map((r) => r.branch).filter(Boolean))];
+  return b.join(', ');
+}
+
+// ---------- views ----------
+function dashboardView(name) {
+  const topic = findTopic(name);
+  if (!topic) {
+    const none = !(S.topics || []).length;
+    return `<main class="main" id="main">
+      <header class="head"><div class="head-l"><h1>${none ? 'No topics yet' : 'Topic not found'}</h1>
+        <div class="desc">${none ? 'Start one in a Claude session with <span class="mono">/the-factory:spec &lt;topic&gt;</span>. It shows up here as soon as its STATE.md exists.'
+          : `There is no topic named <span class="mono">${esc(name)}</span> in this home.`}</div></div>${themeButton()}</header>
+      ${none ? '' : waitingCard()}
+    </main>`;
+  }
+  const live = (topic.panes || []).filter((p) => p.state === 'working' || p.state === 'permission').length;
+  const ctx = ['Topic', topic.scale && topic.scale !== '-' ? `scale ${topic.scale}` : null, S.mode, headerBranch(topic)].filter(Boolean).map(esc).join(' · ');
+  return `<main class="main" id="main">
+    <header class="head">
+      <div class="head-l"><div class="desc">${ctx}</div><h1>${esc(topic.name)}</h1>
+        <div class="desc wrap">Next: ${dash(topic.next)}</div></div>
+      <div class="tiles">
+        <div class="tile"><span>Attempt</span><span>${dash(topic.attempt)} / ${dash(topic.max_attempts)}</span></div>
+        <div class="tile"><span>Fix round</span><span>${dash(topic.fix_round)} / ${dash(topic.max_fix_rounds)}</span></div>
+        <div class="tile"><span>Agents live</span><span>${rexOn() ? `${live} pane${live === 1 ? '' : 's'}` : '–'}</span></div>
+        ${themeButton()}
+      </div>
+    </header>
+    ${stepper(topic.phase)}
+    <div class="cols">
+      <div class="col-main">${errorsCard(topic)}${waitingCard()}${attemptsCard(topic)}</div>
+      <aside class="col-side" aria-label="Activity and panes">${activityCard(topic)}${panesCard(topic)}</aside>
+    </div>
+    <footer class="desc">Reads .the-factory/*/STATE.md, LOG.md, attempts/*.md and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
+  </main>`;
+}
+
+const verdictPill = (v) => {
+  const u = String(v || '').toUpperCase();
+  const c = u === 'PASS' ? 'green' : u === 'FAIL' ? 'red' : 'peach';
+  return `<span class="pill ${c}">${dash(v)}</span>`;
+};
+const normVerdict = (v) => String(v || '').toUpperCase().replace(/[\s_-]+/g, ' ').trim();
+
+function compareCell(ac, prev) {
+  if (!prev || prev.error) return '<td class="sub">–</td>';
+  const p = (prev.acs || []).find((x) => x.id === ac.id);
+  if (!p) return '<td class="was">new</td>';
+  if (normVerdict(p.verdict) === normVerdict(ac.verdict)) return '<td class="sub">same</td>';
+  return `<td class="was">was ${esc(normVerdict(p.verdict) === 'NOT VERIFIED' ? 'UNVERIFIED' : normVerdict(p.verdict))}</td>`;
+}
+function compareNote(r, prev, topic) {
+  if (!prev) return '<div class="note">Loading attempt ' + (r.n - 1) + '…</div>';
+  if (prev.error) return `<div class="note">Could not load attempt ${r.n - 1}: ${esc(prev.error)}</div>`;
+  const changed = [];
+  const added = [];
+  (r.acs || []).forEach((ac) => {
+    const p = (prev.acs || []).find((x) => x.id === ac.id);
+    if (!p) added.push(ac.id);
+    else if (normVerdict(p.verdict) !== normVerdict(ac.verdict)) changed.push(`${ac.id} ${normVerdict(p.verdict)} → ${normVerdict(ac.verdict)}`);
+  });
+  const prevAtt = (topic && topic.attempts || []).find((a) => a.n === r.n - 1);
+  const parts = [`Since #${r.n - 1}: ${changed.length ? changed.map(esc).join(', ') : 'no verdict changed'}.`];
+  if (added.length) parts.push(`New criteria: ${added.map(esc).join(', ')}.`);
+  const fb = (prevAtt && prevAtt.feedback) || prev.feedback;
+  if (fb) parts.push(`Feedback on #${r.n - 1}: “${esc(fb)}”`);
+  return `<div class="note wrap">${parts.join(' ')}</div>`;
+}
+
+function listSection(id, title, items, empty, render = (x) => esc(x)) {
+  return `<section class="card pad" aria-labelledby="${id}"><h2 id="${id}">${title}</h2>
+    ${items && items.length ? `<ul class="list">${items.map((x) => `<li class="wrap">${render(x)}</li>`).join('')}</ul>` : `<p class="desc">${empty}</p>`}</section>`;
+}
+
+function reportView(name, n) {
+  const topic = findTopic(name);
+  const key = `${name}/${n}`;
+  const r = reports.get(key);
+  const crumbs = `<div class="head"><nav aria-label="Breadcrumb" class="crumbs"><a href="${topicHref(name)}">Dashboard</a><span aria-hidden="true">/</span><span>${esc(name)}</span><span aria-hidden="true">/</span><span aria-current="page">Attempt ${esc(n)}</span></nav>${themeButton()}</div>`;
+  if (!r || r.error) {
+    return `<main class="main" id="main">${crumbs}<section class="card pad"><h1 style="font-size:20px">${r ? 'Report not available' : 'Loading report…'}</h1>
+      ${r ? `<p class="desc">${esc(r.error)}</p><p><a href="${topicHref(name)}">Back to ${esc(name)}</a></p>` : ''}</section></main>`;
+  }
+  const pending = !r.decision || r.decision === 'pending';
+  const atts = (topic && topic.attempts || []).slice().sort((a, b) => a.n - b.n);
+  const chips = atts.map((a) => {
+    const color = a.decision === 'approved' ? 'green' : a.decision === 'rejected' ? 'red' : 'peach';
+    const cur = a.n === r.n;
+    return `<a class="chip" href="${reportHref(name, a.n)}"${cur ? ' aria-current="page"' : ''} data-k="chip-${a.n}">${cur ? '' : `<span class="dot s" style="background:var(--${color})"></span>`}#${esc(a.n)} ${esc(a.decision || 'pending')}${a.ac_total != null ? ` · ${esc(a.ac_pass ?? '–')}/${esc(a.ac_total)}` : ''}</a>`;
+  }).join('');
+  const cmp = compareOn.has(key);
+  const prev = r.n > 1 ? reports.get(`${name}/${r.n - 1}`) : null;
+  const repoNames = (r.repos || []).map((x) => x.repo).filter(Boolean);
+  const trees = (r.repos || []).filter((x) => x.tree).map((x) => `<span class="mono">${esc(String(x.tree).slice(0, 7))}</span> (${esc(x.repo)})`);
+  const acRows = (r.acs || []).map((ac) => `<tr><th scope="row" class="mono">${esc(ac.id)}</th><td>${dash(ac.repo)}</td><td>${verdictPill(ac.verdict)}</td>
+    <td class="mono sub wrap">${dash(ac.evidence)}</td>${r.n > 1 ? (cmp ? compareCell(ac, prev) : '<td class="sub">–</td>') : ''}</tr>`).join('');
+  const prevN = r.n - 1;
+
+  const bar = pending
+    ? `<div class="decision-bar">
+        <div class="desc">The dashboard sends nothing: it copies your words and focuses the orchestrator pane, and you send them.${trees.length ? ` Approving records trees ${trees.join(' and ')}.` : ''}</div>
+        <button type="button" class="btn" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
+        <button type="button" class="btn primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap">Approve attempt ${esc(r.n)}</button></div>`
+    : `<div class="decision-bar"><div class="desc">Decision recorded: <strong>${esc(r.decision)}</strong>${r.approved_trees ? ` · trees <span class="mono">${esc(r.approved_trees)}</span>` : ''}${r.feedback ? ` · feedback: “${esc(r.feedback)}”` : ''}</div></div>`;
+
+  return `<main class="main report" id="main">
+    ${crumbs}
+    <header class="head-l" style="gap:10px">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><h1>${esc(name)} · Attempt ${esc(r.n)}</h1>
+        <span class="pill outline" style="border-color:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span></div>
+      <div class="desc">${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null].filter(Boolean).join(' · ')}</div>
+      <div class="chips">${chips}${r.n > 1 ? `<button type="button" class="btn small" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${prevN}</button>` : ''}</div>
+      ${cmp ? compareNote(r, prev, topic) : ''}
+    </header>
+    <div class="cols">
+      <div class="col-main">
+        <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${dash(r.summary)}</p></section>
+        <section class="card" aria-labelledby="ac-h"><div class="card-h"><h2 id="ac-h">Acceptance criteria</h2><span class="desc">copied from the verifier, unedited</span></div>
+          ${acRows ? `<div class="tbl-wrap"><table class="t" style="min-width:640px"><thead><tr><th scope="col" style="width:9%">AC</th><th scope="col" style="width:8%">Repo</th><th scope="col" style="width:15%">Verdict</th><th scope="col">Evidence</th>${r.n > 1 ? `<th scope="col" style="width:14%">vs #${prevN}</th>` : ''}</tr></thead><tbody>${acRows}</tbody></table></div>`
+            : '<p class="empty desc">The report has no acceptance criteria table.</p>'}</section>
+        ${listSection('nv-h', 'Not verified', r.not_verified, 'Everything was verified.')}
+        ${listSection('as-h', 'Assumptions and deviations', r.assumptions, 'None reported.')}
+      </div>
+      <aside class="col-side" aria-label="Checks, risks and where to look">
+        ${listSection('ck-h', 'Checks only you can do', r.human_checks, 'None listed.')}
+        ${listSection('rk-h', 'Risks', r.risks, 'No risks reported.')}
+        ${listSection('lf-h', 'Where to look first', r.look_first, 'Nothing listed.', (x) => `<span class="mono">${dash(x.location)}</span><br><span class="desc">${esc(x.why || '')}</span>`)}
+        <section class="card pad" aria-labelledby="sm-h"><h2 id="sm-h">Simplification</h2><div class="wrap">${dash(r.simplification)}</div></section>
+      </aside>
+    </div>
+    ${bar}
+  </main>`;
+}
+
+// ---------- render ----------
+function render() {
+  const app = $('#app');
+  if (!S) { app.innerHTML = `<main class="main"><p class="desc">${offline ? 'Waiting for the dashboard server…' : 'Loading…'}</p></main>`; return; }
+  const rt = route();
+  const name = rt.topic || defaultTopic();
+  // Keep the reader where they were: scroll, focus and horizontal table scroll survive a re-render.
+  const y = window.scrollY;
+  const focusK = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-k]');
+  const fk = focusK && app.contains(focusK) ? focusK.dataset.k : null;
+  const xs = [...app.querySelectorAll('.tbl-wrap')].map((el) => el.scrollLeft);
+  app.innerHTML = sidebar(name) + (rt.view === 'report' ? reportView(rt.topic, rt.n) : dashboardView(name));
+  [...app.querySelectorAll('.tbl-wrap')].forEach((el, i) => { if (xs[i]) el.scrollLeft = xs[i]; });
+  if (fk) { const el = app.querySelector(`[data-k="${CSS.escape(fk)}"]`); if (el) el.focus({ preventScroll: true }); }
+  window.scrollTo(0, y);
+  document.title = rt.view === 'report' ? `Attempt ${rt.n} report · ${rt.topic}` : `${name || 'the-factory'} · the-factory dashboard`;
+}
+
+function tick() {
+  document.querySelectorAll('[data-started]').forEach((el) => { el.textContent = elapsed(el.dataset.started); });
+}
+
+async function loadReport(topic, n, force) {
+  const key = `${topic}/${n}`;
+  if (reports.has(key) && !force) return;
+  try { reports.set(key, await api.attempt(topic, n)); } catch (e) { reports.set(key, { error: e.message }); }
+  render();
+}
+
+function applyState(s) {
+  S = s;
+  if (MOCK && s.generated_at) mockOffset = Date.now() - Date.parse(s.generated_at);
+  // A report that changed on disk (decision recorded, re-verified) is fetched again.
+  (s.topics || []).forEach((t) => (t.attempts || []).forEach((a) => {
+    const k = `${t.name}/${a.n}`;
+    const sig = JSON.stringify(a);
+    if (attemptSig.has(k) && attemptSig.get(k) !== sig && reports.has(k)) reports.delete(k);
+    attemptSig.set(k, sig);
+  }));
+  render();
+  const rt = route();
+  if (rt.view === 'report') {
+    loadReport(rt.topic, rt.n);
+    if (compareOn.has(`${rt.topic}/${rt.n}`)) loadReport(rt.topic, rt.n - 1);
+  }
+}
+
+function setOffline(on) {
+  offline = on;
+  const b = $('#banner');
+  b.hidden = !on;
+  b.textContent = on ? 'The dashboard server is unreachable. Retrying… What you see may be out of date.' : '';
+  if (!S) render();
+}
+
+function connect() {
+  if (MOCK) {
+    api.state().then(applyState, (e) => { setOffline(true); $('#banner').textContent = `Mock data could not be loaded: ${e.message}`; });
+    return;
+  }
+  const es = new EventSource('/api/events');
+  es.addEventListener('state', (ev) => {
+    setOffline(false);
+    try { applyState(JSON.parse(ev.data)); } catch (e) { toast('Received state that could not be read.'); }
+  });
+  es.onopen = () => setOffline(false);
+  es.onerror = () => {
+    setOffline(true);
+    // The browser retries on its own unless the connection was refused outright.
+    if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }
+  };
+}
+
+// ---------- modals ----------
+let modalOpener = null;
+function openModal(html) {
+  modalOpener = document.activeElement;
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="scrim" data-act="scrim">${html}</div>`;
+  const dlg = $('[role="dialog"]', root);
+  const first = dlg.querySelector('textarea, select, button.primary, button');
+  (first || dlg).focus();
+}
+function closeModal() {
+  $('#modal-root').innerHTML = '';
+  if (modalOpener && document.contains(modalOpener)) modalOpener.focus();
+  else {
+    const k = modalOpener && modalOpener.dataset && modalOpener.dataset.k;
+    const el = k && document.querySelector(`[data-k="${CSS.escape(k)}"]`);
+    if (el) el.focus();
+  }
+  modalOpener = null;
+}
+function modalStatus(msg) { const el = $('#m-status'); if (el) el.textContent = msg; }
+
+function panePicker(topic) {
+  if (!rexOn()) return '<p class="desc notice">rex is not available, so the dashboard cannot focus a pane. Switch to the orchestrator session yourself.</p>';
+  const blocks = S.rex.blocks || [];
+  if (!blocks.length) return '<p class="desc notice">rex lists no panes. Switch to the orchestrator session yourself.</p>';
+  const saved = store.get(`factory.orch.${topic}`);
+  const sel = blocks.some((b) => b.id === saved) ? saved : blocks[0].id;
+  return `<div class="field"><label for="orch" class="desc">Orchestrator pane (remembered for ${esc(topic)})</label>
+    <select id="orch" data-topic="${esc(topic)}">${blocks.map((b) => `<option value="${esc(b.id)}"${b.id === sel ? ' selected' : ''}>${esc(b.label || 'pane')} · ${esc(shortId(b.id))}</option>`).join('')}</select></div>`;
+}
+function chosenPane() {
+  const s = $('#orch');
+  if (!s) return null;
+  return { id: s.value, name: s.options[s.selectedIndex].text };
+}
+
+function approveModal(topic, n) {
+  openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
+    <h2 id="m-h">Approve attempt ${esc(n)} · ${esc(topic)}</h2>
+    <p id="m-d" class="desc">Type this line in the orchestrator session for ${esc(topic)} and send it. The dashboard does not send anything: you paste and send. Approval counts only when you type it there.</p>
+    <div class="copyline"><code id="m-line">approve</code><button type="button" class="btn" data-act="copy-line">Copy</button></div>
+    ${panePicker(topic)}
+    <p id="m-status" class="desc" role="status" aria-live="polite"></p>
+    <div class="foot"><button type="button" class="btn" data-act="close">Close</button>
+      ${rexOn() && (S.rex.blocks || []).length ? '<button type="button" class="btn primary" data-act="go-orch">Go to orchestrator pane</button>' : ''}</div></div>`);
+}
+function feedbackModal(topic, n) {
+  const canFocus = rexOn() && (S.rex.blocks || []).length;
+  openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
+    <h2 id="m-h">Feedback on attempt ${esc(n)} · ${esc(topic)}</h2>
+    <p id="m-d" class="desc notice">The dashboard does not send anything. ${canFocus ? 'The button copies your feedback and focuses the orchestrator pane;' : 'The button copies your feedback;'} you paste it there and send it.</p>
+    <div class="field"><label for="fb" class="desc">The orchestrator decides whether this is a spec change (back to /the-factory:spec) or an implementation defect (next attempt).</label>
+      <textarea id="fb" rows="5" data-topic="${esc(topic)}">${esc(drafts.get(topic) || '')}</textarea></div>
+    ${panePicker(topic)}
+    <p id="m-status" class="desc" role="status" aria-live="polite"></p>
+    <div class="foot"><button type="button" class="btn" data-act="close">Cancel</button>
+      <button type="button" class="btn primary" data-act="send-fb">${canFocus ? 'Copy and go to pane' : 'Copy feedback'}</button></div></div>`);
+}
+function specModal(topic) {
+  openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
+    <h2 id="m-h">Answer the interview · ${esc(topic)}</h2>
+    <p id="m-d" class="desc">The questions are asked in the session running <span class="mono">/the-factory:spec ${esc(topic)}</span>. Answer them there; the dashboard does not send anything.</p>
+    ${panePicker(topic)}
+    <p id="m-status" class="desc" role="status" aria-live="polite"></p>
+    <div class="foot"><button type="button" class="btn" data-act="close">Close</button>
+      ${rexOn() && (S.rex.blocks || []).length ? '<button type="button" class="btn primary" data-act="go-orch">Go to that pane</button>' : ''}</div></div>`);
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { return false; }
+}
+
+// ---------- events ----------
+document.addEventListener('click', async (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  if (act === 'scrim') { if (ev.target === el) closeModal(); return; }
+  if (act === 'theme') return toggleTheme();
+  if (act === 'focus') return focusPane(el.dataset.id, el.dataset.name);
+  if (act === 'approve') return approveModal(el.dataset.topic, el.dataset.n);
+  if (act === 'feedback') return feedbackModal(el.dataset.topic, el.dataset.n);
+  if (act === 'spec') return specModal(el.dataset.topic);
+  if (act === 'close') return closeModal();
+  if (act === 'compare') {
+    const rt = route();
+    const key = `${rt.topic}/${rt.n}`;
+    if (compareOn.has(key)) compareOn.delete(key); else { compareOn.add(key); loadReport(rt.topic, rt.n - 1); }
+    return render();
+  }
+  if (act === 'copy-line') {
+    modalStatus(await copy($('#m-line').textContent) ? 'Copied. Paste it in the orchestrator session and send it.' : 'Copy failed: select the line and copy it yourself.');
+    return;
+  }
+  if (act === 'go-orch') {
+    const p = chosenPane();
+    if (p && await focusPane(p.id, p.name)) modalStatus(`Focused ${p.name}.`);
+    return;
+  }
+  if (act === 'send-fb') {
+    const ta = $('#fb');
+    const text = ta.value.trim();
+    if (!text) { modalStatus('Write your feedback first.'); ta.focus(); return; }
+    if (!(await copy(text))) { modalStatus('Copy failed: select the text and copy it yourself.'); return; }
+    const p = chosenPane();
+    if (p) await focusPane(p.id, p.name);
+    modalStatus(p ? `Copied. Paste it in ${p.name} and send it.` : 'Copied. Paste it in the orchestrator session and send it.');
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  if (ev.target.id === 'orch') store.set(`factory.orch.${ev.target.dataset.topic}`, ev.target.value);
+});
+document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'fb') drafts.set(ev.target.dataset.topic, ev.target.value);
+});
+// details open/closed survives re-renders.
+document.addEventListener('toggle', (ev) => {
+  const d = ev.target;
+  if (d.tagName === 'DETAILS' && d.dataset.k) openDetails.set(d.dataset.k, d.open);
+}, true);
+
+document.addEventListener('keydown', (ev) => {
+  const dlg = $('#modal-root [role="dialog"]');
+  if (!dlg) return;
+  if (ev.key === 'Escape') { ev.preventDefault(); closeModal(); return; }
+  if (ev.key !== 'Tab') return;
+  const f = [...dlg.querySelectorAll('button, [href], select, textarea, input, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  if (!dlg.contains(document.activeElement)) { ev.preventDefault(); first.focus(); }
+  else if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+  else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+});
+
+window.addEventListener('hashchange', () => {
+  if ($('#modal-root').innerHTML) closeModal();
+  window.scrollTo(0, 0);
+  render();
+  const rt = route();
+  if (rt.view === 'report' && S) {
+    loadReport(rt.topic, rt.n);
+    if (compareOn.has(`${rt.topic}/${rt.n}`)) loadReport(rt.topic, rt.n - 1);
+  }
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+  if (store.get('factory.theme')) return; // the user chose explicitly
+  document.documentElement.className = e.matches ? 'frappe' : 'latte';
+  render();
+});
+
+setInterval(tick, 60000);
+connect();

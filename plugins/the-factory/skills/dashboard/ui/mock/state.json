@@ -1,0 +1,495 @@
+{
+ "home": "/Users/me/work/shop",
+ "mode": "workspace",
+ "language": "en",
+ "panes_mode": "auto",
+ "repos": [
+  "api",
+  "web",
+  "infra"
+ ],
+ "generated_at": "2026-12-14T14:02:11Z",
+ "rex": {
+  "available": true,
+  "blocks": [
+   {
+    "id": "block:01a27262-0000-7000-8000-000000000001",
+    "label": "orchestrator · checkout-retry"
+   },
+   {
+    "id": "block:01a27262-0000-7000-8000-000000000002",
+    "label": "orchestrator · search-facets"
+   },
+   {
+    "id": "block:01a27262-0000-7000-8000-000000000003",
+    "label": "spec · admin-audit-log"
+   },
+   {
+    "id": "block:01a27262-0000-7000-8000-000000000012",
+    "label": "t2-test-writer"
+   },
+   {
+    "id": "block:01a27262-0000-7000-8000-000000000013",
+    "label": "t3-implementer"
+   },
+   {
+    "id": "block:01a27262-0000-7000-8000-000000000014",
+    "label": "t4-implementer"
+   }
+  ]
+ },
+ "waiting": [
+  {
+   "kind": "permission",
+   "topic": "search-facets",
+   "pane_id": "block:01a27262-0000-7000-8000-000000000014",
+   "title": "t4-implementer asks for permission",
+   "detail": "Bash: pnpm add @tanstack/react-virtual"
+  },
+  {
+   "kind": "decision",
+   "topic": "checkout-retry",
+   "attempt": 2,
+   "title": "checkout-retry: attempt 2 report is ready",
+   "detail": "9 of 10 AC pass, 1 not verified. Risk reviewer: 1 item to check (new env var)."
+  },
+  {
+   "kind": "spec",
+   "topic": "admin-audit-log",
+   "title": "admin-audit-log: spec interview",
+   "detail": "Interview question 3 of 7: should audit rows be kept after a user is deleted? Recommended: yes, anonymised."
+  }
+ ],
+ "topics": [
+  {
+   "name": "checkout-retry",
+   "phase": "awaiting-human",
+   "scale": "M",
+   "attempt": 2,
+   "max_attempts": 5,
+   "fix_round": 1,
+   "max_fix_rounds": 2,
+   "next": "wait for the human's decision on attempt 2",
+   "updated": "2026-12-14T14:02:00Z",
+   "repos": [
+    {
+     "repo": "api",
+     "branch": "factory/checkout-retry",
+     "base": "main",
+     "approved_tree": "-"
+    },
+    {
+     "repo": "web",
+     "branch": "factory/checkout-retry",
+     "base": "main",
+     "approved_tree": "-"
+    }
+   ],
+   "tasks": [
+    {
+     "id": "t1",
+     "repo": "api",
+     "reqs": "AC-1,AC-2,AC-3",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "high",
+     "owns": "api/src/payments/*",
+     "after": "-",
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t1-implementer.md",
+     "started_at": null,
+     "pane": null
+    },
+    {
+     "id": "t2",
+     "repo": "api",
+     "reqs": "AC-1..AC-7",
+     "agent": "test-writer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "api/test/payments/*",
+     "after": "-",
+     "parallel": "yes",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t2-test-writer.md",
+     "started_at": null,
+     "pane": null
+    },
+    {
+     "id": "t3",
+     "repo": "web",
+     "reqs": "AC-4,AC-5,AC-9",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "high",
+     "owns": "web/src/checkout/*",
+     "after": "t1",
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t3-implementer.md",
+     "started_at": null,
+     "pane": null
+    },
+    {
+     "id": "v1",
+     "repo": "api, web",
+     "reqs": "all",
+     "agent": "verifier",
+     "model": "opus",
+     "effort": "high",
+     "owns": "-",
+     "after": "t3",
+     "parallel": "no",
+     "status": "done",
+     "merged": "-",
+     "work": "work/v1-verifier.md",
+     "started_at": null,
+     "pane": null
+    }
+   ],
+   "panes": [],
+   "attempts": [
+    {
+     "n": 2,
+     "decision": "pending",
+     "feedback": null,
+     "ac_total": 10,
+     "ac_pass": 9,
+     "ac_fail": 0,
+     "ac_unverified": 1,
+     "summary": "Failed card payments are now retried up to three times with backoff, and the checkout page shows the retry state.",
+     "mtime": "2026-12-14T14:01:00Z"
+    },
+    {
+     "n": 1,
+     "decision": "rejected",
+     "feedback": "Retries charge the card twice when the provider times out. The banner never goes away after success.",
+     "ac_total": 9,
+     "ac_pass": 6,
+     "ac_fail": 2,
+     "ac_unverified": 1,
+     "summary": "Retry with backoff works; duplicate-charge protection and banner dismissal fail.",
+     "mtime": "2026-12-14T11:20:00Z"
+    }
+   ],
+   "log": [
+    {
+     "time": "2026-12-14T14:02:00Z",
+     "phase": "report",
+     "event": "checkout-retry → awaiting-human"
+    },
+    {
+     "time": "2026-12-14T14:01:00Z",
+     "phase": "report",
+     "event": "attempts/2.md written"
+    },
+    {
+     "time": "2026-12-14T13:44:00Z",
+     "phase": "verify",
+     "event": "v1 verifier: 9 PASS, 1 UNVERIFIED"
+    },
+    {
+     "time": "2026-12-14T13:10:00Z",
+     "phase": "simplify",
+     "event": "simplifier: +341 → +268"
+    },
+    {
+     "time": "2026-12-14T12:30:00Z",
+     "phase": "build",
+     "event": "t3 merged into factory/checkout-retry"
+    },
+    {
+     "time": "2026-12-14T10:05:00Z",
+     "phase": "plan",
+     "event": "attempt 2 opened · planner: 4 tasks"
+    }
+   ]
+  },
+  {
+   "name": "search-facets",
+   "phase": "build",
+   "scale": "M",
+   "attempt": 3,
+   "max_attempts": 5,
+   "fix_round": 0,
+   "max_fix_rounds": 2,
+   "next": "wait for t2, t3, t4; then merge wave 2",
+   "updated": "2026-12-14T13:58:00Z",
+   "repos": [
+    {
+     "repo": "api",
+     "branch": "factory/search-facets",
+     "base": "main",
+     "approved_tree": "-"
+    },
+    {
+     "repo": "web",
+     "branch": "factory/search-facets",
+     "base": "main",
+     "approved_tree": "-"
+    }
+   ],
+   "tasks": [
+    {
+     "id": "t1",
+     "repo": "api",
+     "reqs": "AC-1,AC-2",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "high",
+     "owns": "api/src/search/*",
+     "after": "-",
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t1-implementer.md",
+     "started_at": "2026-12-14T13:38:00Z",
+     "pane": null
+    },
+    {
+     "id": "t2",
+     "repo": "web",
+     "reqs": "AC-1..AC-10",
+     "agent": "test-writer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "web/test/search/*",
+     "after": "-",
+     "parallel": "yes",
+     "status": "running",
+     "merged": "no",
+     "work": "work/t2-test-writer.md",
+     "started_at": "2026-12-14T13:58:00Z",
+     "pane": {
+      "id": "block:01a27262-0000-7000-8000-000000000012",
+      "name": "t2-test-writer",
+      "state": "working"
+     }
+    },
+    {
+     "id": "t3",
+     "repo": "web",
+     "reqs": "AC-6",
+     "agent": "implementer",
+     "model": "opus",
+     "effort": "high",
+     "owns": "web/src/search/facets/*",
+     "after": "t1",
+     "parallel": "yes",
+     "status": "running",
+     "merged": "no",
+     "work": "work/t3-implementer.md",
+     "started_at": "2026-12-14T13:53:00Z",
+     "pane": {
+      "id": "block:01a27262-0000-7000-8000-000000000013",
+      "name": "t3-implementer",
+      "state": "working"
+     }
+    },
+    {
+     "id": "t4",
+     "repo": "web",
+     "reqs": "AC-7,AC-8",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "high",
+     "owns": "web/src/search/list/*",
+     "after": "t1",
+     "parallel": "yes",
+     "status": "running",
+     "merged": "no",
+     "work": "work/t4-implementer.md",
+     "started_at": "2026-12-14T13:56:00Z",
+     "pane": {
+      "id": "block:01a27262-0000-7000-8000-000000000014",
+      "name": "t4-implementer",
+      "state": "permission"
+     }
+    },
+    {
+     "id": "t5",
+     "repo": "web",
+     "reqs": "AC-9",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "high",
+     "owns": "web/src/search/url.ts",
+     "after": "t3",
+     "parallel": "no",
+     "status": "todo",
+     "merged": "no",
+     "work": "-",
+     "started_at": null,
+     "pane": null
+    },
+    {
+     "id": "v1",
+     "repo": "api, web",
+     "reqs": "all",
+     "agent": "verifier",
+     "model": "opus",
+     "effort": "high",
+     "owns": "-",
+     "after": "t5",
+     "parallel": "no",
+     "status": "todo",
+     "merged": "-",
+     "work": "-",
+     "started_at": null,
+     "pane": null
+    }
+   ],
+   "panes": [
+    {
+     "id": "block:01a27262-0000-7000-8000-000000000012",
+     "name": "t2-test-writer",
+     "state": "working",
+     "last_line": "Write web/test/search/facets.spec.ts"
+    },
+    {
+     "id": "block:01a27262-0000-7000-8000-000000000013",
+     "name": "t3-implementer",
+     "state": "working",
+     "last_line": "Bash pnpm test facets  14 passed"
+    },
+    {
+     "id": "block:01a27262-0000-7000-8000-000000000014",
+     "name": "t4-implementer",
+     "state": "permission",
+     "last_line": "Do you want to proceed? Bash: pnpm add @tanstack/react-virtual"
+    }
+   ],
+   "attempts": [
+    {
+     "n": 2,
+     "decision": "rejected",
+     "feedback": "Counts must update without a page reload. AC-6 was read too narrowly.",
+     "ac_total": 10,
+     "ac_pass": 8,
+     "ac_fail": 2,
+     "ac_unverified": 0,
+     "summary": "Facets come from the API, but counts are fetched once per page load.",
+     "mtime": "2026-12-14T13:12:00Z"
+    },
+    {
+     "n": 1,
+     "decision": "rejected",
+     "feedback": "Facets are computed in the browser. They must come from the API.",
+     "ac_total": 10,
+     "ac_pass": 6,
+     "ac_fail": 4,
+     "ac_unverified": 0,
+     "summary": "Facet UI works on client-side data only.",
+     "mtime": "2026-12-14T11:58:00Z"
+    }
+   ],
+   "log": [
+    {
+     "time": "2026-12-14T13:58:00Z",
+     "phase": "build",
+     "event": "t2 started in pane t2-test-writer"
+    },
+    {
+     "time": "2026-12-14T13:56:00Z",
+     "phase": "build",
+     "event": "t4 started in pane t4-implementer"
+    },
+    {
+     "time": "2026-12-14T13:55:00Z",
+     "phase": "build",
+     "event": "t3 retried, model raised to opus"
+    },
+    {
+     "time": "2026-12-14T13:49:00Z",
+     "phase": "build",
+     "event": "t1 merged into factory/search-facets"
+    },
+    {
+     "time": "2026-12-14T13:40:00Z",
+     "phase": "plan",
+     "event": "attempt 3 opened · planner: 6 tasks"
+    },
+    {
+     "time": "2026-12-14T13:12:00Z",
+     "phase": "report",
+     "event": "attempt 2 rejected → spec v3"
+    }
+   ]
+  },
+  {
+   "name": "admin-audit-log",
+   "phase": "interview",
+   "scale": null,
+   "attempt": 1,
+   "max_attempts": 5,
+   "fix_round": 0,
+   "max_fix_rounds": 2,
+   "next": "interview question 3 of 7",
+   "updated": "2026-12-14T13:30:00Z",
+   "repos": [],
+   "tasks": [],
+   "panes": [],
+   "attempts": [],
+   "log": [
+    {
+     "time": "2026-12-14T13:30:00Z",
+     "phase": "interview",
+     "event": "spec-critic: 7 questions"
+    },
+    {
+     "time": "2026-12-14T13:20:00Z",
+     "phase": "spec",
+     "event": "spec drafted"
+    }
+   ]
+  },
+  {
+   "name": "rate-limit-v2",
+   "phase": "shipped",
+   "scale": "S",
+   "attempt": 1,
+   "max_attempts": 5,
+   "fix_round": 0,
+   "max_fix_rounds": 2,
+   "next": "-",
+   "updated": "2026-12-13T17:00:00Z",
+   "repos": [
+    {
+     "repo": "api",
+     "branch": "factory/rate-limit-v2",
+     "base": "main",
+     "approved_tree": "9b1c0de4f1a2"
+    }
+   ],
+   "tasks": [],
+   "panes": [],
+   "attempts": [
+    {
+     "n": 1,
+     "decision": "approved",
+     "feedback": null,
+     "ac_total": 5,
+     "ac_pass": 5,
+     "ac_fail": 0,
+     "ac_unverified": 0,
+     "summary": "Sliding-window limits per API key.",
+     "mtime": "2026-12-13T16:10:00Z"
+    }
+   ],
+   "log": [
+    {
+     "time": "2026-12-13T17:00:00Z",
+     "phase": "shipped",
+     "event": "pushed factory/rate-limit-v2"
+    }
+   ],
+   "errors": [
+    "LOG.md line 14: no timestamp"
+   ]
+  }
+ ]
+}
