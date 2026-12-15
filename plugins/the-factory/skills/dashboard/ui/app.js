@@ -195,9 +195,12 @@ function taskStatus(t) {
   }
 }
 function workDir(topic, t) {
-  if (t.parallel === 'yes' && t.status !== 'todo') return `wt/${esc(t.id)} · …--${esc(t.id)}`;
   const r = (topic.repos || []).find((x) => x.repo === t.repo);
-  return `${t.repo ? esc(t.repo) + '/' : '–'}${r && r.branch && t.status !== 'todo' ? ` · ${esc(r.branch)}` : ''}`;
+  const repo = t.repo ? `${esc(t.repo)}/` : '–';
+  const started = t.status !== 'todo';
+  // A parallel task works in its own worktree, on the branch <topic branch>--<id>. Show the whole name.
+  if (t.parallel === 'yes' && started) return `${repo} · wt/${esc(t.id)}${r && r.branch ? ` · ${esc(r.branch)}--${esc(t.id)}` : ''}`;
+  return `${repo}${r && r.branch && started ? ` · ${esc(r.branch)}` : ''}`;
 }
 function paneCell(t) {
   if (!t.pane) return `<td class="sub">${t.status === 'done' ? 'closed' : '–'}</td>`;
