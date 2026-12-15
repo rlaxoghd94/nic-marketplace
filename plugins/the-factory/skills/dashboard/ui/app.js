@@ -402,12 +402,12 @@ function reportView(name, n) {
     <td class="mono sub grow">${md(ac.evidence)}</td>${cmp ? compareCell(ac, prev) : ''}</tr>`).join('');
   const prevN = r.n - 1;
 
-  // Pending: the two decision buttons sit at the top right of the Summary card, and the explanation is plain
-  // text at the end of the page. Decided: the decision and its feedback lead the page.
+  // Pending: the two decision buttons sit on the title line, centred on it and ending at the right edge of the
+  // Summary column; the explanation is plain text at the end of the page. Decided: the decision and its feedback lead the page.
   const actions = pending
-    ? `<div class="actions" role="group" aria-label="Decision on attempt ${esc(r.n)}">
+    ? `<div class="actions push" role="group" aria-label="Decision on attempt ${esc(r.n)}">
         <button type="button" class="btn small" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
-        <button type="button" class="btn small primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap">Approve attempt ${esc(r.n)}</button></div>`
+        <button type="button" class="btn small primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap" aria-label="Approve attempt ${esc(r.n)}">Approve</button></div>`
     : '';
   const bar = pending
     ? `<p class="desc decision-note">The dashboard sends nothing: it copies your words and focuses the orchestrator pane, and you send them.${trees.length ? ` Approving records trees ${trees.join(' and ')}.` : ''}</p>`
@@ -417,17 +417,18 @@ function reportView(name, n) {
 
   return `<main class="main report" id="main">
     ${crumbs}
-    <header class="head-l" style="gap:10px">
-      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><h1>${esc(name)} · Attempt ${esc(r.n)}</h1>
-        <span class="pill ${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'}"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span></div>
-      <div class="desc">${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null].filter(Boolean).join(' · ')}</div>
+    <div class="cols"><header class="head-l" style="gap:10px">
+      <div class="title-row"><h1>${esc(name)} · Attempt ${esc(r.n)}</h1>${actions}</div>
+      <div class="desc" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px">
+        <span class="pill ${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'}"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span>
+        <span>${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null].filter(Boolean).join(' · ')}</span></div>
       <div class="chips">${chips}${r.n > 1 ? `<button type="button" class="btn small" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${prevN}</button>` : ''}</div>
       ${decided}
       ${cmp ? compareNote(r, prev, topic) : ''}
-    </header>
+    </header></div>
     <div class="cols">
       <div class="col-main">
-        <section class="card pad" aria-labelledby="sum-h"><div class="pad-h"><h2 id="sum-h">Summary</h2>${actions}</div><p class="wrap" style="line-height:1.6">${md(r.summary)}</p></section>
+        <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${md(r.summary)}</p></section>
         <section class="card" aria-labelledby="ac-h"><div class="card-h"><h2 id="ac-h">Acceptance criteria</h2><span class="desc">copied from the verifier, unedited</span></div>
           ${acRows ? `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Acceptance criteria, scrolls sideways"><table class="t fit" style="min-width:520px"><thead><tr><th scope="col">AC</th><th scope="col">Repo</th><th scope="col">Verdict</th><th scope="col" class="grow"><span>Evidence</span></th>${cmp ? `<th scope="col">vs #${prevN}</th>` : ''}</tr></thead><tbody>${acRows}</tbody></table></div>`
             : '<p class="empty desc">The report has no acceptance criteria table.</p>'}</section>
