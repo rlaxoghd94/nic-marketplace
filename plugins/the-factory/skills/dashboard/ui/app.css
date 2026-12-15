@@ -39,8 +39,9 @@ a{color:var(--link);text-underline-offset:2px}a:hover{color:var(--strong)}
 :focus-visible{outline:2px solid var(--mauve);outline-offset:2px}
 [hidden]{display:none!important}
 h1:focus{outline:none}
-code{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;background:var(--inset);color:var(--strong);padding:1px 5px;border-radius:5px}
-.t code,.card.pad code{background:var(--ctl)}
+/* Inline code is marked the way Markdown renderers mark it: same text colour, monospace, a faint neutral tint
+   that is a share of the text colour so it reads the same on any surface. Never the clickable fill. */
+code{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;color:inherit;background:color-mix(in srgb,var(--text) 10%,transparent);padding:.1em .35em;border-radius:4px}
 .skip{position:absolute;left:8px;top:-60px;z-index:40;min-height:44px;padding:0 16px;border:0;border-radius:8px;background:var(--mauve);color:var(--onacc);font:inherit;font-weight:600;cursor:pointer}
 .skip:focus{top:8px}
 h1{margin:0;font-size:28px;font-weight:700;letter-spacing:-.01em;overflow-wrap:anywhere;color:var(--strong)}
