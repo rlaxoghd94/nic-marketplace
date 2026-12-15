@@ -32,7 +32,7 @@
   --scrim:rgba(17,18,26,.72);--shadow:0 12px 32px rgba(0,0,0,.4);--elev:0 1px 2px rgba(0,0,0,.2)}
 
 html,body{margin:0;background:var(--base);color:var(--text)}
-html{accent-color:var(--mauve);caret-color:var(--mauve);scrollbar-color:var(--s1) transparent;scroll-padding-bottom:96px}
+html{accent-color:var(--mauve);caret-color:var(--mauve);scrollbar-color:var(--s1) transparent}
 ::selection{background:var(--sel);color:var(--strong)}
 body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.5}
 a{color:var(--link);text-underline-offset:2px}a:hover{color:var(--strong)}
@@ -124,6 +124,7 @@ p{margin:0}
 
 .card{background:var(--card);box-shadow:var(--elev);border-radius:14px;overflow:hidden}
 .card.pad{padding:16px;display:flex;flex-direction:column;gap:10px}
+.pad-h{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 12px}
 .card-h{padding:14px 16px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--s0)}
 .card-h h2{display:flex;align-items:center;gap:8px}
 .row{padding:14px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;border-bottom:1px solid var(--s0)}
@@ -201,10 +202,7 @@ details[open] .chev{transform:rotate(90deg)}
 .note{background:var(--blue-bg);color:var(--text);border-radius:8px;padding:10px 14px}
 .list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .list.plain{list-style:none;padding:0}
-/* The explanation is plain text on the page; only the two buttons float at the bottom right, on a card
-   surface with the same elevation as every other card. */
 .decision-note{margin:0;max-width:72ch}
-.decision-dock{position:sticky;bottom:16px;align-self:flex-end;z-index:5;display:flex;flex-wrap:wrap;gap:8px;padding:8px;background:var(--card);border-radius:14px;box-shadow:var(--elev)}
 .was{font-weight:600;color:var(--blue-fg)}
 .was.up{color:var(--green-fg)}
 .was.down{color:var(--red-fg)}
@@ -213,7 +211,7 @@ details[open] .chev{transform:rotate(90deg)}
 
 /* Banner, toast, modal */
 .banner{background:var(--red-bg);color:var(--strong);padding:10px 16px;font-size:13px}
-.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--strong);color:var(--base);box-shadow:var(--shadow);border-radius:8px;padding:10px 14px;font-size:13px;max-width:min(90vw,520px);opacity:0;pointer-events:none;transition:opacity .15s;z-index:30}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--strong);color:var(--base);box-shadow:var(--shadow);border-radius:8px;padding:10px 14px;font-size:13px;max-width:min(90vw,520px);opacity:0;pointer-events:none;transition:opacity .15s;z-index:30}
 .toast.show{opacity:1}
 .toast.err{background:var(--red-fg);color:var(--card);cursor:pointer}
 .toast.err.show{pointer-events:auto}
@@ -242,9 +240,6 @@ details[open] .chev{transform:rotate(90deg)}
   .topic{margin:0;flex:none;background:var(--ctl)}
   .btn.small,.chip{min-height:44px}
   .main{padding:20px 16px}
-  .decision-dock{align-self:stretch;bottom:8px}
-  .toast{bottom:76px}
-  .decision-dock .btn{flex:1 1 auto;justify-content:center}
   .att-body.indent{padding-left:16px}
   .scrim{padding-top:40px}
 }
