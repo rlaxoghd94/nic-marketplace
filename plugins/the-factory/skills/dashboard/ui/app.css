@@ -6,7 +6,7 @@
    Controls  --ctl resting fill of anything clickable · --ctl-h its hover fill. Clickable things answer the pointer
              (fill, lift, press); things that do not react are not clickable.
    Accent    --mauve the primary action and the current selection, nothing else
-   Status    --blue running/info · --green done/pass · --peach waiting on you · --red failed/rejected.
+   Status    --blue running/info/changed · --green done/pass · --peach waiting on you, nothing else · --red failed/rejected/error.
              Each has a solid (dots, borders), a -fg (text) and a -bg (tint); -fg on -bg is >= 4.5:1. */
 .latte{color-scheme:light;
   --base:#eff1f5;--side:#e6e9ef;--card:#ffffff;--inset:#eff1f5;
@@ -17,13 +17,13 @@
   --green:#40a02b;--green-fg:#2a7419;--green-bg:#e8f4e6;
   --peach:#e65a00;--peach-fg:#a84300;--peach-bg:#fcebe0;
   --red:#d20f39;--red-fg:#b00c30;--red-bg:#fae2e7;
-  --ctl:#e1e5ee;--ctl-h:#d2d7e3;
+  --ctl:#ccd2df;--ctl-h:#bcc3d3;
   --scrim:rgba(46,48,71,.5);--shadow:0 12px 32px rgba(46,48,71,.14);--elev:0 1px 2px rgba(46,48,71,.06),0 2px 10px rgba(46,48,71,.05)}
 .frappe{color-scheme:dark;
   --base:#232634;--side:#1d1f2b;--card:#303446;--inset:#292c3c;
   --strong:#e4e9fb;--text:#c6d0f5;--sub:#a5adce;
   --s0:#414559;--s1:#838ba7;
-  --mauve:#ca9ee6;--mauve-h:#d6b3ee;--onacc:#232634;--sel:#3c364d;--link:#8caaee;
+  --mauve:#ca9ee6;--mauve-h:#d6b3ee;--onacc:#232634;--sel:#4a4163;--link:#8caaee;
   --blue:#8caaee;--blue-fg:#a3bbf3;--blue-bg:#414964;
   --green:#a6d189;--green-fg:#b4d99b;--green-bg:#455052;
   --peach:#ef9f76;--peach-fg:#f3b08d;--peach-bg:#52474f;
@@ -32,12 +32,17 @@
   --scrim:rgba(17,18,26,.72);--shadow:0 12px 32px rgba(0,0,0,.4);--elev:0 1px 2px rgba(0,0,0,.2)}
 
 html,body{margin:0;background:var(--base);color:var(--text)}
-html{accent-color:var(--mauve);caret-color:var(--mauve);scrollbar-color:var(--s1) transparent}
+html{accent-color:var(--mauve);caret-color:var(--mauve);scrollbar-color:var(--s1) transparent;scroll-padding-bottom:96px}
 ::selection{background:var(--sel);color:var(--strong)}
 body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.5}
 a{color:var(--link);text-underline-offset:2px}a:hover{color:var(--strong)}
 :focus-visible{outline:2px solid var(--mauve);outline-offset:2px}
 [hidden]{display:none!important}
+h1:focus{outline:none}
+code{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;background:var(--inset);color:var(--strong);padding:1px 5px;border-radius:5px}
+.t code,.card.pad code{background:var(--ctl)}
+.skip{position:absolute;left:8px;top:-60px;z-index:40;min-height:44px;padding:0 16px;border:0;border-radius:8px;background:var(--mauve);color:var(--onacc);font:inherit;font-weight:600;cursor:pointer}
+.skip:focus{top:8px}
 h1{margin:0;font-size:28px;font-weight:700;letter-spacing:-.01em;overflow-wrap:anywhere;color:var(--strong)}
 h2{margin:0;font-size:15px;color:var(--strong)}
 p{margin:0}
@@ -50,7 +55,7 @@ p{margin:0}
 .shell{min-height:100vh;display:flex;flex-wrap:wrap;align-items:stretch}
 
 /* Sidebar */
-.side{flex:1 1 240px;max-width:280px;box-sizing:border-box;padding:20px 16px;background:var(--side);display:flex;flex-direction:column;gap:20px}
+.side{flex:1 1 240px;max-width:280px;box-sizing:border-box;padding:20px 16px;background:var(--side);display:flex;flex-direction:column;gap:20px;position:sticky;top:0;height:100vh;overflow-y:auto;align-self:flex-start}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;color:var(--strong)}
 .brand svg{color:var(--mauve)}
 .group{display:flex;flex-direction:column;gap:6px}
@@ -82,7 +87,9 @@ p{margin:0}
 .btn.primary{background:var(--mauve);color:var(--onacc);font-weight:600}
 .btn.primary:hover{background:var(--mauve-h);color:var(--onacc)}
 .btn.small{min-height:36px;padding:0 12px}
-.btn[aria-pressed="true"]{background:var(--sel)}
+/* On is on: a pressed toggle looks like the current attempt chip beside it. */
+.btn[aria-pressed="true"]{background:var(--mauve);color:var(--onacc);font-weight:600}
+.btn[aria-pressed="true"]:hover{background:var(--mauve-h);color:var(--onacc)}
 .theme{font-weight:500;padding:0 14px}
 .linkbtn{background:none;border:0;padding:0;min-height:44px;font:inherit;color:var(--link);text-decoration:underline;cursor:pointer;text-align:left}
 .linkbtn{transition:color .15s}
@@ -97,9 +104,22 @@ p{margin:0}
 .stepper li.past{color:var(--text)}
 .stepper li[aria-current="step"] span{background:var(--sel);color:var(--strong);font-weight:600;padding:2px 10px;border-radius:99px}
 
-.cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
-.col-main{flex:999 1 700px;min-width:0;display:flex;flex-direction:column;gap:20px}
-.col-side{flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:20px}
+/* Two columns only where both fit. The report's side column (checks, risks) is what the human must read, so it
+   forms early; the dashboard's task table needs the width, so its side cards sit below, side by side, until 1400px. */
+.cols{display:flex;flex-direction:column;gap:20px}
+.col-main{min-width:0;display:flex;flex-direction:column;gap:20px}
+.col-side{min-width:0;display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.col-side > *{flex:1 1 300px;min-width:0;box-sizing:border-box}
+@media (min-width:1040px){
+  .report .cols{display:grid;grid-template-columns:minmax(0,1fr) 320px;align-items:start}
+  .report .col-side{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+  .report .col-side > *{flex:none}
+}
+@media (min-width:1400px){
+  .cols{display:grid;grid-template-columns:minmax(0,1fr) 320px;align-items:start}
+  .col-side{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+  .col-side > *{flex:none}
+}
 
 .card{background:var(--card);box-shadow:var(--elev);border-radius:14px;overflow:hidden}
 .card.pad{padding:16px;display:flex;flex-direction:column;gap:10px}
@@ -112,11 +132,12 @@ p{margin:0}
 .empty{padding:14px 16px}
 .dot{width:8px;height:8px;border-radius:99px;flex:none;display:inline-block}
 .dot.s{width:6px;height:6px}
-.errors{background:var(--peach-bg)}
+.errors{background:var(--red-bg)}
 .card.attn > .card-h{background:var(--peach-bg);border-bottom-color:transparent}
 .card.attn > .card-h .desc{color:var(--text)}
 
-.pill{font-size:12px;font-weight:500;padding:2px 8px;border-radius:99px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;background:var(--inset);color:var(--text)}
+.pill{font-size:12px;font-weight:500;padding:2px 8px;border-radius:99px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;background:var(--ctl);color:var(--strong)}
+.pill.sev{text-transform:uppercase;font-size:11px;font-weight:600;letter-spacing:.03em;vertical-align:1px}
 .pill.blue{background:var(--blue-bg);color:var(--blue-fg)}
 .pill.green{background:var(--green-bg);color:var(--green-fg)}
 .pill.peach{background:var(--peach-bg);color:var(--peach-fg)}
@@ -127,6 +148,9 @@ details{border-bottom:1px solid var(--s0)}
 details:last-child{border-bottom:0}
 summary{cursor:pointer;list-style:none;padding:14px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;min-height:44px;box-sizing:border-box;transition:background-color .15s}
 summary:hover{background:var(--inset)}
+/* The card clips anything drawn outside it, so rings on its edge-to-edge children go inside. */
+summary:focus-visible,.tbl-wrap:focus-visible{outline-offset:-2px;border-radius:8px}
+.t .linkbtn:focus-visible{outline-offset:1px;border-radius:4px}
 summary:active{background:var(--ctl)}
 summary::-webkit-details-marker{display:none}
 .chev{transition:transform .12s}
@@ -136,8 +160,13 @@ details[open] .chev{transform:rotate(90deg)}
 .quote{background:var(--inset);border-radius:8px;padding:8px 12px;font-style:italic;white-space:pre-wrap;overflow-wrap:anywhere}
 .push{margin-left:auto}
 
-.tbl-wrap{overflow-x:auto;border-radius:8px;background:var(--inset)}
-.card > .tbl-wrap{border-radius:0;background:none}
+.tbl-wrap{--tb:var(--inset);overflow-x:auto;border-radius:8px;
+  /* Edge shadows that appear only where there is more table to scroll to. */
+  background:linear-gradient(to right,var(--tb) 30%,transparent) left/40px 100% no-repeat local,
+    linear-gradient(to left,var(--tb) 30%,transparent) right/40px 100% no-repeat local,
+    linear-gradient(to right,var(--scrim),transparent) left/12px 100% no-repeat scroll,
+    linear-gradient(to left,var(--scrim),transparent) right/12px 100% no-repeat scroll,var(--tb)}
+.card > .tbl-wrap{--tb:var(--card);border-radius:0}
 .t{width:100%;border-collapse:separate;border-spacing:0}
 .t th,.t td{border-bottom:1px solid var(--s0);padding:10px 12px;text-align:left;vertical-align:top}
 .t thead th{background:var(--inset);font-size:11px;font-weight:600;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
@@ -149,6 +178,7 @@ details[open] .chev{transform:rotate(90deg)}
 .t td.pane-cell{white-space:nowrap}
 /* .fit: every column is as wide as its content; the one .grow column takes the rest and wraps. */
 .t.fit th,.t.fit td{white-space:nowrap;padding-left:8px;padding-right:8px}
+.t.fit th:first-child,.t.fit td:first-child{padding-left:16px}.t.fit th:last-child,.t.fit td:last-child{padding-right:16px}
 .t.fit th.grow,.t.fit td.grow{width:100%;white-space:normal;overflow-wrap:anywhere}
 .t.fit th.grow > span{display:block;min-width:96px} /* a cell ignores min-width, its content does not */
 
@@ -170,16 +200,23 @@ details[open] .chev{transform:rotate(90deg)}
 .note{background:var(--blue-bg);color:var(--text);border-radius:8px;padding:10px 14px}
 .list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .list.plain{list-style:none;padding:0}
-.risk-sev{font-size:11px;font-weight:700;color:var(--red-fg)}
-/* The explanation is plain text on the page; only the two buttons float, as a dock at the bottom right. */
+/* The explanation is plain text on the page; only the two buttons float at the bottom right, with the same
+   elevation as every other raised thing and no container of their own. */
 .decision-note{margin:0;max-width:72ch}
-.decision-dock{position:sticky;bottom:16px;align-self:flex-end;z-index:5;display:flex;flex-wrap:wrap;gap:8px;padding:8px;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
-.was{font-weight:600;color:var(--peach-fg)}
+.decision-dock{position:sticky;bottom:16px;align-self:flex-end;z-index:5;display:flex;flex-wrap:wrap;gap:8px}
+.decision-dock .btn{box-shadow:var(--elev)}
+.was{font-weight:600;color:var(--blue-fg)}
+.was.up{color:var(--green-fg)}
+.was.down{color:var(--red-fg)}
+.decided{display:flex;flex-direction:column;gap:8px;color:var(--text)}
+.decided strong{color:var(--strong)}
 
 /* Banner, toast, modal */
 .banner{background:var(--red-bg);color:var(--strong);padding:10px 16px;font-size:13px}
-.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--strong);color:var(--base);box-shadow:var(--shadow);border-radius:8px;padding:10px 14px;font-size:13px;max-width:min(90vw,520px);opacity:0;pointer-events:none;transition:opacity .15s;z-index:30}
+.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--strong);color:var(--base);box-shadow:var(--shadow);border-radius:8px;padding:10px 14px;font-size:13px;max-width:min(90vw,520px);opacity:0;pointer-events:none;transition:opacity .15s;z-index:30}
 .toast.show{opacity:1}
+.toast.err{background:var(--red-fg);color:var(--card);cursor:pointer}
+.toast.err.show{pointer-events:auto}
 .scrim{position:fixed;inset:0;background:var(--scrim);display:flex;align-items:flex-start;justify-content:center;padding:120px 16px 16px;z-index:20;overflow-y:auto}
 .dialog{width:100%;max-width:520px;box-sizing:border-box;background:var(--card);color:var(--text);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px;box-shadow:var(--shadow)}
 .dialog h2{font-size:18px}
@@ -189,12 +226,24 @@ details[open] .chev{transform:rotate(90deg)}
 .copyline{display:flex;gap:8px;align-items:center}
 .copyline code{flex:1;background:var(--inset);color:var(--strong);border-radius:8px;padding:10px 12px;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
 .dialog .foot{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.notice{background:var(--peach-bg);color:var(--text);border-radius:8px;padding:8px 12px}
+.notice{background:var(--inset);color:var(--text);border-radius:8px;padding:8px 12px}
+.field label{font-weight:600;color:var(--strong)}
+.field-err{color:var(--red-fg);font-size:13px;font-weight:500}
+.dialog textarea[aria-invalid="true"]{border-color:var(--red)}
+.facts{color:var(--strong)}
 
 @media (max-width:640px){
-  .side{max-width:none;flex-basis:100%}
+  /* The sidebar becomes a strip: brand and a sideways-scrolling row of topics. The home path and the
+     read-only note are repeated in the page footer and the decision note, so they are dropped here. */
+  .side{max-width:none;flex-basis:100%;position:static;height:auto;overflow:visible;padding:12px 16px;gap:10px}
+  .side .group,.side .side-foot,.side .topics .label{display:none}
+  .side{min-width:0;align-self:auto}
+  .topics{flex-direction:row;overflow-x:auto;gap:8px;min-width:0;scrollbar-width:none}
+  .topic{margin:0;flex:none;background:var(--ctl)}
+  .btn.small,.chip{min-height:44px}
   .main{padding:20px 16px}
   .decision-dock{align-self:stretch;bottom:8px}
+  .toast{bottom:76px}
   .decision-dock .btn{flex:1 1 auto;justify-content:center}
   .att-body.indent{padding-left:16px}
   .scrim{padding-top:40px}

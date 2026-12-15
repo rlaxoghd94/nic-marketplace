@@ -19,6 +19,8 @@ const drafts = new Map();  // topic -> feedback draft
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const dash = (v) => (v === null || v === undefined || v === '' ? '–' : esc(v));
+// Report text is Markdown from the verifier: show `code` spans as code instead of raw backticks.
+const md = (v) => dash(v).replace(/`([^`]+)`/g, '<code>$1</code>');
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: not remembered */ } },
@@ -35,13 +37,16 @@ function elapsed(iso) {
 }
 const shortId = (id) => String(id || '').replace(/^block:/, '').slice(-8);
 let toastTimer;
-function toast(msg) {
+// A failure stays until it is dismissed (click, Escape) or replaced; a confirmation fades.
+function toast(msg, isError = false) {
   const el = $('#toast');
-  el.textContent = msg;
+  el.textContent = isError ? `${msg} (click to dismiss)` : msg;
+  el.classList.toggle('err', isError);
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
+  if (!isError) toastTimer = setTimeout(() => el.classList.remove('show'), 3500);
 }
+function hideToast() { clearTimeout(toastTimer); $('#toast').classList.remove('show', 'err'); }
 
 // ---------- data ----------
 async function getJSON(url) {
@@ -67,10 +72,10 @@ async function focusPane(id, name) {
     const r = await api.focus(id);
     if (r.mock) toast(`Mock mode: would focus ${name || id}.`);
     else if (r.ok) toast(`Focused ${name || shortId(id)} in rex.`);
-    else toast(`Could not focus the pane: ${r.error || 'unknown error'}`);
+    else toast(`Could not focus the pane: ${r.error || 'unknown error'}`, true);
     return !!r.ok;
   } catch (e) {
-    toast('Could not reach the dashboard server.');
+    toast('Could not reach the dashboard server.', true);
     return false;
   }
 }
@@ -107,7 +112,7 @@ const ICON = {
 const dark = () => document.documentElement.classList.contains('frappe');
 function themeButton() {
   const d = dark();
-  return `<button type="button" class="btn theme" data-act="theme" data-k="theme" aria-pressed="${d}" aria-label="Dark theme">${d ? ICON.sun : ICON.moon}<span>${d ? 'Light' : 'Dark'}</span></button>`;
+  return `<button type="button" class="btn theme" data-act="theme" data-k="theme">${d ? ICON.sun : ICON.moon}<span>${d ? 'Light' : 'Dark'} theme</span></button>`;
 }
 function toggleTheme() {
   const t = dark() ? 'latte' : 'frappe';
@@ -153,9 +158,9 @@ function waitingCard() {
     let actions = '';
     if (w.kind === 'decision') {
       actions = `<div class="actions">
-        <a class="btn" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Open report</a>
+        <a class="btn primary" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Open report</a>
         <button type="button" class="btn" data-act="feedback" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-fb">Give feedback</button>
-        <button type="button" class="btn primary" data-act="approve" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-ap">Approve</button></div>`;
+        <button type="button" class="btn" data-act="approve" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-ap">Approve</button></div>`;
     } else if (w.kind === 'permission') {
       actions = rexOn() && w.pane_id ? `<button type="button" class="btn" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>` : '';
     } else if (w.kind === 'spec') {
@@ -210,7 +215,7 @@ function taskTable(topic) {
     <td class="mono sub grow">${workDir(topic, t)}</td>
     <td>${t.status === 'running' && t.started_at ? `<span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : '–'}</td>
     ${paneCell(t)}</tr>`).join('');
-  return `<div class="tbl-wrap"><table class="t fit" style="min-width:680px">
+  return `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Tasks, scrolls sideways"><table class="t fit" style="min-width:680px">
     <thead><tr><th scope="col">Task</th><th scope="col">Agent</th><th scope="col">Model / effort</th>
     <th scope="col">Status</th><th scope="col" class="grow"><span>Working dir · branch</span></th><th scope="col">Elapsed</th><th scope="col">Pane</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
@@ -334,7 +339,8 @@ function compareCell(ac, prev) {
   const p = (prev.acs || []).find((x) => x.id === ac.id);
   if (!p) return '<td class="was">new</td>';
   if (normVerdict(p.verdict) === normVerdict(ac.verdict)) return '<td class="sub">same</td>';
-  return `<td class="was">was ${esc(normVerdict(p.verdict) === 'NOT VERIFIED' ? 'UNVERIFIED' : normVerdict(p.verdict))}</td>`;
+  const now = normVerdict(ac.verdict);
+  return `<td class="was ${now === 'PASS' ? 'up' : now === 'FAIL' ? 'down' : ''}">was ${esc(normVerdict(p.verdict) === 'NOT VERIFIED' ? 'UNVERIFIED' : normVerdict(p.verdict))}</td>`;
 }
 function compareNote(r, prev, topic) {
   if (!prev) return '<div class="note">Loading attempt ' + (r.n - 1) + '…</div>';
@@ -354,7 +360,17 @@ function compareNote(r, prev, topic) {
   return `<div class="note wrap">${parts.join(' ')}</div>`;
 }
 
-function listSection(id, title, items, empty, render = (x) => esc(x)) {
+const SEVERITY = { high: 0, 높음: 0, medium: 1, 중간: 1, low: 2, 낮음: 2 };
+function splitRisk(x) {
+  const m = /^\s*(high|medium|low|높음|중간|낮음)\b[\s:·-]*/i.exec(String(x)) || /^\s*(높음|중간|낮음)[\s:·-]*/.exec(String(x));
+  return m ? { rank: SEVERITY[m[1].toLowerCase()], sev: m[1], text: String(x).slice(m[0].length) } : { rank: 3, sev: null, text: String(x) };
+}
+function riskItems(items) {
+  return (items || []).map(splitRisk).sort((a, b) => a.rank - b.rank);
+}
+const riskRender = (r) => `${r.sev ? `<span class="pill ${['red', 'peach', ''][r.rank]} sev">${esc(r.sev)}</span> ` : ''}${md(r.text)}`;
+
+function listSection(id, title, items, empty, render = (x) => md(x)) {
   return `<section class="card pad" aria-labelledby="${id}"><h2 id="${id}">${title}</h2>
     ${items && items.length ? `<ul class="list">${items.map((x) => `<li class="wrap">${render(x)}</li>`).join('')}</ul>` : `<p class="desc">${empty}</p>`}</section>`;
 }
@@ -380,15 +396,19 @@ function reportView(name, n) {
   const repoNames = (r.repos || []).map((x) => x.repo).filter(Boolean);
   const trees = (r.repos || []).filter((x) => x.tree).map((x) => `<span class="mono">${esc(String(x.tree).slice(0, 7))}</span> (${esc(x.repo)})`);
   const acRows = (r.acs || []).map((ac) => `<tr><th scope="row" class="mono">${esc(ac.id)}</th><td>${dash(ac.repo)}</td><td>${verdictPill(ac.verdict)}</td>
-    <td class="mono sub grow">${dash(ac.evidence)}</td>${r.n > 1 ? (cmp ? compareCell(ac, prev) : '<td class="sub">–</td>') : ''}</tr>`).join('');
+    <td class="mono sub grow">${md(ac.evidence)}</td>${cmp ? compareCell(ac, prev) : ''}</tr>`).join('');
   const prevN = r.n - 1;
 
+  // Pending: the explanation stays plain text at the end and only the two buttons float.
+  // Decided: the decision and its feedback lead the page, because they are why the next attempt exists.
   const bar = pending
     ? `<p class="desc decision-note">The dashboard sends nothing: it copies your words and focuses the orchestrator pane, and you send them.${trees.length ? ` Approving records trees ${trees.join(' and ')}.` : ''}</p>
       <div class="decision-dock" role="group" aria-label="Decision on attempt ${esc(r.n)}">
         <button type="button" class="btn" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
         <button type="button" class="btn primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap">Approve attempt ${esc(r.n)}</button></div>`
-    : `<p class="desc decision-note">Decision recorded: <strong>${esc(r.decision)}</strong>${r.approved_trees ? ` · trees <span class="mono">${esc(r.approved_trees)}</span>` : ''}${r.feedback ? ` · feedback: “${esc(r.feedback)}”` : ''}</p>`;
+    : '';
+  const decided = pending ? '' : `<div class="decided wrap"><div><strong>Decision recorded: ${esc(r.decision)}</strong>${r.approved_trees ? ` · trees <span class="mono">${esc(r.approved_trees)}</span>` : ''}</div>
+      ${r.feedback ? `<div class="quote">“${esc(r.feedback)}”</div>` : ''}</div>`;
 
   return `<main class="main report" id="main">
     ${crumbs}
@@ -397,22 +417,23 @@ function reportView(name, n) {
         <span class="pill ${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'}"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span></div>
       <div class="desc">${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null].filter(Boolean).join(' · ')}</div>
       <div class="chips">${chips}${r.n > 1 ? `<button type="button" class="btn small" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${prevN}</button>` : ''}</div>
+      ${decided}
       ${cmp ? compareNote(r, prev, topic) : ''}
     </header>
     <div class="cols">
       <div class="col-main">
-        <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${dash(r.summary)}</p></section>
+        <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${md(r.summary)}</p></section>
         <section class="card" aria-labelledby="ac-h"><div class="card-h"><h2 id="ac-h">Acceptance criteria</h2><span class="desc">copied from the verifier, unedited</span></div>
-          ${acRows ? `<div class="tbl-wrap"><table class="t fit" style="min-width:640px"><thead><tr><th scope="col">AC</th><th scope="col">Repo</th><th scope="col">Verdict</th><th scope="col" class="grow"><span>Evidence</span></th>${r.n > 1 ? `<th scope="col">vs #${prevN}</th>` : ''}</tr></thead><tbody>${acRows}</tbody></table></div>`
+          ${acRows ? `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Acceptance criteria, scrolls sideways"><table class="t fit" style="min-width:520px"><thead><tr><th scope="col">AC</th><th scope="col">Repo</th><th scope="col">Verdict</th><th scope="col" class="grow"><span>Evidence</span></th>${cmp ? `<th scope="col">vs #${prevN}</th>` : ''}</tr></thead><tbody>${acRows}</tbody></table></div>`
             : '<p class="empty desc">The report has no acceptance criteria table.</p>'}</section>
         ${listSection('nv-h', 'Not verified', r.not_verified, 'Everything was verified.')}
         ${listSection('as-h', 'Assumptions and deviations', r.assumptions, 'None reported.')}
       </div>
       <aside class="col-side" aria-label="Checks, risks and where to look">
         ${listSection('ck-h', 'Checks only you can do', r.human_checks, 'None listed.')}
-        ${listSection('rk-h', 'Risks', r.risks, 'No risks reported.')}
-        ${listSection('lf-h', 'Where to look first', r.look_first, 'Nothing listed.', (x) => `<span class="mono">${dash(x.location)}</span><br><span class="desc">${esc(x.why || '')}</span>`)}
-        <section class="card pad" aria-labelledby="sm-h"><h2 id="sm-h">Simplification</h2><div class="wrap">${dash(r.simplification)}</div></section>
+        ${listSection('rk-h', 'Risks', riskItems(r.risks), 'No risks reported.', riskRender)}
+        ${listSection('lf-h', 'Where to look first', r.look_first, 'Nothing listed.', (x) => `<span class="mono">${dash(x.location)}</span><br><span class="desc">${md(x.why || '')}</span>`)}
+        <section class="card pad" aria-labelledby="sm-h"><h2 id="sm-h">Simplification</h2><div class="wrap">${md(r.simplification)}</div></section>
       </aside>
     </div>
     ${bar}
@@ -482,7 +503,7 @@ function connect() {
   const es = new EventSource('/api/events');
   es.addEventListener('state', (ev) => {
     setOffline(false);
-    try { applyState(JSON.parse(ev.data)); } catch (e) { toast('Received state that could not be read.'); }
+    try { applyState(JSON.parse(ev.data)); } catch (e) { toast('Received state that could not be read.', true); }
   });
   es.onopen = () => setOffline(false);
   es.onerror = () => {
@@ -530,22 +551,33 @@ function chosenPane() {
 }
 
 function approveModal(topic, n) {
+  const t = findTopic(topic);
+  const a = (t && t.attempts || []).find((x) => String(x.n) === String(n));
+  const rep = reports.get(`${topic}/${n}`);
+  const facts = [];
+  if (a && a.ac_total != null) facts.push(`${a.ac_pass ?? '–'} of ${a.ac_total} criteria pass${a.ac_fail ? `, ${a.ac_fail} fail` : ''}${a.ac_unverified ? `, ${a.ac_unverified} not verified` : ''}`);
+  const trees = ((rep && rep.repos) || []).filter((x) => x.tree).map((x) => `<span class="mono">${esc(String(x.tree).slice(0, 7))}</span> (${esc(x.repo)})`);
+  if (trees.length) facts.push(`records trees ${trees.join(' and ')}`);
+  const canGo = rexOn() && (S.rex.blocks || []).length;
   openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
     <h2 id="m-h">Approve attempt ${esc(n)} · ${esc(topic)}</h2>
     <p id="m-d" class="desc">Type this line in the orchestrator session for ${esc(topic)} and send it. The dashboard does not send anything: you paste and send. Approval counts only when you type it there.</p>
-    <div class="copyline"><code id="m-line">approve</code><button type="button" class="btn" data-act="copy-line">Copy</button></div>
+    ${facts.length ? `<p class="facts wrap">You are approving: ${facts.join(' · ')}.</p>` : ''}
+    <div class="copyline"><code id="m-line">approve</code><button type="button" class="btn${canGo ? '' : ' primary'}" data-act="copy-line">Copy</button></div>
     ${panePicker(topic)}
     <p id="m-status" class="desc" role="status" aria-live="polite"></p>
     <div class="foot"><button type="button" class="btn" data-act="close">Close</button>
-      ${rexOn() && (S.rex.blocks || []).length ? '<button type="button" class="btn primary" data-act="go-orch">Go to orchestrator pane</button>' : ''}</div></div>`);
+      ${canGo ? '<button type="button" class="btn primary" data-act="go-orch">Go to orchestrator pane</button>' : ''}</div></div>`);
 }
 function feedbackModal(topic, n) {
   const canFocus = rexOn() && (S.rex.blocks || []).length;
   openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
     <h2 id="m-h">Feedback on attempt ${esc(n)} · ${esc(topic)}</h2>
     <p id="m-d" class="desc notice">The dashboard does not send anything. ${canFocus ? 'The button copies your feedback and focuses the orchestrator pane;' : 'The button copies your feedback;'} you paste it there and send it.</p>
-    <div class="field"><label for="fb" class="desc">The orchestrator decides whether this is a spec change (back to /the-factory:spec) or an implementation defect (next attempt).</label>
-      <textarea id="fb" rows="5" data-topic="${esc(topic)}">${esc(drafts.get(topic) || '')}</textarea></div>
+    <div class="field"><label for="fb">Your feedback</label>
+      <textarea id="fb" rows="5" data-topic="${esc(topic)}" aria-describedby="fb-hint fb-err">${esc(drafts.get(topic) || '')}</textarea>
+      <p id="fb-err" class="field-err" hidden></p>
+      <p id="fb-hint" class="desc">The orchestrator decides whether this is a spec change (back to /the-factory:spec) or an implementation defect (next attempt).</p></div>
     ${panePicker(topic)}
     <p id="m-status" class="desc" role="status" aria-live="polite"></p>
     <div class="foot"><button type="button" class="btn" data-act="close">Cancel</button>
@@ -571,6 +603,7 @@ document.addEventListener('click', async (ev) => {
   if (!el) return;
   const act = el.dataset.act;
   if (act === 'scrim') { if (ev.target === el) closeModal(); return; }
+  if (act === 'skip') return focusHeading();
   if (act === 'theme') return toggleTheme();
   if (act === 'focus') return focusPane(el.dataset.id, el.dataset.name);
   if (act === 'approve') return approveModal(el.dataset.topic, el.dataset.n);
@@ -595,7 +628,9 @@ document.addEventListener('click', async (ev) => {
   if (act === 'send-fb') {
     const ta = $('#fb');
     const text = ta.value.trim();
-    if (!text) { modalStatus('Write your feedback first.'); ta.focus(); return; }
+    const err = $('#fb-err');
+    if (!text) { ta.setAttribute('aria-invalid', 'true'); err.textContent = 'Write your feedback first.'; err.hidden = false; ta.focus(); return; }
+    ta.removeAttribute('aria-invalid'); err.hidden = true;
     if (!(await copy(text))) { modalStatus('Copy failed: select the text and copy it yourself.'); return; }
     const p = chosenPane();
     if (p) await focusPane(p.id, p.name);
@@ -617,7 +652,7 @@ document.addEventListener('toggle', (ev) => {
 
 document.addEventListener('keydown', (ev) => {
   const dlg = $('#modal-root [role="dialog"]');
-  if (!dlg) return;
+  if (!dlg) { if (ev.key === 'Escape') hideToast(); return; }
   if (ev.key === 'Escape') { ev.preventDefault(); closeModal(); return; }
   if (ev.key !== 'Tab') return;
   const f = [...dlg.querySelectorAll('button, [href], select, textarea, input, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
@@ -628,10 +663,20 @@ document.addEventListener('keydown', (ev) => {
   else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
 });
 
+// A new page starts at its heading, for keyboard and screen-reader users as well as for the eye.
+function focusHeading() {
+  const h = $('#main h1');
+  if (!h) return;
+  h.tabIndex = -1;
+  h.focus({ preventScroll: true });
+}
+$('#toast').addEventListener('click', hideToast);
+
 window.addEventListener('hashchange', () => {
   if ($('#modal-root').innerHTML) closeModal();
   window.scrollTo(0, 0);
   render();
+  focusHeading();
   const rt = route();
   if (rt.view === 'report' && S) {
     loadReport(rt.topic, rt.n);
