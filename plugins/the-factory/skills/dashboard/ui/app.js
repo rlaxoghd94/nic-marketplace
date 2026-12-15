@@ -144,7 +144,7 @@ function sidebar(current) {
 function stepper(phase) {
   const i = PHASES.indexOf(phase);
   return `<ol class="stepper" aria-label="Pipeline phase">${PHASES.map((p, j) =>
-    `<li class="${i >= 0 && j < i ? 'past' : ''}"${j === i ? ' aria-current="step"' : ''}>${p}</li>`).join('')}</ol>`;
+    `<li class="${i >= 0 && j < i ? 'past' : ''}"${j === i ? ' aria-current="step"' : ''}><span>${p}</span></li>`).join('')}</ol>`;
 }
 
 function waitingCard() {
@@ -384,11 +384,11 @@ function reportView(name, n) {
   const prevN = r.n - 1;
 
   const bar = pending
-    ? `<div class="decision-bar">
-        <div class="desc">The dashboard sends nothing: it copies your words and focuses the orchestrator pane, and you send them.${trees.length ? ` Approving records trees ${trees.join(' and ')}.` : ''}</div>
+    ? `<p class="desc decision-note">The dashboard sends nothing: it copies your words and focuses the orchestrator pane, and you send them.${trees.length ? ` Approving records trees ${trees.join(' and ')}.` : ''}</p>
+      <div class="decision-dock" role="group" aria-label="Decision on attempt ${esc(r.n)}">
         <button type="button" class="btn" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
         <button type="button" class="btn primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap">Approve attempt ${esc(r.n)}</button></div>`
-    : `<div class="decision-bar"><div class="desc">Decision recorded: <strong>${esc(r.decision)}</strong>${r.approved_trees ? ` · trees <span class="mono">${esc(r.approved_trees)}</span>` : ''}${r.feedback ? ` · feedback: “${esc(r.feedback)}”` : ''}</div></div>`;
+    : `<p class="desc decision-note">Decision recorded: <strong>${esc(r.decision)}</strong>${r.approved_trees ? ` · trees <span class="mono">${esc(r.approved_trees)}</span>` : ''}${r.feedback ? ` · feedback: “${esc(r.feedback)}”` : ''}</p>`;
 
   return `<main class="main report" id="main">
     ${crumbs}
