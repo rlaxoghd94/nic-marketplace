@@ -201,11 +201,10 @@ details[open] .chev{transform:rotate(90deg)}
 .note{background:var(--blue-bg);color:var(--text);border-radius:8px;padding:10px 14px}
 .list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .list.plain{list-style:none;padding:0}
-/* The explanation is plain text on the page; only the two buttons float at the bottom right, with the same
-   elevation as every other raised thing and no container of their own. */
+/* The explanation is plain text on the page; only the two buttons float at the bottom right, on a card
+   surface with the same elevation as every other card. */
 .decision-note{margin:0;max-width:72ch}
-.decision-dock{position:sticky;bottom:16px;align-self:flex-end;z-index:5;display:flex;flex-wrap:wrap;gap:8px}
-.decision-dock .btn{box-shadow:var(--elev)}
+.decision-dock{position:sticky;bottom:16px;align-self:flex-end;z-index:5;display:flex;flex-wrap:wrap;gap:8px;padding:8px;background:var(--card);border-radius:14px;box-shadow:var(--elev)}
 .was{font-weight:600;color:var(--blue-fg)}
 .was.up{color:var(--green-fg)}
 .was.down{color:var(--red-fg)}
