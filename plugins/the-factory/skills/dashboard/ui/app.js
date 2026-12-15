@@ -165,7 +165,7 @@ function waitingCard() {
     return `<div class="row"><div class="row-text"><div class="row-title">${esc(title)}</div>
       ${w.detail ? `<div class="${w.kind === 'permission' ? 'mono desc' : 'desc'} wrap">${esc(w.detail)}</div>` : ''}</div>${actions}</div>`;
   }).join('');
-  return `<section class="card" aria-labelledby="inbox-h">
+  return `<section class="card${items.length ? ' attn' : ''}" aria-labelledby="inbox-h">
     <div class="card-h"><h2 id="inbox-h"><span class="dot" style="background:${items.length ? 'var(--peach)' : 'var(--green)'}"></span>Waiting on you · ${items.length}</h2>
       <span class="desc">all topics · STATE.md, attempts/, rex capture</span></div>
     ${rows || '<p class="empty desc">Nothing is waiting on you.</p>'}
@@ -205,14 +205,14 @@ function taskTable(topic) {
   const rows = tasks.map((t) => `<tr>
     <th scope="row" class="mono">${esc(t.id)}</th>
     <td>${dash(t.agent)}</td>
-    <td class="mono" style="white-space:nowrap">${t.model || t.effort ? `${dash(t.model)} / ${dash(t.effort)}` : '–'}</td>
+    <td class="mono">${t.model || t.effort ? `${dash(t.model)} / ${dash(t.effort)}` : '–'}</td>
     <td>${taskStatus(t)}</td>
-    <td class="mono sub">${workDir(topic, t)}</td>
+    <td class="mono sub grow">${workDir(topic, t)}</td>
     <td>${t.status === 'running' && t.started_at ? `<span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : '–'}</td>
     ${paneCell(t)}</tr>`).join('');
-  return `<div class="tbl-wrap"><table class="t" style="min-width:680px">
-    <thead><tr><th scope="col" style="width:7%">Task</th><th scope="col" style="width:15%">Agent</th><th scope="col" style="width:16%">Model / effort</th>
-    <th scope="col" style="width:16%">Status</th><th scope="col" style="width:26%">Working dir · branch</th><th scope="col" style="width:8%">Elapsed</th><th scope="col" style="width:12%">Pane</th></tr></thead>
+  return `<div class="tbl-wrap"><table class="t fit" style="min-width:680px">
+    <thead><tr><th scope="col">Task</th><th scope="col">Agent</th><th scope="col">Model / effort</th>
+    <th scope="col">Status</th><th scope="col" class="grow"><span>Working dir · branch</span></th><th scope="col">Elapsed</th><th scope="col">Pane</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
 
@@ -380,7 +380,7 @@ function reportView(name, n) {
   const repoNames = (r.repos || []).map((x) => x.repo).filter(Boolean);
   const trees = (r.repos || []).filter((x) => x.tree).map((x) => `<span class="mono">${esc(String(x.tree).slice(0, 7))}</span> (${esc(x.repo)})`);
   const acRows = (r.acs || []).map((ac) => `<tr><th scope="row" class="mono">${esc(ac.id)}</th><td>${dash(ac.repo)}</td><td>${verdictPill(ac.verdict)}</td>
-    <td class="mono sub wrap">${dash(ac.evidence)}</td>${r.n > 1 ? (cmp ? compareCell(ac, prev) : '<td class="sub">–</td>') : ''}</tr>`).join('');
+    <td class="mono sub grow">${dash(ac.evidence)}</td>${r.n > 1 ? (cmp ? compareCell(ac, prev) : '<td class="sub">–</td>') : ''}</tr>`).join('');
   const prevN = r.n - 1;
 
   const bar = pending
@@ -394,7 +394,7 @@ function reportView(name, n) {
     ${crumbs}
     <header class="head-l" style="gap:10px">
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px"><h1>${esc(name)} · Attempt ${esc(r.n)}</h1>
-        <span class="pill outline" style="border-color:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span></div>
+        <span class="pill ${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'}"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span></div>
       <div class="desc">${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null].filter(Boolean).join(' · ')}</div>
       <div class="chips">${chips}${r.n > 1 ? `<button type="button" class="btn small" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${prevN}</button>` : ''}</div>
       ${cmp ? compareNote(r, prev, topic) : ''}
@@ -403,7 +403,7 @@ function reportView(name, n) {
       <div class="col-main">
         <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${dash(r.summary)}</p></section>
         <section class="card" aria-labelledby="ac-h"><div class="card-h"><h2 id="ac-h">Acceptance criteria</h2><span class="desc">copied from the verifier, unedited</span></div>
-          ${acRows ? `<div class="tbl-wrap"><table class="t" style="min-width:640px"><thead><tr><th scope="col" style="width:9%">AC</th><th scope="col" style="width:8%">Repo</th><th scope="col" style="width:15%">Verdict</th><th scope="col">Evidence</th>${r.n > 1 ? `<th scope="col" style="width:14%">vs #${prevN}</th>` : ''}</tr></thead><tbody>${acRows}</tbody></table></div>`
+          ${acRows ? `<div class="tbl-wrap"><table class="t fit" style="min-width:640px"><thead><tr><th scope="col">AC</th><th scope="col">Repo</th><th scope="col">Verdict</th><th scope="col" class="grow"><span>Evidence</span></th>${r.n > 1 ? `<th scope="col">vs #${prevN}</th>` : ''}</tr></thead><tbody>${acRows}</tbody></table></div>`
             : '<p class="empty desc">The report has no acceptance criteria table.</p>'}</section>
         ${listSection('nv-h', 'Not verified', r.not_verified, 'Everything was verified.')}
         ${listSection('as-h', 'Assumptions and deviations', r.assumptions, 'None reported.')}
