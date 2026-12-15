@@ -78,7 +78,7 @@ def parse_table(lines):
             continue
         cells = split_row(line)
         if header is None:
-            header = [c.lower() for c in cells]
+            header = [KO.get(c.lower(), c.lower()) for c in cells]
         elif all(re.fullmatch(r":?-{3,}:?", c) for c in cells if c):
             continue
         else:
@@ -87,13 +87,23 @@ def parse_table(lines):
     return rows
 
 
+# Headings and labels of the ko templates, under the names the parsers use.
+KO = {
+    "저장소": "repos", "요약": "summary", "인수 기준": "acceptance criteria", "검증하지 못한 항목": "not verified",
+    "위험": "risks", "먼저 보실 곳": "where to look first", "가정과 spec과의 차이": "assumptions and deviations",
+    "간결화": "simplification", "결정": "decision", "근거": "evidence",
+}
+HUMAN_CHECKS = ("checks only you", "사람만 할 수 있는 확인")
+
+
 def sections(text):
-    """`## Heading` -> list of body lines. Text before the first heading is under ''."""
+    """`## Heading` -> list of body lines, keyed in English. Text before the first heading is under ''."""
     out, cur = {"": []}, ""
     for line in text.splitlines():
         m = re.match(r"^##\s+(.*?)\s*$", line)
         if m:
             cur = m.group(1).lower()
+            cur = KO.get(cur, cur)
             out[cur] = []
         else:
             out[cur].append(line)
@@ -212,7 +222,7 @@ def parse_attempt(text):
             "verdict": none_if_blank(r.get("verdict")), "evidence": none_if_blank(r.get("evidence"))}
            for r in parse_table(sec.get("acceptance criteria", []))]
     risk_lines = sec.get("risks", [])
-    cut = next((i for i, l in enumerate(risk_lines) if l.strip().lower().startswith("checks only you")),
+    cut = next((i for i, l in enumerate(risk_lines) if l.strip().lower().startswith(HUMAN_CHECKS)),
                len(risk_lines))
     decision = parse_kv("\n".join(sec.get("decision", [])))
     fb_lines, in_fb = [], False

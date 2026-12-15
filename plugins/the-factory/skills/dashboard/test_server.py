@@ -120,6 +120,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(rep["look_first"][0]["location"], "api/src/payments/retry.ts:42")
         self.assertEqual(rep["repos"][0]["tree"], "a3f91c2e6b0d")
 
+    def test_korean_templates(self):
+        ko = os.path.join(os.path.dirname(HOME), "ko")
+        rep = server.parse_attempt(server.read(os.path.join(ko, "attempt.md")))
+        self.assertTrue(rep["summary"].startswith("실패한 카드 결제"))
+        self.assertEqual(server.ac_counts(rep["acs"]),
+                         {"ac_total": 3, "ac_pass": 2, "ac_fail": 0, "ac_unverified": 1})
+        self.assertEqual(rep["acs"][0]["evidence"], "`pnpm test retry` 11개 통과")
+        self.assertEqual((len(rep["not_verified"]), len(rep["risks"]), len(rep["human_checks"])), (1, 1, 2))
+        self.assertEqual(rep["look_first"][0]["location"], "api/src/payments/retry.ts:42")
+        self.assertEqual(len(rep["assumptions"]), 1)
+        self.assertEqual(rep["simplification"], "실행 안 함.")
+        self.assertEqual(rep["decision"], "pending")
+        project = server.parse_project(server.read(os.path.join(ko, "PROJECT.md")))
+        self.assertEqual((project["repos"], project["language"], project["max_attempts"]), (["api"], "ko", 5))
+
     def test_multiline_feedback(self):
         rep = server.parse_attempt(server.read(os.path.join(HOME, ".the-factory", "checkout-retry", "attempts", "1.md")))
         self.assertEqual(rep["feedback"], "Retries are not idempotent across tabs.\nStore the key before calling the provider.")
