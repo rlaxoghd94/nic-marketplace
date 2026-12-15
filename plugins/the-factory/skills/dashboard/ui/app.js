@@ -397,35 +397,33 @@ function reportView(name, n) {
   const cmp = compareOn.has(key);
   const prev = r.n > 1 ? reports.get(`${name}/${r.n - 1}`) : null;
   const repoNames = (r.repos || []).map((x) => x.repo).filter(Boolean);
-  const trees = (r.repos || []).filter((x) => x.tree).map((x) => `<span class="mono">${esc(String(x.tree).slice(0, 7))}</span> (${esc(x.repo)})`);
   const acRows = (r.acs || []).map((ac) => `<tr><th scope="row" class="mono">${esc(ac.id)}</th><td>${dash(ac.repo)}</td><td>${verdictPill(ac.verdict)}</td>
     <td class="mono sub grow">${md(ac.evidence)}</td>${cmp ? compareCell(ac, prev) : ''}</tr>`).join('');
   const prevN = r.n - 1;
 
-  // Pending: the two decision buttons sit on the title line, centred on it and ending at the right edge of the
-  // Summary column; the explanation is plain text at the end of the page. Decided: the decision and its feedback lead the page.
-  const actions = pending
-    ? `<div class="actions push" role="group" aria-label="Decision on attempt ${esc(r.n)}">
-        <button type="button" class="btn small" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
-        <button type="button" class="btn small primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap" aria-label="Approve attempt ${esc(r.n)}">Approve</button></div>`
-    : '';
-  const bar = pending
-    ? `<p class="desc decision-note">The dashboard sends nothing: it copies your words and focuses the orchestrator pane, and you send them.${trees.length ? ` Approving records trees ${trees.join(' and ')}.` : ''}</p>`
+  // Pending: the decision is the last card of the side column, so it is the last thing on the page at every
+  // width (the side column goes under the main one when the window is narrow). Deciding ends the reading.
+  // Decided: the decision and its feedback lead the page instead.
+  const decisionCard = pending
+    ? `<section class="card pad decision" aria-labelledby="dc-h"><h2 id="dc-h">Decision</h2>
+        <div class="actions">
+          <button type="button" class="btn" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
+          <button type="button" class="btn primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap">Approve</button></div></section>`
     : '';
   const decided = pending ? '' : `<div class="decided wrap"><div><strong>Decision recorded: ${esc(r.decision)}</strong>${r.approved_trees ? ` · trees <span class="mono">${esc(r.approved_trees)}</span>` : ''}</div>
       ${r.feedback ? `<div class="quote">“${esc(r.feedback)}”</div>` : ''}</div>`;
 
   return `<main class="main report" id="main">
     ${crumbs}
-    <div class="cols"><header class="head-l" style="gap:10px">
-      <div class="title-row"><h1>${esc(name)} · Attempt ${esc(r.n)}</h1>${actions}</div>
+    <header class="head-l" style="gap:10px">
+      <h1>${esc(name)} · Attempt ${esc(r.n)}</h1>
       <div class="desc" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px">
         <span class="pill ${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'}"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span>
         <span>${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null].filter(Boolean).join(' · ')}</span></div>
       <div class="chips">${chips}${r.n > 1 ? `<button type="button" class="btn small" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${prevN}</button>` : ''}</div>
       ${decided}
       ${cmp ? compareNote(r, prev, topic) : ''}
-    </header></div>
+    </header>
     <div class="cols">
       <div class="col-main">
         <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${md(r.summary)}</p></section>
@@ -440,9 +438,9 @@ function reportView(name, n) {
         ${listSection('rk-h', 'Risks', riskItems(r.risks), 'No risks reported.', riskRender)}
         ${listSection('lf-h', 'Where to look first', r.look_first, 'Nothing listed.', (x) => `<span class="mono">${dash(x.location)}</span><br><span class="desc">${md(x.why || '')}</span>`)}
         <section class="card pad" aria-labelledby="sm-h"><h2 id="sm-h">Simplification</h2><div class="wrap">${md(r.simplification)}</div></section>
+        ${decisionCard}
       </aside>
     </div>
-    ${bar}
   </main>`;
 }
 
