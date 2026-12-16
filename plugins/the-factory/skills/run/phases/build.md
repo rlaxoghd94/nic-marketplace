@@ -59,7 +59,7 @@ Before anything else, run the gate:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> verify
 ```
 
-It prints `ok` and exits 0 when the verifier's file is finished, gives every AC of the spec exactly one verdict, carries a `STATUS` that agrees with its rows, and judged each repository's current HEAD. Any other exit means the verifier's result is not usable, whatever its `STATUS` says; each printed line names one reason. Then dispatch one fresh verifier with the same inputs and run the gate again. If it fails a second time, stop and put the printed lines to the human. This spends no fix round, and you never edit the verifier's file to make the gate pass.
+It prints `ok` and exits 0 when the verifier's file is finished, gives every AC of the spec exactly one verdict, carries a `STATUS` that agrees with its rows, and judged the current tip of each repository's topic branch (the branch in `STATE.md`'s Repos table, wherever it is checked out). Any other exit means the verifier's result is not usable, whatever its `STATUS` says; each printed line names one reason. Then dispatch one fresh verifier with the same inputs and run the gate again. If it fails a second time, stop and put the printed lines to the human. This spends no fix round, and you never edit the verifier's file to make the gate pass.
 
 With the gate passing:
 

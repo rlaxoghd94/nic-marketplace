@@ -6,7 +6,7 @@ Goal of these phases: the human decides on evidence they can check, and the deci
 
 Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/attempt.md` to `<topic>/attempts/<attempt>.md` and fill it:
 
-- Header: one row per repository in `STATE.md`'s Repos table, with `base`, `head`, and `tree` from `git -C <repo> rev-parse HEAD^{tree}`. On the `change:` line, per repository, the files and lines from `git -C <repo> diff --shortstat <base>..HEAD`.
+- Header: one row per repository in `STATE.md`'s Repos table, with `base`, and `head` and `tree` of the topic branch from `git -C <repo> rev-parse <branch> <branch>^{tree}` (the branch, not `HEAD`: the repository's path may have another branch checked out). On the `change:` line, per repository, the files and lines from `git -C <repo> diff --shortstat <base>..HEAD`.
 - Acceptance criteria: the verifier's table, copied without edits. You do not upgrade, merge or summarise verdicts.
 - Not verified: every `UNVERIFIED` item with how the human can check it. Checks the verifier marked `pre-existing` are listed here too, as failing before this change.
 - Risks: the risk-reviewer's findings and human-only checks, or "not triggered".

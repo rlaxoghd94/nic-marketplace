@@ -113,7 +113,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 위키는 librarian만 쓰고, librarian은 위키 외에 쓰지 못함 | hook이 `wiki:` 폴더 아래 쓰기만 허용하고 나머지는 거부 |
 | 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함. 워크스페이스에서는 `git -C <repo>`나 명령 앞의 `cd <repo>`로 저장소를 찾고, push나 PR이 어느 저장소에서 실행되는지 알 수 없으면 거부함 |
 | 작업 브랜치는 push 불가, 토픽 브랜치는 강제 push 불가 | hook이 `deny` 반환 |
-| 판정은 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 verifier 결과로 움직이기 전에 `scripts/check.py <home> <topic> verify`가 0으로 끝나야 함: spec의 모든 AC에 판정이 정확히 하나, `STATUS`가 표와 일치, 판정한 head가 각 저장소의 현재 HEAD |
+| 판정은 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 verifier 결과로 움직이기 전에 `scripts/check.py <home> <topic> verify`가 0으로 끝나야 함: spec의 모든 AC에 판정이 정확히 하나, `STATUS`가 표와 일치, 판정한 head가 각 저장소 토픽 브랜치의 현재 끝 커밋(브랜치 이름으로 읽으므로 다른 worktree에 체크아웃되어 있어도 따로 등록할 필요 없음) |
 | 보고서는 verifier가 말한 그대로, 지금 코드 기준 | 보고서를 쓴 뒤와 승인을 기록하기 전에 `scripts/check.py <home> <topic> report`가 0으로 끝나야 함: AC 표가 verifier 표와 같고 `head`와 `tree`가 현재 값 |
 | pane의 에이전트는 작업 파일이 끝났다고 할 때만 완료 | `scripts/await_work.py`가 brief보다 새 작업 파일과 그 역할의 종료 `STATUS`를 기다림. 파일이 있기만 하거나, `RUNNING`이거나, 이전 회차에서 남은 파일은 완료로 보지 않음 |
 | 파일 소유, 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |

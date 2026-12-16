@@ -338,6 +338,47 @@ class KoreanReportGate(ReportGate):
     LANG = "ko"
 
 
+class TopicBranch(Home):
+    """The topic's code is the branch named in STATE.md, not whatever the registered path has checked out."""
+
+    def test_branch_checked_out_in_another_worktree(self):
+        sh(self.repo, "git", "switch", "-q", "main")  # the registered path now holds another branch
+        wt = os.path.join(self.home, "api-wt")
+        sh(self.repo, "git", "worktree", "add", "-q", wt, "factory/t")
+        self.assertEqual(self.problems("report"), [])
+
+    def test_commit_in_the_worktree_is_seen(self):
+        sh(self.repo, "git", "switch", "-q", "main")
+        wt = os.path.join(self.home, "api-wt")
+        sh(self.repo, "git", "worktree", "add", "-q", wt, "factory/t")
+        self.put(os.path.join(wt, "a.txt"), "three\n")
+        sh(wt, "git", "add", "-A")
+        commit(wt, "later")
+        self.one("verify", "Ranges head for api", "factory/t is at")
+        self.one("report", "tree of api", "the tree of factory/t")
+
+    def test_commit_on_the_other_branch_does_not_matter(self):
+        sh(self.repo, "git", "switch", "-q", "main")
+        self.put(os.path.join(self.repo, "b.txt"), "other\n")
+        sh(self.repo, "git", "add", "-A")
+        commit(self.repo, "unrelated")
+        self.assertEqual(self.problems("report"), [])
+
+    def test_missing_branch_is_named(self):
+        sh(self.repo, "git", "switch", "-q", "main")
+        sh(self.repo, "git", "branch", "-q", "-D", "factory/t")
+        self.one("verify", "repository api", "has no branch factory/t")
+
+    def test_empty_branch_cell_falls_back_to_head(self):
+        path = os.path.join(self.topic, "STATE.md")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.put(path, text.replace("| api | factory/t |", "| api | - |"))
+        self.assertEqual(self.problems("report"), [])
+        sh(self.repo, "git", "switch", "-q", "main")
+        self.one("verify", "Ranges head for api", "HEAD is at")
+
+
 del Home  # a base class, not a test case
 
 
