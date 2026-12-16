@@ -44,5 +44,8 @@ max-fix-rounds: 2
 ship-squash: yes
 panes: auto
 pane-timeout-minutes: 30
+large-change-lines: 1000
+
+`large-change-lines` is the total of added and deleted lines above which a report says the change is larger than one review usually holds.
 
 `panes: auto` runs each agent in its own rex pane when the session is inside rex; `off` always uses in-process subagents.

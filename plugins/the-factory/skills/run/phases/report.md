@@ -6,13 +6,14 @@ Goal of these phases: the human decides on evidence they can check, and the deci
 
 Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/attempt.md` to `<topic>/attempts/<attempt>.md` and fill it:
 
-- Header: one row per repository in `STATE.md`'s Repos table, with `base`, `head`, and `tree` from `git -C <repo> rev-parse HEAD^{tree}`.
+- Header: one row per repository in `STATE.md`'s Repos table, with `base`, `head`, and `tree` from `git -C <repo> rev-parse HEAD^{tree}`. On the `change:` line, per repository, the files and lines from `git -C <repo> diff --shortstat <base>..HEAD`.
 - Acceptance criteria: the verifier's table, copied without edits. You do not upgrade, merge or summarise verdicts.
 - Not verified: every `UNVERIFIED` item with how the human can check it. Checks the verifier marked `pre-existing` are listed here too, as failing before this change.
 - Risks: the risk-reviewer's findings and human-only checks, or "not triggered".
-- Where to look first: at most five locations, ordered by how much damage a mistake there would do. Draw on the risk findings, the implementers' Assumptions, the simplifier's Suspected bugs, and any FAIL that was fixed in a fix round.
+- Where to look first: at most five locations, ordered by how much damage a mistake there would do. Draw on the risk findings, the verifier's `Consider:` notes, the implementers' Assumptions, the simplifier's Suspected bugs, and any FAIL that was fixed in a fix round.
 - Assumptions and deviations: from the implementers' and test-writers' work files.
-- Summary: last, after everything above is filled. If anything failed or is unverified, the first sentence says so.
+- Review notes: the verifier's `Notes`, copied without edits, or "none". They are what it saw by reading, not verdicts: you open no fix task for one and you do not drop one.
+- Summary: last, after everything above is filled. If anything failed or is unverified, the first sentence says so. If the lines added and deleted across all repositories exceed `large-change-lines` in PROJECT.md (1000 when the key is absent), the next sentence gives the total and says the change is larger than one review usually holds, so that the human can read it one repository or one task commit at a time.
 
 ## 2. Prose pass
 

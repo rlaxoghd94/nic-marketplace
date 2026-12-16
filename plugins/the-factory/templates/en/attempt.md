@@ -1,6 +1,7 @@
 # Attempt <N>: <topic>
 
 scale: <S|M|L>
+change: <repo> <N> files +<added> -<deleted>; ...
 
 | repo | branch | base | head | tree |
 | --- | --- | --- | --- | --- |
@@ -34,6 +35,12 @@ Checks only you can do:
 ## Assumptions and deviations
 
 - <task> — <assumption the spec did not settle, new dependency, changed interface>
+
+## Review notes
+
+<The verifier's Notes, copied without edits: what it saw by reading. Not verdicts. "none" if there are none.>
+
+- <Consider: | Nit: | FYI:> <path:line> — <what the verifier saw>
 
 ## Simplification
 
