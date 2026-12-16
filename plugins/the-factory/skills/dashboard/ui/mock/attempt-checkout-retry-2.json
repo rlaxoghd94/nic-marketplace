@@ -107,6 +107,12 @@
   "t2 — the spec did not say whether retries survive a server restart; they do not.",
   "t4 — new interface field retry_state on the checkout response."
  ],
+ "review_notes": [
+  "Consider: api/src/payments/retry.ts:58 — the backoff timer is not cleared when the order is cancelled mid-retry; no AC covers cancellation",
+  "Nit: web/src/checkout/RetryBanner.tsx:12 — `attempt` is 0-based here and 1-based in the API response",
+  "FYI: api/README.md:40 — the retry section still describes the old single-attempt flow"
+ ],
+ "change": "api 9 files +214 -38; web 4 files +127 -19",
  "simplification": "ponytail-review · +341 → +268",
  "decision": "pending",
  "feedback": null

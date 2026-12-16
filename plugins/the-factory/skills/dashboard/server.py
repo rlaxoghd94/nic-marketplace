@@ -18,9 +18,16 @@ from urllib.parse import unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI_DIR = os.path.join(HERE, "ui")
+sys.path.insert(0, os.path.join(HERE, os.pardir, os.pardir, "scripts"))
+try:  # the same validator the orchestrator runs before it changes phase; the dashboard only reads its answer
+    import check as factory_check
+except Exception:  # a copy of the dashboard without the plugin's scripts still serves the page
+    factory_check = None
 SKIP_DIRS = {"wiki", "work"}
 TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 LOG_LIMIT = 50
+PANE_QUIET_S = 10 * 60          # a pane whose screen has not changed for this long is shown as quiet
+ACTIVE_PHASES = {"plan", "build", "simplify", "verify", "report"}  # phases where the orchestrator should be moving
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8", ".json": "application/json",
@@ -91,7 +98,7 @@ def parse_table(lines):
 KO = {
     "저장소": "repos", "요약": "summary", "인수 기준": "acceptance criteria", "검증하지 못한 항목": "not verified",
     "위험": "risks", "먼저 보실 곳": "where to look first", "가정과 spec과의 차이": "assumptions and deviations",
-    "간결화": "simplification", "결정": "decision", "근거": "evidence",
+    "간결화": "simplification", "결정": "decision", "근거": "evidence", "검토 메모": "review notes",
 }
 HUMAN_CHECKS = ("checks only you", "사람만 할 수 있는 확인")
 
@@ -131,6 +138,7 @@ def parse_project(text):
         "mode": none_if_blank(kv.get("mode")), "language": none_if_blank(kv.get("language")),
         "panes_mode": none_if_blank(kv.get("panes")),
         "max_attempts": to_int(kv.get("max-attempts")), "max_fix_rounds": to_int(kv.get("max-fix-rounds")),
+        "pane_timeout_minutes": to_int(kv.get("pane-timeout-minutes")),
         "repos": [r for r in (none_if_blank(x) for x in repos) if r],
     }
 
@@ -244,6 +252,7 @@ def parse_attempt(text):
         "not_verified": bullets(sec.get("not verified", [])),
         "risks": bullets(risk_lines[:cut]), "human_checks": bullets(risk_lines[cut:]),
         "look_first": look, "assumptions": bullets(sec.get("assumptions and deviations", [])),
+        "review_notes": bullets(sec.get("review notes", [])), "change": none_if_blank(head.get("change")),
         "simplification": paragraph(sec.get("simplification", [])),
         "decision": none_if_blank(decision.get("decision")),
         "approved_trees": none_if_blank(decision.get("approved-trees")),
@@ -293,6 +302,7 @@ class Rex:
         self.runner, self.ttl = runner, ttl
         self.lock = threading.Lock()
         self.cache = {}
+        self.seen = {}  # block id -> (capture text, wall time it was first seen unchanged)
 
     def _call(self, args):
         try:
@@ -333,14 +343,43 @@ class Rex:
         return self._cached("cap:" + block_id,
                             lambda: self._call(["rex", "capture", "-b", block_id, "--trim", "--unwrap"]))
 
+    def unchanged_since(self, block_id, text, now=None):
+        """Wall time since which this pane's capture has read `text`. Counts only while the server watches."""
+        now = time.time() if now is None else now
+        with self.lock:
+            last = self.seen.get(block_id)
+            if not last or last[0] != text:
+                self.seen[block_id] = last = (text, now)
+            return last[1]
+
     def focus(self, block_id):
         return self._call(["rex", "focus", block_id]) is not None
 
 
 # ---------- state assembly ----------
 
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def now_iso():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(time.time())
+
+
+def last_activity(tdir):
+    """Newest modification time among the files a running topic writes: STATE.md, LOG.md and work/."""
+    paths = [os.path.join(tdir, "STATE.md"), os.path.join(tdir, "LOG.md")]
+    try:
+        paths += [e.path for e in os.scandir(os.path.join(tdir, "work")) if e.is_file()]
+    except OSError:
+        pass
+    times = []
+    for p in paths:
+        try:
+            times.append(os.stat(p).st_mtime)
+        except OSError:
+            pass
+    return max(times) if times else None
 
 
 def read(path):
@@ -377,7 +416,54 @@ def resolve_pane(pid, name, blocks):
     return {"id": pid, "name": name, "state": "gone"}, None
 
 
-def build_topic(factory, name, project, blocks, rex):
+def verify_progress(tdir):
+    """How far the newest verifier work file has got, or None when there is none or it cannot be read."""
+    if factory_check is None:
+        return None
+    try:
+        files = [e.path for e in os.scandir(os.path.join(tdir, "work")) if e.name.endswith("-verifier.md")]
+        path = max(files, key=os.path.getmtime)
+        text = read(path)
+        rows = factory_check.ac_rows(text) or []
+        verdicts = [factory_check.verdict_of(r[2]) for r in rows]
+        waiting = sum(1 for r in rows if "not reached" in r[2].lower())
+        return {"status": factory_check.status_of(text), "total": len(rows),
+                "pass": verdicts.count("PASS"), "fail": verdicts.count("FAIL"),
+                "unverified": verdicts.count("UNVERIFIED") - waiting, "not_reached": waiting,
+                "updated": iso(os.path.getmtime(path))}
+    except (OSError, ValueError):
+        return None
+
+
+class ReportCheck:
+    """The `report` gate of scripts/check.py, cached: it runs git, and the state is rebuilt every few seconds."""
+
+    def __init__(self, ttl=10.0):
+        self.ttl, self.lock, self.cache = ttl, threading.Lock(), {}
+
+    def __call__(self, home, name):
+        if factory_check is None:
+            return None
+        now = time.monotonic()
+        with self.lock:
+            hit = self.cache.get((home, name))
+            if hit and now - hit[0] < self.ttl:
+                return hit[1]
+        try:
+            found = factory_check.problems(home, name, "report")
+        except Exception as e:
+            found = [f"check.py could not run: {e}"]
+        result = {"gate": "report", "ok": not found, "problems": found[:12]}
+        with self.lock:
+            self.cache[(home, name)] = (now, result)
+        return result
+
+
+report_check = ReportCheck()
+
+
+def build_topic(factory, name, project, blocks, rex, now=None):
+    now = time.time() if now is None else now
     tdir = os.path.join(factory, name)
     errors = []
     try:
@@ -396,8 +482,13 @@ def build_topic(factory, name, project, blocks, rex):
         pane, live = resolve_pane(pid, pname, blocks)
         pane["last_line"] = None
         if live:
-            state, ask, last = classify_capture(rex.capture(live) or "")
+            text = rex.capture(live) or ""
+            state, ask, last = classify_capture(text)
             pane.update(state=state, last_line=last)
+            if state == "working":
+                since = rex.unchanged_since(live, text, now)
+                if now - since >= PANE_QUIET_S:
+                    pane.update(state="quiet", quiet_since=iso(since))
             if ask:
                 pane["prompt"] = ask
         panes.append(pane)
@@ -425,15 +516,41 @@ def build_topic(factory, name, project, blocks, rex):
         "next": st["next"], "updated": st["updated"], "repos": st["repos"], "tasks": tasks,
         "panes": panes, "attempts": attempts, "log": list(reversed(log))[:LOG_LIMIT],
     }
+    if st["phase"] == "verify":
+        progress = verify_progress(tdir)
+        if progress:
+            topic["verify"] = progress
+    if st["phase"] == "awaiting-human":  # the moment a human is asked to trust the report
+        checked = report_check(os.path.dirname(factory), name)
+        if checked:
+            topic["check"] = checked
+    # Stalled: the phase says the orchestrator is working, yet nothing it writes has changed for longer than a
+    # pane is allowed to run, and no pane is producing output. Usually its session ended; /the-factory:run resumes.
+    active = last_activity(tdir)
+    limit = (project.get("pane_timeout_minutes") or 30) * 60
+    if (st["phase"] in ACTIVE_PHASES and active is not None and now - active >= limit
+            and not any(p["state"] == "working" for p in panes)):
+        topic["stalled_since"] = iso(active)
     if errors:
         topic["errors"] = errors
     return topic
 
 
 def waiting_items(topics):
-    perm, dec, spec = [], [], []
+    perm, dec, spec, stalled = [], [], [], []
     for t in topics:
+        if t.get("stalled_since"):
+            stalled.append({"kind": "stalled", "topic": t["name"], "since": t["stalled_since"],
+                            "title": f"{t['name']}: no recorded progress in phase {t['phase']}",
+                            "detail": "STATE.md, LOG.md and work/ have not changed. If the orchestrator session "
+                                      "ended, resume it.",
+                            "command": f"/the-factory:run {t['name']}"})
         for p in t["panes"]:
+            if p["state"] == "quiet":
+                stalled.append({"kind": "stalled", "topic": t["name"], "pane_id": p["id"],
+                                "since": p["quiet_since"],
+                                "title": f"{p['name'] or p['id']} shows no new output",
+                                "detail": p.get("last_line")})
             if p["state"] == "permission":
                 perm.append({"kind": "permission", "topic": t["name"], "pane_id": p["id"],
                              "title": f"{p['name'] or p['id']} asks for permission",
@@ -445,15 +562,18 @@ def waiting_items(topics):
                 detail += f", {a['ac_fail']} fail"
             if a["ac_unverified"]:
                 detail += f", {a['ac_unverified']} not verified"
-            dec.append({"kind": "decision", "topic": t["name"], "attempt": a["n"],
-                        "title": f"{t['name']}: attempt {a['n']} report is ready", "detail": detail})
+            item = {"kind": "decision", "topic": t["name"], "attempt": a["n"],
+                    "title": f"{t['name']}: attempt {a['n']} report is ready", "detail": detail}
+            if t.get("check") and not t["check"]["ok"]:
+                item["check_failed"] = len(t["check"]["problems"])
+            dec.append(item)
         if t["phase"] == "interview":
             spec.append({"kind": "spec", "topic": t["name"], "title": f"{t['name']}: spec interview",
                          "detail": t["next"]})
-    return perm + dec + spec
+    return perm + dec + spec + stalled
 
 
-def build_state(home, rex):
+def build_state(home, rex, now=None):
     factory = os.path.join(home, ".the-factory")
     try:
         project = parse_project(read(os.path.join(factory, "PROJECT.md")))
@@ -463,7 +583,7 @@ def build_state(home, rex):
     topics = []
     for name in topic_names(factory):
         try:
-            topics.append(build_topic(factory, name, project, blocks, rex))
+            topics.append(build_topic(factory, name, project, blocks, rex, now))
         except Exception as e:  # one bad topic must not take the page down
             topics.append({"name": name, "phase": None, "tasks": [], "panes": [], "attempts": [], "log": [],
                            "repos": [], "errors": [f"could not read topic: {e}"]})

@@ -289,5 +289,113 @@ class MalformedHomeTests(unittest.TestCase):
         self.assertIsNone(cr["attempts"][0]["decision"])
 
 
+class StalledTests(unittest.TestCase):
+    """Quiet panes and topics with no recorded progress show up under Waiting on you."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(self.tmp, ".the-factory"))
+        self.fake = FakeRex()
+        self.rex = server.Rex(runner=self.fake, ttl=0)
+        self.t0 = max(server.last_activity(os.path.join(self.tmp, ".the-factory", n))
+                      for n in ("search-facets", "checkout-retry", "admin-audit-log"))
+
+    def stalled(self, state):
+        return [w for w in state["waiting"] if w["kind"] == "stalled"]
+
+    def topic(self, state, name="search-facets"):
+        return next(t for t in state["topics"] if t["name"] == name)
+
+    def test_pane_with_unchanged_screen_becomes_quiet(self):
+        first = server.build_state(self.tmp, self.rex, now=self.t0)
+        self.assertEqual(self.topic(first)["panes"][0]["state"], "working")
+        later = server.build_state(self.tmp, self.rex, now=self.t0 + server.PANE_QUIET_S + 1)
+        pane = self.topic(later)["panes"][0]
+        self.assertEqual((pane["state"], pane["quiet_since"]), ("quiet", server.iso(self.t0)))
+        item = next(w for w in self.stalled(later) if w.get("pane_id") == B3)
+        self.assertEqual(item["since"], server.iso(self.t0))
+
+    def test_pane_whose_screen_changed_stays_working(self):
+        server.build_state(self.tmp, self.rex, now=self.t0)
+        self.fake.captures[B3] = WORKING_CAPTURE + "⏺ Bash(pnpm lint)\n"
+        later = server.build_state(self.tmp, self.rex, now=self.t0 + server.PANE_QUIET_S + 1)
+        self.assertEqual(self.topic(later)["panes"][0]["state"], "working")
+        self.assertEqual(self.stalled(later), [])
+
+    def test_topic_in_an_active_phase_with_no_progress_is_stalled(self):
+        self.fake.available = False  # no live pane is producing output
+        limit = 30 * 60
+        fresh = server.build_state(self.tmp, self.rex, now=self.t0 + limit - 5)
+        self.assertEqual(self.stalled(fresh), [])
+        late = server.build_state(self.tmp, self.rex, now=self.t0 + limit + 5)
+        self.assertEqual([(w["topic"], w["command"]) for w in self.stalled(late)],
+                         [("search-facets", "/the-factory:run search-facets")])
+        # checkout-retry waits on the human and admin-audit-log is in interview: neither is the orchestrator's move
+        self.assertNotIn("stalled_since", self.topic(late, "checkout-retry"))
+        self.assertNotIn("stalled_since", self.topic(late, "admin-audit-log"))
+
+    def test_a_work_file_written_later_counts_as_progress(self):
+        self.fake.available = False
+        work = os.path.join(self.tmp, ".the-factory", "search-facets", "work")
+        os.makedirs(work, exist_ok=True)
+        path = os.path.join(work, "v1-verifier.md")
+        with open(path, "w") as f:
+            f.write("STATUS: RUNNING\n")
+        os.utime(path, (self.t0 + 1790, self.t0 + 1790))
+        state = server.build_state(self.tmp, self.rex, now=self.t0 + 30 * 60 + 5)
+        self.assertEqual(self.stalled(state), [])
+
+
+class CheckTests(unittest.TestCase):
+    """The dashboard reads scripts/check.py and the verifier's work file; it decides nothing itself."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(self.tmp, ".the-factory"))
+        self.rex = server.Rex(runner=FakeRex(available=False), ttl=0)
+        self.addCleanup(setattr, server, "report_check", server.report_check)
+        server.report_check = server.ReportCheck(ttl=0)
+
+    def topic(self, name):
+        state = server.build_state(self.tmp, self.rex)
+        return state, next(t for t in state["topics"] if t["name"] == name)
+
+    def test_report_that_fails_the_gate_is_flagged_on_the_decision(self):
+        state, topic = self.topic("checkout-retry")  # the fixture has no repositories and no verifier file
+        self.assertFalse(topic["check"]["ok"])
+        self.assertTrue(any("verifier" in p for p in topic["check"]["problems"]))
+        decision = next(w for w in state["waiting"] if w["kind"] == "decision")
+        self.assertEqual(decision["check_failed"], len(topic["check"]["problems"]))
+
+    def test_report_that_passes_the_gate_is_not_flagged(self):
+        real = server.factory_check.problems
+        self.addCleanup(setattr, server.factory_check, "problems", real)
+        server.factory_check.problems = lambda home, topic, gate: []
+        state, topic = self.topic("checkout-retry")
+        self.assertEqual(topic["check"], {"gate": "report", "ok": True, "problems": []})
+        self.assertNotIn("check_failed", next(w for w in state["waiting"] if w["kind"] == "decision"))
+
+    def test_only_a_topic_awaiting_the_human_is_checked(self):
+        _, topic = self.topic("search-facets")
+        self.assertNotIn("check", topic)
+
+    def test_verify_progress_is_read_from_the_work_file(self):
+        tdir = os.path.join(self.tmp, ".the-factory", "search-facets")
+        with open(os.path.join(tdir, "STATE.md")) as f:
+            text = f.read()
+        with open(os.path.join(tdir, "STATE.md"), "w") as f:
+            f.write(text.replace("phase: build", "phase: verify"))
+        os.makedirs(os.path.join(tdir, "work"), exist_ok=True)
+        with open(os.path.join(tdir, "work", "v1-verifier.md"), "w") as f:
+            f.write("STATUS: RUNNING\n## Acceptance criteria\n| AC | repo | verdict | evidence |\n| --- | --- | --- | --- |\n"
+                    "| R1-AC1 | web | PASS | `pnpm test a \\| tail -1` -> ok |\n| R1-AC2 | web | FAIL | expected 3, got 2 |\n"
+                    "| R2-AC1 | api | UNVERIFIED | needs sandbox key |\n| R2-AC2 | api | UNVERIFIED (not reached) | |\n")
+        _, topic = self.topic("search-facets")
+        got = {k: topic["verify"][k] for k in ("status", "total", "pass", "fail", "unverified", "not_reached")}
+        self.assertEqual(got, {"status": "RUNNING", "total": 4, "pass": 1, "fail": 1, "unverified": 1, "not_reached": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

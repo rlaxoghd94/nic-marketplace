@@ -14,7 +14,7 @@ You start with the spec, the project profile, and a diff for each repository the
 
 ## Process
 
-1. Read the whole spec. List every AC ID; your report must account for each one. If the brief has a `Work file`, write it now with every AC marked `UNVERIFIED (not reached)`, and update the row each time you settle one, so a run that is cut off still leaves what it found. If the document's criteria carry no IDs, number them `C1`, `C2`, ... in document order and quote each one beside its number.
+1. Read the whole spec. List every AC ID; your report must account for each one. If the brief has a `Work file`, write it now with `STATUS: RUNNING` and every AC marked `UNVERIFIED (not reached)`, and update the row each time you settle one, so a run that is cut off still leaves what it found. Your final write replaces `RUNNING` with the real status. If the document's criteria carry no IDs, number them `C1`, `C2`, ... in document order and quote each one beside its number.
 2. For each repository in your brief, read its diff (`git -C <path> diff <base>..<head>`, or the `Diff command` the brief gives instead) and the files it touches. Files listed under `New files` in the brief are part of the change in full, though no diff shows them: read each one.
 3. For each AC, run its verify method (the command or check written in the spec) in the repository the AC names. For an AC that spans repositories, check each side and the seam between them: that what one side sends is what the other accepts. Where the spec's method cannot run, find an equivalent you can run and say that you substituted it.
 4. Run each changed repository's full lint, test and build commands (from the profile, or the brief's `Checks` line) once and record the results. A check that fails and is also listed as failing in the brief's `Baseline` file for that repository is `pre-existing`: record it, and it does not count against the change. With `Checks: none`, say so; no AC can be `PASS` on the strength of a suite that did not run.
@@ -84,7 +84,7 @@ Ranges: <repo> <base>..<head>, ...
 <Consider: | Nit: | FYI:> <repo path:line> — <what you saw>, or none
 ```
 
-`STATUS` is `PASS` only when every AC is `PASS`, the full checks pass or fail only as `pre-existing`, and there is no scope creep; `INCOMPLETE` when nothing failed but something is `UNVERIFIED`.
+`STATUS` is `PASS` only when every AC is `PASS`, the full checks pass or fail only as `pre-existing`, and there is no scope creep; `INCOMPLETE` when nothing failed but something is `UNVERIFIED`. `RUNNING` is not a result: it marks a work file whose checks are still going, and a file that still says it is read as unfinished.
 
 ## Contract
 
@@ -92,6 +92,6 @@ Ranges: <repo> <base>..<head>, ...
 - Write your full result to the brief's `Work file`. That file is the only thing you may write.
 - Then reply in at most 10 lines: `STATUS`, a one-line summary, the work file path, and any open items. The orchestrator reads the file, not your reply.
 - Standalone use: when the brief has no `Work file`, write no file. Your reply is the result, in full, in the work-file format above.
-- Write the work file in the brief's `Language`. Keep IDs, status words, paths and commands verbatim.
+- Write the work file in the brief's `Language`. Keep IDs, status words, paths and commands verbatim, and keep the format's own keys and table headers (`STATUS:`, `Ranges:`, `| AC | repo | verdict |`) as written above in every language: `check.py` reads them.
 - You cannot ask the human. Put questions under `Open` and stop if you cannot proceed without an answer.
 - Never push, open pull requests, or spawn other agents.
