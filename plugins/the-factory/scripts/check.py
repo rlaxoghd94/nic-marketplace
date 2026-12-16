@@ -8,7 +8,7 @@ Exit 0 and `ok` when the gate holds. Exit 1 with one line per problem otherwise.
 error or a missing topic.
 
 verify: the verifier's work file is finished, accounts for every AC of the spec exactly once with a
-        valid verdict, its STATUS agrees with its rows, and its Ranges end at each repository's HEAD.
+        valid verdict, its STATUS agrees with its rows, and its Ranges end at the tip of each repository's topic branch.
 report: verify holds, and attempts/<attempt>.md carries the verifier's table unchanged and the
         current head and tree of every repository.
 
@@ -145,17 +145,23 @@ def sha_matches(short, full):
 
 # ---------- the topic on disk ----------
 
-def git_ids(path):
-    """(HEAD, HEAD^{tree}) of the repository at `path`, or (None, reason)."""
+def git_ids(path, ref="HEAD"):
+    """(commit, tree) of `ref` in the repository at `path`, or (None, reason). `ref` is HEAD or refs/heads/<branch>."""
     try:
-        out = subprocess.run(["git", "-C", path, "rev-parse", "HEAD^{commit}", "HEAD^{tree}"],
+        out = subprocess.run(["git", "-C", path, "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
                              capture_output=True, text=True, timeout=GIT_TIMEOUT)
+        if out.returncode == 0:
+            commit = out.stdout.strip()
+            out = subprocess.run(["git", "-C", path, "rev-parse", "--verify", "--quiet", ref + "^{tree}"],
+                                 capture_output=True, text=True, timeout=GIT_TIMEOUT)
+            if out.returncode == 0:
+                return commit, out.stdout.strip()
+        elif ref != "HEAD" and subprocess.run(["git", "-C", path, "rev-parse", "--git-dir"], capture_output=True,
+                                              text=True, timeout=GIT_TIMEOUT).returncode == 0:
+            return None, "has no branch %s" % ref[len("refs/heads/"):]
     except (OSError, subprocess.SubprocessError) as e:
         return None, "git did not answer (%s)" % type(e).__name__
-    ids = out.stdout.split()
-    if out.returncode != 0 or len(ids) != 2:
-        return None, "not a git repository with a commit"
-    return ids[0], ids[1]
+    return None, "not a git repository with a commit"
 
 
 class Topic:
@@ -187,6 +193,10 @@ class Topic:
         self.attempt = kv(strip_comments(state), "attempt")
         rows = table(strip_comments(state), ("repo", "branch"))
         names = [r[0] for r in rows or [] if not blank(r[0])]
+        # The topic's code is its branch, wherever that branch is checked out: the registered path may hold
+        # another branch while the topic lives in a worktree. gate.py reads the approved tree the same way.
+        branches = {r[0]: r[1].strip("`") for r in rows or [] if len(r) > 1 and not blank(r[1])}
+        self.refs = {}
         if not names:
             self.add("STATE.md", "the Repos table has no repository; there is nothing to check a verdict against")
             return []
@@ -201,7 +211,9 @@ class Topic:
                 self.add("PROJECT.md", "repository %s of STATE.md has no path in the Repos table" % name)
                 continue
             path = os.path.join(self.home, paths[name])
-            head, tree = git_ids(path)
+            ref = "refs/heads/" + branches[name] if name in branches else "HEAD"
+            self.refs[name] = branches.get(name, "HEAD")
+            head, tree = git_ids(path, ref)
             if head is None:
                 self.add("repository %s" % name, "%s at %s" % (tree, path))
                 continue
@@ -279,8 +291,8 @@ class Topic:
             if name not in ranges:
                 self.add(vf, "Ranges does not name repository %s" % name)
             elif not sha_matches(ranges[name], head):
-                self.add(vf, "Ranges head for %s is %s but its HEAD is %s; the verdict is for another commit"
-                         % (name, ranges[name], head[:12]))
+                self.add(vf, "Ranges head for %s is %s but %s is at %s; the verdict is for another commit"
+                         % (name, ranges[name], self.refs[name], head[:12]))
 
     # ---- gate: report ----
 
@@ -313,10 +325,11 @@ class Topic:
                 self.add(rel, "the header table has no row for repository %s" % name)
                 continue
             if not sha_matches(row[3], head):
-                self.add(rel, "head of %s is %s but its HEAD is %s" % (name, row[3] or "empty", head[:12]))
+                self.add(rel, "head of %s is %s but %s is at %s"
+                         % (name, row[3] or "empty", self.refs[name], head[:12]))
             if not sha_matches(row[4], tree):
-                self.add(rel, "tree of %s is %s but its HEAD tree is %s; the code changed after the report"
-                         % (name, row[4] or "empty", tree[:12]))
+                self.add(rel, "tree of %s is %s but the tree of %s is %s; the code changed after the report"
+                         % (name, row[4] or "empty", self.refs[name], tree[:12]))
 
     def compare_rows(self, rel, rows):
         theirs, mine = {}, {}
