@@ -90,12 +90,12 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | --- | --- | --- | --- |
 | explorer | 근거가 달린 저장소 사실 조사 | 작업 파일 | haiku / low |
 | librarian | 위키 조회와 기록 | 작업 파일, 위키 | haiku / low |
-| spec-critic | spec의 구멍과 검증 불가능한 기준 지적 | 작업 파일 | fable / high |
+| spec-critic | spec의 구멍과 검증 불가능한 기준, 요구사항 때문에 낡게 되는 문서 지적 | 작업 파일 | fable / high |
 | planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | opus / medium, scale L은 fable / high |
 | implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현 | 소유 파일 | sonnet / high |
 | test-writer | 코드가 아니라 spec에서 테스트 작성 | 소유 테스트 경로 | sonnet / medium |
 | simplifier | 동작은 그대로 두고 diff 축소 | 주제 diff | sonnet / medium |
-| verifier | 인수 기준을 실행해 항목별 판정 | 작업 파일 | opus / high |
+| verifier | 인수 기준을 실행해 항목별 판정. 읽어서 본 것은 라벨을 붙인 검토 메모 최대 다섯 개로 남기며 판정을 바꾸지 않음 | 작업 파일 | opus / high |
 | risk-reviewer | 보안·데이터·배포·의존성 위험 검토 | 작업 파일 | opus / high |
 
 어느 에이전트도 다른 에이전트를 소환하거나, 사람과 대화하거나, 원격에 접근하지 못합니다.
@@ -170,7 +170,8 @@ claude plugin install the-factory@nic-marketplace --scope user
 ## 한도와 알려진 빈틈
 
 - 모델과 추론 수준의 기본값은 각 에이전트의 frontmatter에 있습니다. planner가 작업별로 implementer를 opus로 올릴 수 있습니다.
-- `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다.
+- `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다. `large-change-lines`(기본 1000)를 넘으면 보고서 요약이 한 번에 리뷰하기에 큰 변경이라고 알립니다.
+- 범용 코드 리뷰 에이전트는 의도적으로 두지 않습니다. 판정은 실행 결과로만 내립니다. verifier가 읽어서 본 것은 `Consider:`, `Nit:`, `FYI:` 메모로 보고서에 실리고 fix round를 만들지 않습니다. 라벨과 변경 크기 기준은 Google [eng-practices](https://github.com/google/eng-practices)를 따랐습니다.
 - rex pane 모드와 librarian은 아직 처음부터 끝까지 돌려 보지 못했습니다. 권한 프롬프트에서 멈춘 pane 에이전트는 사람이 먼저 보지 않는 한 대기 시간(`pane-timeout-minutes`)이 끝나야 알아챕니다.
 - 위키에는 아직 점검·통합 단계가 없습니다. librarian은 페이지를 제자리에서 고치고, 한 번 기록할 때 최대 다섯 페이지만 바꿉니다.
 - hook의 `ask`가 모든 권한 모드에서 프롬프트를 띄우는지는 문서에 없습니다. 그래서 `bypassPermissions`에서는 거부하도록 했습니다.

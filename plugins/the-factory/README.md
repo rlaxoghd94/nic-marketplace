@@ -90,12 +90,12 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | --- | --- | --- | --- |
 | explorer | Repository facts with evidence | work file | haiku / low |
 | librarian | Recall from and file into the wiki | work file, wiki | haiku / low |
-| spec-critic | Gaps and unverifiable criteria in the spec | work file | fable / high |
+| spec-critic | Gaps and unverifiable criteria in the spec, including documentation a requirement leaves stale | work file | fable / high |
 | planner | Tasks, file ownership, agent and model assignment | work file | opus / medium; fable / high at scale L |
 | implementer | One task in one repository, inside the files it owns | owned files | sonnet / high |
 | test-writer | Tests from the spec, not from the code | owned test paths | sonnet / medium |
 | simplifier | Smaller diff, same behaviour | topic diff | sonnet / medium |
-| verifier | Verdict per acceptance criterion, by execution | work file | opus / high |
+| verifier | Verdict per acceptance criterion, by execution; up to five labelled review notes from reading, which change no verdict | work file | opus / high |
 | risk-reviewer | Security, data, deployment and dependency risk | work file | opus / high |
 
 None of them can spawn other agents, talk to the human, or reach the remote.
@@ -170,7 +170,8 @@ When a command runs in a rex terminal pane (`REX_BLOCK` is set), every agent it 
 ## Limits and known gaps
 
 - Model and effort defaults live in each agent's frontmatter; the planner may raise an implementer to opus per task.
-- `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`.
+- `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`. `large-change-lines` (default 1000) is the size above which the report's summary says the change is larger than one review usually holds.
+- There is no general code-review agent, by design. A verdict comes only from running something; what the verifier sees by reading goes to the report as `Consider:`, `Nit:` or `FYI:` notes and never opens a fix round. The labels and the size guidance follow Google's [eng-practices](https://github.com/google/eng-practices).
 - rex pane mode and the librarian have not been exercised end to end. A pane agent that stops on a permission prompt is noticed only when its wait times out (`pane-timeout-minutes`), unless you see it first.
 - The wiki has no lint or consolidation pass yet. The librarian updates pages in place and changes at most five per ingest.
 - Whether an `ask` from a hook still prompts in every permission mode is not documented, which is why the gate denies in `bypassPermissions`.

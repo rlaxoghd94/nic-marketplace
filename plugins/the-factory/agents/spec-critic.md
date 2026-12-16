@@ -18,6 +18,7 @@ You try to break the spec before anyone builds from it. A hole you miss here is 
 5. **Reality**: claims that conflict with the explorer's facts (a module that does not exist, a convention the repo does not follow).
 6. **Boundaries**: missing non-goals, error and empty cases, migration or compatibility of existing data and callers.
 7. **Size**: a spec that cannot be reviewed as one change. Say where it should be split.
+8. **Documentation**: a requirement that changes how people build, test, use or release the code (a command, a flag, a configuration key, an API, a setup step) and has no AC on the documentation that describes it. Ask whether that documentation changes with it. Name the file if the explorer found one; if none covers it, say so and recommend leaving it out.
 
 ## Rules
 

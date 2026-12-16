@@ -1,6 +1,7 @@
 # 시도 <N>: <topic>
 
 scale: <S|M|L>
+change: <repo> <N> files +<added> -<deleted>; ...
 
 | repo | branch | base | head | tree |
 | --- | --- | --- | --- | --- |
@@ -34,6 +35,12 @@ scale: <S|M|L>
 ## 가정과 spec과의 차이
 
 - <작업> — <spec이 정하지 않아 가정한 것, 새 의존성, 바뀐 인터페이스>
+
+## 검토 메모
+
+<verifier의 Notes를 수정 없이 옮깁니다. 코드를 읽고 본 것이며 판정이 아닙니다. 없으면 "없음".>
+
+- <Consider: | Nit: | FYI:> <path:line> — <verifier가 본 것>
 
 ## 간결화
 
