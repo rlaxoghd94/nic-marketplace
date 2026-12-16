@@ -11,7 +11,7 @@ Usage: `/the-factory:ship <topic> [pr]`. If the argument is `help`, or the secon
 
 The human started this command, which is their request to ship. It is not a second approval of content: you ship exactly the trees they approved, or nothing.
 
-Find the factory home `H`: the nearest ancestor of the current directory that contains `.the-factory/PROJECT.md`; failing that, the path stored in `$(git rev-parse --path-format=absolute --git-common-dir)/info/the-factory-home`. Run every git and `gh` command against a repository's physical path (`git -C <repo>`; `gh` from inside it).
+Find the factory home `H`: the nearest ancestor of the current directory that contains `.the-factory/PROJECT.md`; failing that, the path stored in `$(git rev-parse --path-format=absolute --git-common-dir)/info/the-factory-home`. Run every git and `gh` command against a repository's physical path: `git -C <repo> ...`, and `cd <repo> && gh ...`. The gate reads the repository from exactly these two forms and refuses a push or pull request whose repository it cannot tell.
 
 ## 1. Preconditions
 

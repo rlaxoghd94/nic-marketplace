@@ -111,7 +111,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 서브에이전트는 spec·상태·보고서를 고치지 못함 | hook이 `.the-factory/`에서 `work/` 밖 쓰기를 거부 |
 | rex 안에서는 에이전트가 pane으로 뜸 | 세션이 rex 안이고 `panes`가 `off`가 아니면 hook이 the-factory 에이전트의 Agent 도구 호출을 거부. rex 밖에서는 관여하지 않음 |
 | 위키는 librarian만 쓰고, librarian은 위키 외에 쓰지 못함 | hook이 `wiki:` 폴더 아래 쓰기만 허용하고 나머지는 거부 |
-| 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함 |
+| 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함. 워크스페이스에서는 `git -C <repo>`나 명령 앞의 `cd <repo>`로 저장소를 찾고, push나 PR이 어느 저장소에서 실행되는지 알 수 없으면 거부함 |
 | 작업 브랜치는 push 불가, 토픽 브랜치는 강제 push 불가 | hook이 `deny` 반환 |
 | 파일 소유, 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |
 
