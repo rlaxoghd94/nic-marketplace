@@ -53,6 +53,16 @@ Give them only what `dispatch.md` allows. Each verification uses a new verifier;
 
 ## 6. Act on the verdict
 
+Before anything else, run the gate:
+
+```sh
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> verify
+```
+
+It prints `ok` and exits 0 when the verifier's file is finished, gives every AC of the spec exactly one verdict, carries a `STATUS` that agrees with its rows, and judged each repository's current HEAD. Any other exit means the verifier's result is not usable, whatever its `STATUS` says; each printed line names one reason. Then dispatch one fresh verifier with the same inputs and run the gate again. If it fails a second time, stop and put the printed lines to the human. This spends no fix round, and you never edit the verifier's file to make the gate pass.
+
+With the gate passing:
+
 - Verifier `PASS` and no `HIGH` risk finding: set `phase: report` and read `report.md`.
 - Any `FAIL`, scope creep, or `HIGH` risk finding: first label each item, and write the labels to `LOG.md`.
   - `SPEC`: the spec's verify method cannot run or contradicts another requirement, or the item can only be settled by a decision the spec does not contain. No fix round is spent. Set `phase: interview`, name the items in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>`, and stop.
@@ -65,4 +75,4 @@ Give them only what `dispatch.md` allows. Each verification uses a new verifier;
 
 ## Done when
 
-A verifier work file exists for the current HEADs, a baseline was taken for every repository in the Repos table, every task is `done` or `retired`, every topic branch contains its task branches, no worktree remains under `wt/`, and `phase` is `report`.
+`check.py <H> <topic> verify` exits 0, a baseline was taken for every repository in the Repos table, every task is `done` or `retired`, every topic branch contains its task branches, no worktree remains under `wt/`, and `phase` is `report`.

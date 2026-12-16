@@ -15,9 +15,17 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/attempt.md` to `<topic>/attempt
 - Review notes: the verifier's `Notes`, copied without edits, or "none". They are what it saw by reading, not verdicts: you open no fix task for one and you do not drop one.
 - Summary: last, after everything above is filled. If anything failed or is unverified, the first sentence says so. If the lines added and deleted across all repositories exceed `large-change-lines` in PROJECT.md (1000 when the key is absent), the next sentence gives the total and says the change is larger than one review usually holds, so that the human can read it one repository or one task commit at a time.
 
+Then run the gate:
+
+```sh
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> report
+```
+
+It exits 0 only when the report's Acceptance criteria table equals the verifier's row for row, and the header's `head` and `tree` are each repository's current ones. Each printed line names one difference. Fix the report from the verifier's file and run it again until it prints `ok`. Never edit the verifier's file.
+
 ## 2. Prose pass
 
-If the `prose` slot is resolved, invoke that skill on the Summary, Where to look first, and Assumptions sections only. Tables, IDs, verdicts, commands, numbers and paths are off limits. Afterwards compare with your draft: if any claim, number or verdict changed, throw the pass away and keep the draft.
+If the `prose` slot is resolved, invoke that skill on the Summary, Where to look first, and Assumptions sections only. Tables, IDs, verdicts, commands, numbers and paths are off limits. Afterwards compare with your draft: if any claim, number or verdict changed, throw the pass away and keep the draft. Run the `report` gate again; if it fails, the pass touched what it must not: keep the draft.
 
 ## 3. Ask for the decision (`phase: awaiting-human`)
 
@@ -33,7 +41,7 @@ Set `phase: awaiting-human` and end your turn. Do not continue with anything els
 2. Delete the contents of `work/` and remove any leftover task worktrees under `wt/`.
 3. Tell them `/the-factory:ship <topic>` commits and pushes, and `/the-factory:ship <topic> pr` also opens a pull request. Stop.
 
-If any repository's HEAD tree no longer equals its reported `tree` when they approve, something changed after the report. Say so and verify again before recording anything.
+Before you record an approval, run the `report` gate again. If it fails, something changed after the report: tell the human what it printed, and verify again before recording anything.
 
 **Not approved:**
 

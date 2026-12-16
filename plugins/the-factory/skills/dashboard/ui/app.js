@@ -165,10 +165,18 @@ function waitingCard() {
       actions = rexOn() && w.pane_id ? `<button type="button" class="btn" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>` : '';
     } else if (w.kind === 'spec') {
       actions = `<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="w${i}-spec">Answer in spec session</button>`;
+    } else if (w.kind === 'stalled') {
+      // A quiet pane is looked at in place; a topic with no progress is resumed with the run command.
+      actions = w.pane_id
+        ? (rexOn() ? `<button type="button" class="btn" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>` : '')
+        : `<button type="button" class="btn" data-act="copy-cmd" data-cmd="${esc(w.command)}" data-k="w${i}-cmd">Copy resume command</button>`;
     }
+    const since = w.kind === 'stalled' && w.since ? ` · for <span data-started="${esc(w.since)}">${elapsed(w.since)}</span>` : '';
     const title = w.title && w.title.startsWith(w.topic) ? w.title : `${w.topic} · ${w.title || w.kind}`;
-    return `<div class="row"><div class="row-text"><div class="row-title">${esc(title)}</div>
-      ${w.detail ? `<div class="${w.kind === 'permission' ? 'mono desc' : 'desc'} wrap">${esc(w.detail)}</div>` : ''}</div>${actions}</div>`;
+    return `<div class="row"><div class="row-text"><div class="row-title">${esc(title)}${since}</div>
+      ${w.detail ? `<div class="${w.kind === 'permission' || w.pane_id ? 'mono desc' : 'desc'} wrap">${esc(w.detail)}</div>` : ''}
+      ${w.command ? `<div class="mono desc">${esc(w.command)}</div>` : ''}
+      ${w.check_failed ? `<div class="field-err">Report check failed (${esc(w.check_failed)}). Open the report before you decide.</div>` : ''}</div>${actions}</div>`;
   }).join('');
   return `<section class="card${items.length ? ' attn' : ''}" aria-labelledby="inbox-h">
     <div class="card-h"><h2 id="inbox-h"><span class="dot" style="background:${items.length ? 'var(--peach)' : 'var(--green)'}"></span>Waiting on you · ${items.length}</h2>
@@ -186,6 +194,7 @@ const acText = (a) => (a.ac_total != null ? `AC ${a.ac_pass ?? '–'}/${a.ac_tot
 
 function taskStatus(t) {
   if (t.pane && t.pane.state === 'permission') return '<span class="pill peach">waiting on you</span>';
+  if (t.pane && t.pane.state === 'quiet') return '<span class="pill peach">no new output</span>';
   switch (t.status) {
     case 'running': return '<span class="pill blue">running</span>';
     case 'done': return `<span class="pill green">done${t.merged === 'yes' ? ' · merged' : ''}</span>`;
@@ -272,17 +281,37 @@ function activityCard(topic) {
 
 function panesCard(topic) {
   const panes = topic.panes || [];
-  const dotColor = { working: 'var(--blue)', permission: 'var(--peach)', gone: 'var(--s1)', unknown: 'var(--s1)' };
-  const label = { working: 'working', permission: 'permission prompt', gone: 'gone', unknown: 'unknown' };
+  const dotColor = { working: 'var(--blue)', permission: 'var(--peach)', quiet: 'var(--peach)', gone: 'var(--s1)', unknown: 'var(--s1)' };
+  const label = { working: 'working', permission: 'permission prompt', quiet: 'no new output', gone: 'gone', unknown: 'unknown' };
   const items = panes.map((p, i) => `<div class="pane">
     <div class="pane-top"><span class="dot" style="background:${dotColor[p.state] || 'var(--s1)'}"></span>
       ${rexOn() && p.state !== 'gone' ? `<button type="button" class="linkbtn mono" data-act="focus" data-id="${esc(p.id)}" data-name="${esc(p.name)}" data-k="pane-${i}" aria-label="Jump to pane ${esc(p.name)}">${esc(p.name || shortId(p.id))}</button>`
         : `<span class="mono" style="min-height:44px;display:inline-flex;align-items:center">${esc(p.name || shortId(p.id))}</span>`}
-      <span class="desc push">${esc(label[p.state] || p.state || 'unknown')}</span></div>
+      <span class="desc push">${esc(label[p.state] || p.state || 'unknown')}${p.state === 'quiet' && p.quiet_since ? ` for <span data-started="${esc(p.quiet_since)}">${elapsed(p.quiet_since)}</span>` : ''}</span></div>
     ${p.last_line ? `<div class="mono last">› ${esc(p.last_line)}</div>` : ''}</div>`).join('');
   return `<section class="card pad" aria-labelledby="panes-h"><h2 id="panes-h">Open panes · rex</h2>
     ${rexOn() ? '' : '<p class="desc">rex is not available here, so pane state is unknown and pane actions are hidden.</p>'}
     ${items ? `<div class="panes">${items}</div>` : '<p class="desc">This topic has no open panes.</p>'}</section>`;
+}
+
+// While the verifier runs: how many criteria it has judged so far, read from its work file.
+function verifyCard(topic) {
+  const v = topic.verify;
+  if (!v || !v.total) return '';
+  const judged = v.total - v.not_reached;
+  const parts = [`${v.pass} pass`, v.fail ? `${v.fail} fail` : null, v.unverified ? `${v.unverified} not verified` : null].filter(Boolean).join(' · ');
+  return `<section class="card pad" aria-labelledby="vf-h"><h2 id="vf-h">Verifying <span class="desc h-note">${esc(v.status === 'RUNNING' ? 'in progress' : `verifier status ${v.status || 'unknown'}`)} · updated ${hhmm(v.updated)}</span></h2>
+    <progress class="bar" max="${esc(v.total)}" value="${esc(judged)}" aria-label="Criteria judged">${esc(judged)} of ${esc(v.total)}</progress>
+    <div class="desc"><strong>${esc(judged)} of ${esc(v.total)}</strong> criteria judged${judged ? ` · ${esc(parts)}` : ''}</div></section>`;
+}
+
+// The report gate of scripts/check.py: does the report still match the verifier's result and the code?
+function checkNotice(topic) {
+  const c = topic && topic.check;
+  if (!c || c.ok) return '';
+  return `<section class="card pad errors" aria-labelledby="chk-h"><h2 id="chk-h">This report does not pass the report check</h2>
+    <p class="wrap">It no longer matches the verifier's result or the current code. Have the orchestrator verify again before you approve.</p>
+    <ul class="list">${c.problems.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></section>`;
 }
 
 function errorsCard(topic) {
@@ -308,7 +337,7 @@ function dashboardView(name) {
       ${none ? '' : waitingCard()}
     </main>`;
   }
-  const live = (topic.panes || []).filter((p) => p.state === 'working' || p.state === 'permission').length;
+  const live = (topic.panes || []).filter((p) => p.state === 'working' || p.state === 'permission' || p.state === 'quiet').length;
   const ctx = ['Topic', topic.scale && topic.scale !== '-' ? `scale ${topic.scale}` : null, S.mode, headerBranch(topic)].filter(Boolean).map(esc).join(' · ');
   return `<main class="main" id="main">
     <header class="head">
@@ -323,10 +352,10 @@ function dashboardView(name) {
     </header>
     ${stepper(topic.phase)}
     <div class="cols">
-      <div class="col-main">${errorsCard(topic)}${waitingCard()}${attemptsCard(topic)}</div>
+      <div class="col-main">${errorsCard(topic)}${verifyCard(topic)}${waitingCard()}${attemptsCard(topic)}</div>
       <aside class="col-side" aria-label="Activity and panes">${activityCard(topic)}${panesCard(topic)}</aside>
     </div>
-    <footer class="desc">Reads .the-factory/*/STATE.md, LOG.md, attempts/*.md and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
+    <footer class="desc">Reads .the-factory/*/STATE.md, LOG.md, attempts/*.md, work/ and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
   </main>`;
 }
 
@@ -373,6 +402,16 @@ function riskItems(items) {
 }
 const riskRender = (r) => `${r.sev ? `<span class="pill ${['red', 'peach', ''][r.rank]} sev">${esc(r.sev)}</span> ` : ''}${md(r.text)}`;
 
+// Review notes: what the verifier saw by reading. `Consider:` first; none of them is a verdict.
+const NOTE_RANK = { consider: 0, nit: 1, fyi: 2 };
+function noteItems(items) {
+  return (items || []).map((x) => {
+    const m = /^\s*(consider|nit|fyi)\s*:\s*/i.exec(String(x));
+    return m ? { rank: NOTE_RANK[m[1].toLowerCase()], label: m[1], text: String(x).slice(m[0].length) } : { rank: 3, label: null, text: String(x) };
+  }).filter((x) => x.label || !/^(none|없음)\.?$/i.test(x.text.trim())).sort((a, b) => a.rank - b.rank);
+}
+const noteRender = (x) => `${x.label ? `<span class="pill ${x.rank === 0 ? 'peach' : ''} sev">${esc(x.label)}</span> ` : ''}${md(x.text)}`;
+
 function listSection(id, title, items, empty, render = (x) => md(x)) {
   return `<section class="card pad" aria-labelledby="${id}"><h2 id="${id}">${title}</h2>
     ${items && items.length ? `<ul class="list">${items.map((x) => `<li class="wrap">${render(x)}</li>`).join('')}</ul>` : `<p class="desc">${empty}</p>`}</section>`;
@@ -388,6 +427,9 @@ function reportView(name, n) {
       ${r ? `<p class="desc">${esc(r.error)}</p><p><a href="${topicHref(name)}">Back to ${esc(name)}</a></p>` : ''}</section></main>`;
   }
   const pending = !r.decision || r.decision === 'pending';
+  const notes = noteItems(r.review_notes);
+  // The check describes the topic's current attempt only; an older report is history.
+  const check = pending && topic && String(topic.attempt) === String(r.n) ? topic.check : null;
   const atts = (topic && topic.attempts || []).slice().sort((a, b) => a.n - b.n);
   const chips = atts.map((a) => {
     const color = a.decision === 'approved' ? 'green' : a.decision === 'rejected' ? 'red' : 'peach';
@@ -406,6 +448,7 @@ function reportView(name, n) {
   // Decided: the decision and its feedback lead the page instead.
   const decisionCard = pending
     ? `<section class="card pad decision" aria-labelledby="dc-h"><h2 id="dc-h">Decision</h2>
+        ${check ? `<p class="${check.ok ? 'desc' : 'field-err'} wrap">${check.ok ? 'Report check passed: the table matches the verifier\'s result and the header matches the current code.' : 'Report check failed. See the top of this page.'}</p>` : ''}
         <div class="actions">
           <button type="button" class="btn" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
           <button type="button" class="btn primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap">Approve</button></div></section>`
@@ -419,11 +462,12 @@ function reportView(name, n) {
       <h1>${esc(name)} · Attempt ${esc(r.n)}</h1>
       <div class="desc" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px">
         <span class="pill ${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'}"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span>
-        <span>${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null].filter(Boolean).join(' · ')}</span></div>
+        <span>${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null, r.change ? esc(r.change) : null].filter(Boolean).join(' · ')}</span></div>
       <div class="chips">${chips}${r.n > 1 ? `<button type="button" class="btn small" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${prevN}</button>` : ''}</div>
       ${decided}
       ${cmp ? compareNote(r, prev, topic) : ''}
     </header>
+    ${check ? checkNotice(topic) : ''}
     <div class="cols">
       <div class="col-main">
         <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${md(r.summary)}</p></section>
@@ -432,6 +476,7 @@ function reportView(name, n) {
             : '<p class="empty desc">The report has no acceptance criteria table.</p>'}</section>
         ${listSection('nv-h', 'Not verified', r.not_verified, 'Everything was verified.')}
         ${listSection('as-h', 'Assumptions and deviations', r.assumptions, 'None reported.')}
+        ${notes.length ? listSection('rn-h', 'Review notes <span class="desc h-note">seen by reading, not verdicts</span>', notes, '', noteRender) : ''}
       </div>
       <aside class="col-side" aria-label="Checks, risks and where to look">
         ${listSection('ck-h', 'Checks only you can do', r.human_checks, 'None listed.')}
@@ -613,6 +658,10 @@ document.addEventListener('click', async (ev) => {
   if (act === 'approve') return approveModal(el.dataset.topic, el.dataset.n);
   if (act === 'feedback') return feedbackModal(el.dataset.topic, el.dataset.n);
   if (act === 'spec') return specModal(el.dataset.topic);
+  if (act === 'copy-cmd') {
+    const ok = await copy(el.dataset.cmd);
+    return toast(ok ? `Copied ${el.dataset.cmd}. Send it in a Claude session in this home.` : `Copy failed: type ${el.dataset.cmd} yourself.`, !ok);
+  }
   if (act === 'close') return closeModal();
   if (act === 'compare') {
     const rt = route();

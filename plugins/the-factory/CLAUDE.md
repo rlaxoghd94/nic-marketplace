@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`the-factory` is a Claude Code plugin (one of the plugins in the `nic-marketplace` repo two levels up). It is almost entirely Markdown prompts: skills, agent definitions, templates. The executable code is `hooks/gate.py` and the dashboard server (`skills/dashboard/server.py`); both have unit tests. There is no build or lint step.
+`the-factory` is a Claude Code plugin (one of the plugins in the `nic-marketplace` repo two levels up). It is almost entirely Markdown prompts: skills, agent definitions, templates. The executable code is `hooks/gate.py`, the two scripts in `scripts/`, and the dashboard server (`skills/dashboard/server.py`); all have unit tests. There is no build or lint step.
 
 ## Checking changes
 
@@ -21,6 +21,12 @@ mkdir -p /tmp/g/.the-factory && echo '{"tool_name":"Bash","tool_input":{"command
 ```
 
 Fields that change the decision: `tool_name`, `tool_input`, `cwd`, `agent_id` (set = subagent), `agent_type` (`the-factory:<role>`), `permission_mode`, and env `REX_BLOCK`. No output means allow. Any exception falls back to `ask` (fail closed). Keep it that way.
+
+`scripts/check.py` and `scripts/await_work.py` are what the prompts run to decide that something is finished. They are read-only and standard-library only, and they parse the work-file, spec and report formats defined in `agents/verifier.md` and `templates/`:
+
+```bash
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
+```
 
 The dashboard server (`skills/dashboard/server.py`) is the other piece of code. It has unit tests:
 
@@ -40,7 +46,8 @@ To try the plugin end to end, install it from the local marketplace (`claude plu
   - `skills/run/reference/panes.md`: how agents run as separate Claude sessions in rex panes. `gate.py` points the model here when it denies an Agent-tool call inside rex.
   - `skills/run/phases/*.md`: the phases of `run`. `skills/spec/procedure.md` is the same for `spec`.
   - Reference them with `${CLAUDE_PLUGIN_ROOT}/...` from other skills, or `${CLAUDE_SKILL_DIR}/...` from inside the same skill.
-- **Dashboard (`skills/dashboard/`)**: a read-only, standard-library web server plus a vanilla JS UI in `ui/`. It reads `.the-factory/` and the `rex` CLI only. By the user's decision it must never add Claude hooks or write factory files. Its only side effect is `rex focus`, and decisions stay typed by the human in the orchestrator session.
+- **Scripts (`scripts/`)**: `check.py <home> <topic> verify|report` is the gate the orchestrator runs before it acts on a verdict, after it writes a report, and before it records an approval (`skills/run/phases/build.md`, `report.md`). `await_work.py` is the wait command of pane mode (`skills/run/reference/panes.md`). A condition that code can check belongs here, not in a "Done when" sentence. If you change a format in `agents/verifier.md` or `templates/`, change the script and its tests with it; `test_check.py` parses the shipped templates.
+- **Dashboard (`skills/dashboard/`)**: a read-only, standard-library web server plus a vanilla JS UI in `ui/`. It imports `scripts/check.py` to show the `report` gate's answer and the verifier's progress. It reads `.the-factory/` and the `rex` CLI only. By the user's decision it must never add Claude hooks or write factory files. Its only side effect is `rex focus`, and decisions stay typed by the human in the orchestrator session.
 - **State lives on disk** under `<home>/.the-factory/`: `PROJECT.md`, `wiki/`, and per topic `spec.md`, `STATE.md`, `LOG.md`, `attempts/`, `work/`, `wt/`. Any session can resume from it. `templates/` holds the initial files (`en/` and `ko/` per language; `STATE.md` has one shared version).
 - **The gate and the prompts encode the same rules.** `gate.py` enforces some of them: remote actions need `ask` or are denied, subagents write only under `work/`, read-only roles (`READ_ONLY_ROLES`) write nothing else, only the librarian writes the wiki, a topic branch ships only when `STATE.md` says `approved` and its tree hash matches. The rest are only instructions. The README section "What is enforced, and by what" maps each rule to its mechanism. When you change a rule, update the gate, the skill or agent prompts that describe it, and that table.
 - `gate.py` reads `PROJECT.md` as plain `key: value` lines (`setting`) and reads each topic's `STATE.md` (`topic_rows`): the `phase:` line, plus the branch (column 2) and approved tree (column 4) of the `## Repos` table. It finds the repository a remote command runs in from `git -C`, then the `cd` chain before the command, then `cwd` (`target_repo`), and denies a push or pull request when that is not a repository. If you rename keys or reshape these files in `templates/`, keep the gate's parsers in step.
