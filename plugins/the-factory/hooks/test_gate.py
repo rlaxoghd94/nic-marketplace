@@ -1,0 +1,171 @@
+"""Tests for gate.py. Each test pipes one PreToolUse payload to the hook, as Claude Code does.
+
+Run: python3 -m unittest discover -s hooks -p 'test_*.py'
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gate.py")
+
+STATE = """# STATE: {topic}
+
+phase: {phase}
+
+## Repos
+
+| repo | branch | base | approved-tree |
+| --- | --- | --- | --- |
+| api | {branch} | abc1234 | {tree} |
+"""
+
+
+def sh(cwd, *args):
+    out = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def make_repo(path, branch):
+    os.makedirs(path)
+    sh(path, "git", "init", "-q", "-b", "main")
+    sh(path, "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+       "commit", "-q", "--allow-empty", "-m", "init")
+    sh(path, "git", "switch", "-q", "-c", branch)
+    return sh(path, "git", "rev-parse", "HEAD^{tree}")
+
+
+def gate(command=None, cwd=None, **payload):
+    """Run the hook; return its decision ('allow' when it prints nothing) and the reason."""
+    data = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd, "permission_mode": "default"}
+    data.update(payload)
+    env = {k: v for k, v in os.environ.items() if k != "REX_BLOCK"}
+    out = subprocess.run([sys.executable, "-B", GATE], input=json.dumps(data),
+                         capture_output=True, text=True, env=env, timeout=20)
+    if not out.stdout.strip():
+        return "allow", ""
+    hook = json.loads(out.stdout)["hookSpecificOutput"]
+    return hook["permissionDecision"], hook["permissionDecisionReason"]
+
+
+class Home(unittest.TestCase):
+    """A workspace home `H` with one repository `H/api` on topic branch factory/t."""
+
+    BRANCH = "factory/t"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = os.path.join(os.path.realpath(tmp.name), "H")
+        self.repo = os.path.join(self.home, "api")
+        self.tree = make_repo(self.repo, self.BRANCH)
+        os.makedirs(os.path.join(self.home, ".the-factory", "t"))
+        with open(os.path.join(self.home, ".the-factory", "PROJECT.md"), "w") as f:
+            f.write("language: en\n")
+        self.state("verify", "-")
+
+    def state(self, phase, tree):
+        with open(os.path.join(self.home, ".the-factory", "t", "STATE.md"), "w") as f:
+            f.write(STATE.format(topic="t", phase=phase, branch=self.BRANCH, tree=tree))
+
+    def decision(self, command, cwd=None, **payload):
+        return gate(command, cwd or self.home, **payload)[0]
+
+
+class UnapprovedTopic(Home):
+    def test_push_from_inside_the_repository(self):
+        self.assertEqual(self.decision("git push", self.repo), "deny")
+        self.assertEqual(self.decision("git push -u origin factory/t", self.repo), "deny")
+
+    def test_push_with_git_dash_c_from_the_home(self):
+        self.assertEqual(self.decision("git -C %s push" % self.repo), "deny")
+        self.assertEqual(self.decision("git -C api push"), "deny")
+
+    def test_push_after_cd_from_the_home(self):
+        self.assertEqual(self.decision("cd %s && git push" % self.repo), "deny")
+        self.assertEqual(self.decision("cd api && git push -u origin HEAD"), "deny")
+        self.assertEqual(self.decision("cd 'api' ; git push"), "deny")
+        self.assertEqual(self.decision("(cd api && git push)"), "deny")
+
+    def test_pull_request_after_cd_from_the_home(self):
+        self.assertEqual(self.decision("cd api && gh pr create --fill"), "deny")
+
+    def test_repository_that_cannot_be_determined_is_refused(self):
+        decision, reason = gate("git push", self.home)
+        self.assertEqual(decision, "deny")
+        self.assertIn("git -C", reason)
+        self.assertEqual(self.decision('cd "$REPO" && git push'), "deny")
+        self.assertEqual(self.decision("gh pr create --fill"), "deny")
+
+    def test_task_branch_is_never_pushed(self):
+        sh(self.repo, "git", "switch", "-q", "-c", "factory/t--T1")
+        self.assertEqual(self.decision("git push", self.repo), "deny")
+
+    def test_other_branch_only_asks(self):
+        sh(self.repo, "git", "switch", "-q", "main")
+        self.assertEqual(self.decision("git push", self.repo), "ask")
+        self.assertEqual(self.decision("cd api && git push"), "ask")
+
+
+class ApprovedTopic(Home):
+    def setUp(self):
+        super().setUp()
+        self.state("approved", self.tree)
+
+    def test_matching_tree_asks_the_human(self):
+        self.assertEqual(self.decision("git push -u origin factory/t", self.repo), "ask")
+        self.assertEqual(self.decision("cd api && git push"), "ask")
+        self.assertEqual(self.decision("cd api && gh pr create --fill"), "ask")
+
+    def test_changed_tree_is_refused(self):
+        with open(os.path.join(self.repo, "new.txt"), "w") as f:
+            f.write("later\n")
+        sh(self.repo, "git", "add", "new.txt")
+        sh(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "more")
+        self.assertEqual(self.decision("cd api && git push"), "deny")
+
+    def test_force_push_is_refused(self):
+        self.assertEqual(self.decision("git push --force origin factory/t", self.repo), "deny")
+
+    def test_bypass_permissions_is_refused(self):
+        self.assertEqual(self.decision("cd api && git push", permission_mode="bypassPermissions"), "deny")
+
+
+class Agents(Home):
+    AGENT = {"agent_id": "a1", "agent_type": "the-factory:implementer"}
+
+    def test_agents_never_reach_the_remote(self):
+        self.assertEqual(self.decision("git push", self.repo, **self.AGENT), "deny")
+        self.assertEqual(self.decision("gh pr create", self.repo, **self.AGENT), "deny")
+        self.assertEqual(self.decision("gh pr view 1", self.repo, **self.AGENT), "allow")
+
+    def write(self, role, path):
+        return gate(cwd=self.repo, tool_name="Write", tool_input={"file_path": path},
+                    agent_id="a1", agent_type="the-factory:" + role)[0]
+
+    def test_write_boundaries(self):
+        factory = os.path.join(self.home, ".the-factory", "t")
+        self.assertEqual(self.write("implementer", os.path.join(factory, "work", "T1-implementer.md")), "allow")
+        self.assertEqual(self.write("implementer", os.path.join(factory, "STATE.md")), "deny")
+        self.assertEqual(self.write("implementer", os.path.join(factory, "spec.md")), "deny")
+        self.assertEqual(self.write("implementer", os.path.join(self.repo, "src", "a.py")), "allow")
+        self.assertEqual(self.write("implementer", os.path.join(factory, "wt", "T1", "src", "a.py")), "allow")
+        self.assertEqual(self.write("verifier", os.path.join(factory, "work", "v1-verifier.md")), "allow")
+        self.assertEqual(self.write("verifier", os.path.join(self.repo, "src", "a.py")), "deny")
+
+
+class OutsideAHome(unittest.TestCase):
+    def test_the_gate_stays_out_of_the_way(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(gate("git push", os.path.realpath(tmp))[0], "allow")
+
+    def test_a_broken_payload_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run([sys.executable, "-B", GATE], input="not json", capture_output=True, text=True)
+            self.assertEqual(json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"], "ask")
+
+
+if __name__ == "__main__":
+    unittest.main()

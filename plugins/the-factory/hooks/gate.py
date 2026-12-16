@@ -8,7 +8,9 @@
    A push or pull request from a topic's branch is checked against the record
    first: unless that topic is `approved` and the branch's tree is the tree the
    human approved, it is denied in every mode. Task branches and force pushes
-   of a topic branch are always denied.
+   of a topic branch are always denied. The repository is taken from `git -C`,
+   else the `cd` chain before the command, else the working directory; when
+   that is not a repository (a workspace home), the command is denied.
 2. Write boundaries for the-factory subagents: inside `.the-factory/` they may
    write only under a `work/` directory, and the read-only roles may not write
    anywhere else. The librarian may also write inside the wiki.
@@ -106,6 +108,7 @@ def pane_required(home, tool_input):
 
 
 GIT_DIR_ARG = re.compile(r"\bgit\s+-C\s+(\"[^\"]+\"|'[^']+'|\S+)")
+CHDIR = re.compile(r"(?:^|&&|\|\||[;(|{])\s*(?:cd|pushd)\s+(\"[^\"]+\"|'[^']+'|[^\s;&|)]+)")
 FORCE = re.compile(r"\s(--force\b|--force-with-lease\b|-f\b|\+\S)")
 
 
@@ -134,12 +137,29 @@ def topic_rows(home):
                     yield topic, phase, cells[1], cells[3]
 
 
+def target_repo(command, cwd):
+    """The directory the remote command runs in: `git -C <dir>`, else the `cd` chain before it, else cwd."""
+    match = GIT_DIR_ARG.search(command)
+    if match:
+        return os.path.join(cwd or ".", os.path.expanduser(match.group(1).strip("\"'")))
+    action = GIT_PUSH.search(command) or GH_GROUP.search(command)
+    path = cwd or "."
+    for step in CHDIR.finditer(command[:action.start()] if action else command):
+        path = os.path.join(path, os.path.expanduser(step.group(1).strip("\"'")))
+    return path
+
+
 def approval_problem(home, command, cwd):
     """None if this command does not concern a topic branch or the approval holds; else the reason to deny."""
-    match = GIT_DIR_ARG.search(command)
-    repo = match.group(1).strip("\"'") if match else (cwd or ".")
-    current = git(repo, "branch", "--show-current")
+    repo = target_repo(command, cwd)
     rows = list(topic_rows(home))
+    if rows and not git(repo, "rev-parse", "--git-dir"):
+        # A workspace home is not a repository. Without knowing which one this runs in, the branch
+        # cannot be checked against the record, so it is refused instead of left to a prompt.
+        return ("cannot tell which repository this runs in (%s is not one), so the branch cannot be checked "
+                "against what a human approved. Name it: `git -C <repository> ...`, or `cd <repository> && ...`"
+                % repo)
+    current = git(repo, "branch", "--show-current")
     branches = {row[2] for row in rows}
     words = set(re.split(r"[\s:\"'+]+", command))
     for branch in branches:
