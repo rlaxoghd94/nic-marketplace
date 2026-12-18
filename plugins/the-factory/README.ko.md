@@ -20,6 +20,47 @@ English: [README.md](README.md)
 
 spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 세션이어도 됩니다. 상태가 모두 디스크에 있으므로 한 터미널에서 가장 좋은 모델로 spec을 쓰고 다른 터미널에서 구현할 수 있습니다. 둘 다 제품 코드를 쓰지 않고, 사람과 대화하는 것은 이 둘뿐입니다. 오케스트레이터는 spec을 고치지 않으며, 요구사항을 바꾸는 지적은 `/the-factory:spec`으로 돌아갑니다.
 
+### 문제가 없을 때의 흐름
+
+요청에서 PR까지 주제 하나가 지나가는 길입니다. 검사 실패도 피드백 회차도 없는 경우입니다. 둥근 상자는 당신, 육각형은 코드가 실행하는 검사(`scripts/check.py`, `hooks/gate.py`), 네모는 에이전트나 메인 세션입니다. 검사가 실패하거나 보고서를 반려하면 위 표의 7, 8단계대로 되돌아갑니다.
+
+```mermaid
+flowchart LR
+    subgraph SPEC["/the-factory:spec"]
+        direction TB
+        A1["explorer가 코드 조사<br/>librarian이 위키 조회"] --> A2["spec 작성자가 spec.md 초안 작성<br/>검증 가능한 인수 기준 포함"]
+        A2 --> A3["spec-critic이 spec 공격"]
+        A3 --> A4(["당신이 인터뷰에 답함"])
+        A4 --> A5["spec 확정"]
+    end
+
+    subgraph RUN["/the-factory:run"]
+        direction TB
+        B1["planner가 작업 분할:<br/>task, 소유 파일, 모델"] --> G1{{"plan 게이트:<br/>모든 AC 담당, 겹침 없음"}}
+        G1 --> B2["저장소마다 토픽 브랜치와<br/>기준선 측정"]
+        B2 --> B3["implementer와 test-writer가 구현,<br/>병렬 worktree"]
+        B3 --> G2{{"task 게이트, task마다:<br/>DONE, 커밋됨, 소유 파일만 변경"}}
+        G2 --> B4["task 병합,<br/>통합 검사"]
+        B4 --> B5["simplifier가 변경 간결화"]
+        B5 --> B6["verifier가 모든 AC 실행<br/>필요하면 risk-reviewer"]
+        B6 --> G3{{"verify 게이트:<br/>AC마다 근거 있는 판정 하나,<br/>현재 커밋 기준"}}
+        G3 --> B7["오케스트레이터가 보고서 작성"]
+        B7 --> G4{{"report 게이트:<br/>보고서가 판정, 코드와 일치"}}
+        G4 --> B8(["당신이 보고서를 읽고 승인"])
+        B8 --> G5{{"report 게이트 재실행,<br/>승인된 tree 기록"}}
+    end
+
+    subgraph SHIP["/the-factory:ship"]
+        direction TB
+        C1["커밋 정리"] --> G6{{"push 게이트:<br/>승인됨, tree 변경 없음"}}
+        G6 --> C2(["당신이 push 확인"])
+        C2 --> C3["push, PR 생성"]
+        C3 --> C4["librarian이 배운 것을<br/>위키에 기록"]
+    end
+
+    SPEC --> RUN --> SHIP
+```
+
 ## 명령
 
 모든 명령은 사람만 시작할 수 있습니다. 모델이 스스로 호출하지 못합니다. 명령을 입력하면 인자 형식이 옆에 표시되고, `help`를 주거나 필수 인자가 빠지면 추측하지 않고 사용법을 보여 줍니다. `/the-factory:help`는 전체 명령과 주제별 진행 상태를 보여 줍니다.

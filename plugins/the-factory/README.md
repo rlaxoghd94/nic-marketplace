@@ -20,6 +20,47 @@ A Claude Code plugin that takes a request from spec to a verified change, and st
 
 The spec author and the orchestrator are main sessions, and they may be different sessions: the spec can be written in one terminal on the strongest model and built in another, because all state is on disk. Neither writes product code, and only they talk to you. The orchestrator never edits the spec; feedback that changes requirements goes back to `/the-factory:spec`.
 
+### The flow when nothing goes wrong
+
+One topic from request to pull request, with no failed check and no feedback round. Rounded boxes are you, hexagons are checks run by code (`scripts/check.py`, `hooks/gate.py`), and plain boxes are agents or the main session. When a check fails or you reject a report, the flow goes back as steps 7 and 8 above describe.
+
+```mermaid
+flowchart LR
+    subgraph SPEC["/the-factory:spec"]
+        direction TB
+        A1["explorer scouts the code<br/>librarian recalls the wiki"] --> A2["spec author drafts spec.md<br/>with testable acceptance criteria"]
+        A2 --> A3["spec-critic attacks the spec"]
+        A3 --> A4(["You answer the interview"])
+        A4 --> A5["spec confirmed"]
+    end
+
+    subgraph RUN["/the-factory:run"]
+        direction TB
+        B1["planner splits the work:<br/>tasks, owners, models"] --> G1{{"plan gate:<br/>every AC covered, no overlap"}}
+        G1 --> B2["topic branch and baseline<br/>in each repository"]
+        B2 --> B3["implementers and test-writers build,<br/>in parallel worktrees"]
+        B3 --> G2{{"task gate, per task:<br/>DONE, committed, only owned files"}}
+        G2 --> B4["merge tasks,<br/>integration check"]
+        B4 --> B5["simplifier reduces the change"]
+        B5 --> B6["verifier runs every AC<br/>risk-reviewer when needed"]
+        B6 --> G3{{"verify gate:<br/>one verdict with evidence per AC,<br/>for the current commit"}}
+        G3 --> B7["orchestrator writes the report"]
+        B7 --> G4{{"report gate:<br/>report equals the verdict and the code"}}
+        G4 --> B8(["You read the report and approve"])
+        B8 --> G5{{"report gate again,<br/>then the approved tree is recorded"}}
+    end
+
+    subgraph SHIP["/the-factory:ship"]
+        direction TB
+        C1["shape the commits"] --> G6{{"push gate:<br/>approved, tree unchanged"}}
+        G6 --> C2(["You confirm the push"])
+        C2 --> C3["push, open the pull request"]
+        C3 --> C4["librarian files what was learned<br/>in the wiki"]
+    end
+
+    SPEC --> RUN --> SHIP
+```
+
 ## Commands
 
 Every command is started by a human only; the model cannot invoke them on its own. Each shows its arguments as you type it, and answers `help` or a missing argument with its usage instead of guessing. `/the-factory:help` lists them all and shows where each topic stands.
