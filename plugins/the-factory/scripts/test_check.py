@@ -379,7 +379,205 @@ class TopicBranch(Home):
         self.one("verify", "Ranges head for api", "HEAD is at")
 
 
-del Home  # a base class, not a test case
+TASKS_HEAD = ("## Tasks\n\n| id | repo | reqs | agent | model/effort | owns | after | parallel | status | merged | work |\n"
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+
+
+class Planned(Home):
+    """Helpers that rewrite STATE.md's Tasks table."""
+
+    def tasks(self, *rows):
+        path = os.path.join(self.topic, "STATE.md")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.put(path, text[:text.index("## Tasks")] + TASKS_HEAD + "".join("| %s |\n" % " | ".join(r) for r in rows))
+
+    @staticmethod
+    def row(tid, reqs, owns, after="-", parallel="no", status="todo", repo="api", agent="implementer"):
+        return (tid, repo, reqs, agent, "sonnet/high", owns, after, parallel, status, "-", "-")
+
+
+class PlanGate(Planned):
+    def test_requirement_id_covers_its_acs(self):
+        self.tasks(self.row("T1", "R1, R2", "src/**"))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_ac_ids_cover_too(self):
+        self.tasks(self.row("T1", "R1-AC1, R1-AC2", "src/**"), self.row("T2", "R2-AC1", "docs/**", after="T1"))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_uncovered_ac(self):
+        self.tasks(self.row("T1", "R1", "src/**"))
+        self.one("plan", "R2-AC1", "no task covers it")
+
+    def test_retired_task_covers_nothing(self):
+        self.tasks(self.row("T1", "R1", "src/**"), self.row("T2", "R2", "docs/**", status="retired"))
+        self.one("plan", "R2-AC1", "no task covers it")
+
+    def test_done_task_moved_to_the_log_still_covers(self):
+        self.tasks(self.row("T2", "R2", "docs/**"))
+        self.put(os.path.join(self.topic, "LOG.md"),
+                 "- 10:00 T1 done, merged\n| %s |\n" % " | ".join(self.row("T1", "R1", "src/**", status="done")))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_unknown_requirement(self):
+        self.tasks(self.row("T1", "R1, R2, R9", "src/**"))
+        self.one("plan", "task T1", "R9")
+
+    def test_unknown_repository_and_no_owner(self):
+        self.tasks(self.row("T1", "R1, R2", "-", repo="web"))
+        self.one("plan", "task T1", "repository web is not in PROJECT.md")
+        self.one("plan", "task T1", "owns no files")
+
+    def test_after_must_name_a_task(self):
+        self.tasks(self.row("T1", "R1, R2", "src/**", after="T7"))
+        self.one("plan", "task T1", "comes after T7")
+
+    def test_parallel_tasks_on_the_same_ground(self):
+        self.tasks(self.row("T1", "R1", "src/**, tests/a/**", parallel="yes"),
+                   self.row("T2", "R2", "src/pay/retry.py", parallel="yes"))
+        self.one("plan", "tasks T1 and T2", "src/**", "src/pay/retry.py")
+
+    def test_parallel_tasks_on_separate_ground(self):
+        self.tasks(self.row("T1", "R1", "src/a/**, tests/*.py", parallel="yes"),
+                   self.row("T2", "R2", "src/ab/**, tests/*.md", parallel="yes"))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_sequential_tasks_may_share_files(self):
+        self.tasks(self.row("T1", "R1", "src/**"), self.row("T2", "R2", "src/**", after="T1"))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_needs_no_repository_rows_yet(self):
+        path = os.path.join(self.topic, "STATE.md")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.put(path, text.replace("| api | factory/t | %s | - |\n" % self.base[:7], ""))
+        self.tasks(self.row("T1", "R1, R2", "src/**"))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_cli(self):
+        self.tasks(self.row("T1", "R1", "src/**"))
+        code, out = self.cli(self.home, TOPIC, "plan")
+        self.assertEqual(code, 1)
+        self.assertIn("R2-AC1", out)
+
+
+class TaskGate(Planned):
+    """T1 owns a.txt and src/**; the fixture's one commit on factory/t changed a.txt after `base`."""
+
+    def setUp(self):
+        super().setUp()
+        self.tasks(self.row("T1", "R1, R2", "a.txt, src/**"))
+        self.work()
+
+    def work(self, status="DONE", extra=""):
+        self.put(os.path.join(self.topic, "work", "T1-implementer.md"),
+                 "STATUS: %s\nBranch: factory/t    Commits: %s\n## Per AC\nR1-AC1: done\n%s" % (status, self.head[:7], extra))
+
+    def gate(self, **kw):
+        return self.problems("task", task="T1", since=kw.pop("since", self.base), **kw)
+
+    def add(self, where, name, text="x\n", message="more"):
+        os.makedirs(os.path.dirname(os.path.join(where, name)), exist_ok=True)
+        self.put(os.path.join(where, name), text)
+        sh(where, "git", "add", "-A")
+        commit(where, message)
+
+    def test_holds(self):
+        self.assertEqual(self.gate(), [])
+
+    def test_not_done(self):
+        self.work(status="PARTIAL")
+        self.assertTrue(any("STATUS is PARTIAL" in p for p in self.gate()))
+
+    def test_missing_work_file(self):
+        os.remove(os.path.join(self.topic, "work", "T1-implementer.md"))
+        self.assertTrue(any("work file is missing" in p for p in self.gate()))
+
+    def test_no_commit_since(self):
+        self.assertTrue(any("no commit on factory/t" in p for p in self.gate(since=self.head)))
+
+    def test_file_outside_owns(self):
+        self.add(self.repo, "lib/other.py")
+        found = self.gate()
+        self.assertTrue(any("changed lib/other.py, which it does not own" in p for p in found), found)
+
+    def test_file_under_an_owned_folder(self):
+        self.add(self.repo, "src/deep/x.py")
+        self.assertEqual(self.gate(), [])
+
+    def test_owned_file_left_uncommitted(self):
+        os.makedirs(os.path.join(self.repo, "src"))
+        self.put(os.path.join(self.repo, "src", "new.py"), "x\n")
+        self.put(os.path.join(self.repo, "notes.tmp"), "x\n")  # not owned: not this task's business
+        found = self.gate()
+        self.assertEqual([p for p in found if "uncommitted" in p], ["task T1: left src/new.py uncommitted"])
+
+    def test_task_branch_in_a_worktree(self):
+        sh(self.repo, "git", "switch", "-q", "main")
+        wt = os.path.join(self.topic, "wt", "T1")
+        sh(self.repo, "git", "worktree", "add", "-q", wt, "-b", "factory/t--T1", "factory/t")
+        self.add(wt, "src/a.py")
+        self.assertEqual(self.gate(since=self.head), [])
+        self.add(wt, "README.md")
+        found = self.gate(since=self.head)
+        self.assertTrue(any("changed README.md" in p for p in found), found)
+
+    def test_since_must_be_on_the_branch(self):
+        self.assertTrue(any("--since" in p for p in self.gate(since="0123456789abcdef")))
+        self.assertTrue(any("--since" in p for p in self.gate(since="HEAD")))
+
+    def test_fix_needs_a_root_cause(self):
+        self.assertTrue(any("no root cause" in p for p in self.gate(fix=True)))
+        self.work(extra="## Root cause\n<fix tasks only: path:line — cause>\n## Commands run\n")
+        self.assertTrue(any("no root cause" in p for p in self.gate(fix=True)))
+        self.work(extra="## Root cause\nsrc/a.py:12 — off by one in the retry count; red before, green after\n## Commands run\n")
+        self.assertEqual(self.gate(fix=True), [])
+
+    def test_unknown_task(self):
+        self.assertTrue(any("has no row" in p for p in self.problems("task", task="T9", since=self.base)))
+
+    def test_cli(self):
+        self.assertEqual(self.cli(self.home, TOPIC, "task", "T1", "--since", self.base), (0, "ok"))
+        self.assertEqual(self.cli(self.home, TOPIC, "task", "T1")[0], 2)
+        self.assertEqual(self.cli(self.home, TOPIC, "verify", "--since", self.base)[0], 2)
+
+
+class Evidence(Home):
+    def test_pass_without_evidence(self):
+        self.verifier(rows=[ROWS[0], ("R1-AC2", "api", "PASS", ""), ROWS[2]])
+        self.one("verify", "R1-AC2 is PASS with no evidence")
+
+    def test_fail_without_evidence(self):
+        self.verifier(status="FAIL", rows=[ROWS[0], ("R1-AC2", "api", "FAIL", "-"), ROWS[2]])
+        self.one("verify", "R1-AC2 is FAIL with no evidence")
+
+    def test_unverified_needs_none(self):
+        self.verifier(status="INCOMPLETE", rows=[ROWS[0], ROWS[1], ("R2-AC1", "api", "UNVERIFIED (not reached)", "")])
+        self.assertEqual(self.problems("verify"), [])
+
+
+class Patterns(unittest.TestCase):
+    def test_owned(self):
+        for path, patterns, want in [
+            ("src/a/b.py", ["src/**"], True), ("src/a/b.py", ["src/*"], False), ("src/b.py", ["src/*.py"], True),
+            ("src/a/b.py", ["src/a/"], True), ("src/a/b.py", ["src/a"], True), ("src/ab/c.py", ["src/a"], False),
+            ("tests/x/test_a.py", ["**/test_*.py"], True), ("test_a.py", ["**/test_*.py"], True),
+            ("a.txt", ["./a.txt"], True), ("b.txt", ["a.txt", "c.txt"], False), ("a.txt", [], False),
+        ]:
+            self.assertEqual(check.owned(path, patterns), want, (path, patterns))
+
+    def test_may_overlap(self):
+        for a, b, want in [
+            ("src/**", "src/a.py", True), ("src/a/**", "src/ab/**", False), ("src/*.py", "src/*.md", False),
+            ("src/a.py", "src/a.py", True), ("src/a.py", "src/b.py", False), ("src", "src/a.py", True),
+            ("src/**", "tests/**", False), ("**/*.py", "src/**", True), ("src/a", "src/a/**", True),
+        ]:
+            self.assertEqual(check.may_overlap(a, b), want, (a, b))
+            self.assertEqual(check.may_overlap(b, a), want, (b, a))
+
+
+del Home, Planned  # base classes, not test cases
 
 
 class Templates(unittest.TestCase):

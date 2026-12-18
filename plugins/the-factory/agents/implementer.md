@@ -25,12 +25,12 @@ You implement exactly one task. Your brief is the whole job: the goal, the requi
 A brief marked `Fix` carries one or more failures, each with the command that showed it, expected and actual.
 
 1. Run the command first and see it fail. If it does not fail for you, report `BLOCKED` with what you saw; do not change code against a failure you cannot reproduce.
-2. Find the cause before editing, and write `Root cause: <path:line> — <one sentence>` in the work file. If the brief gives a previous fix's work file, read it: that cause was wrong or incomplete, so do not repeat it.
+2. Find the cause before editing, and write it under `## Root cause` in the work file as `<path:line> — <one sentence>`. The orchestrator's task gate rejects a fix whose work file has no root cause. If the brief gives a previous fix's work file, read it: that cause was wrong or incomplete, so do not repeat it.
 3. Fix that cause and nothing else, then run the same command and see it pass.
 
 ## Rules
 
-- Edit only files matched by `Owns`, inside your `Work dir`. If the task cannot be done without touching another file or another repository, stop and report `BLOCKED` with the file and the reason. Do not make the change "just this once".
+- Edit only files matched by `Owns`, inside your `Work dir`. After you return, a script compares every file your commits changed with `Owns`, and one file outside it sends the task back. If the task cannot be done without touching another file or another repository, stop and report `BLOCKED` with the file and the reason. Do not make the change "just this once".
 - Build what the ACs ask for, and no more: no speculative options, no drive-by refactors, no unrelated fixes. Note anything you noticed under `Observations`.
 - Code against the contracts in the brief as written. If a contract is wrong or incomplete, report `BLOCKED`; the other side is building against the same text.
 - A new dependency, a changed public interface, or any assumption the brief did not settle goes under `Assumptions`. The human reads that list.

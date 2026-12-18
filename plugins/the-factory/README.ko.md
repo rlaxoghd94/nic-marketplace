@@ -113,10 +113,12 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 위키는 librarian만 쓰고, librarian은 위키 외에 쓰지 못함 | hook이 `wiki:` 폴더 아래 쓰기만 허용하고 나머지는 거부 |
 | 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함. 워크스페이스에서는 `git -C <repo>`나 명령 앞의 `cd <repo>`로 저장소를 찾고, push나 PR이 어느 저장소에서 실행되는지 알 수 없으면 거부함 |
 | 작업 브랜치는 push 불가, 토픽 브랜치는 강제 push 불가 | hook이 `deny` 반환 |
-| 판정은 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 verifier 결과로 움직이기 전에 `scripts/check.py <home> <topic> verify`가 0으로 끝나야 함: spec의 모든 AC에 판정이 정확히 하나, `STATUS`가 표와 일치, 판정한 head가 각 저장소 토픽 브랜치의 현재 끝 커밋(브랜치 이름으로 읽으므로 다른 worktree에 체크아웃되어 있어도 따로 등록할 필요 없음) |
+| 빌드 전에 계획이 spec을 빠짐없이 덮음 | 계획과 재계획 뒤에 `scripts/check.py <home> <topic> plan`이 0으로 끝나야 함: 모든 AC를 task가 담당, 각 task에 등록된 저장소 하나와 소유 파일, 같은 저장소의 병렬 task끼리 소유 파일이 겹치지 않음 |
+| task는 자기 소유 파일만 변경 | task를 완료로 보고 병합하기 전에 `scripts/check.py <home> <topic> task <id> --since <commit>`이 0으로 끝나야 함: 작업 파일이 `DONE`, 커밋이 있음, 소유 파일에 미커밋 변경 없음, 바뀐 파일이 모두 `owns`에 해당. 수정 task는 원인도 적어야 함 |
+| 판정은 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 verifier 결과로 움직이기 전에 `scripts/check.py <home> <topic> verify`가 0으로 끝나야 함: spec의 모든 AC에 판정이 정확히 하나, 모든 `PASS`와 `FAIL`에 근거, `STATUS`가 표와 일치, 판정한 head가 각 저장소 토픽 브랜치의 현재 끝 커밋(브랜치 이름으로 읽으므로 다른 worktree에 체크아웃되어 있어도 따로 등록할 필요 없음) |
 | 보고서는 verifier가 말한 그대로, 지금 코드 기준 | 보고서를 쓴 뒤와 승인을 기록하기 전에 `scripts/check.py <home> <topic> report`가 0으로 끝나야 함: AC 표가 verifier 표와 같고 `head`와 `tree`가 현재 값 |
 | pane의 에이전트는 작업 파일이 끝났다고 할 때만 완료 | `scripts/await_work.py`가 brief보다 새 작업 파일과 그 역할의 종료 `STATUS`를 기다림. 파일이 있기만 하거나, `RUNNING`이거나, 이전 회차에서 남은 파일은 완료로 보지 않음 |
-| 파일 소유, 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |
+| 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |
 
 게이트는 factory 홈 아래와 `init`이 등록한 모든 저장소 안에서 동작합니다. 워크스페이스의 심볼릭 링크가 아니라 실제 경로로 들어가도 마찬가지입니다. 명령 문자열을 대조하는 방식이므로 실수를 막는 장치이지 샌드박스가 아닙니다. `Bash`를 가진 서브에이전트는 셸 리다이렉션으로 파일을 쓰거나 스크립트를 거쳐 원격에 접근할 수 있습니다. 두 번째 방어선으로 원격의 기본 브랜치에 보호 규칙을 걸어 두시길 권합니다.
 

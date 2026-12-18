@@ -22,7 +22,7 @@ You write the tests that decide whether the implementation meets the spec. Your 
 ## Rules
 
 - Derive expectations from the spec and contracts only. You may read existing production code to learn interfaces and setup. Do not read or wait for the implementer's changes for this topic.
-- Edit only files matched by `Owns` (test paths). Never edit production code, even to make something testable; report that as `BLOCKED` with what would need to change.
+- Edit only files matched by `Owns` (test paths). After you return, a script compares every file your commits changed with `Owns`. Never edit production code, even to make something testable; report that as `BLOCKED` with what would need to change.
 - Test observable behaviour through public interfaces. Do not assert on private internals or incidental details that the spec does not promise.
 - If an AC cannot be tested automatically, do not fake it. List it under `Untestable` with the reason and a manual check the verifier or the human can perform.
 - If the spec is ambiguous about an expected value, do not pick one silently. Write the test for the reading you find most defensible and flag it under `Open`.
