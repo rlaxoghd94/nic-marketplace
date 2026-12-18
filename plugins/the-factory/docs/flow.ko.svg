@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1"
+     width="1680" height="528" viewBox="0 0 1680 528" xml:lang="ko" role="img" aria-labelledby="flow-ko-title flow-ko-desc"
+     font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif"
+     font-size="17" fill="#17283f">
+  <title id="flow-ko-title">the-factory — 요청부터 PR 생성까지</title>
+  <desc id="flow-ko-desc">spec author와 orchestrator가 한 주제에 대해 계획을 세우고 두 worktree에서 병렬로 작업한 뒤, 검증과 위험 검토를 거쳐 보고서 승인을 받고 push와 PR 생성을 각각 확인한 후 위키를 갱신합니다.</desc>
+  <defs>
+    <g id="step">
+      <circle r="11" fill="#3059c9" stroke="#f8fafc" stroke-width="3"/>
+    </g>
+    <g id="gate">
+      <path d="M-17 0 -9-15 H9 L17 0 9 15 H-9 Z" fill="#19314d" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M-6 0 -2 4 6-5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="human">
+      <rect x="-16" y="-16" width="32" height="32" rx="8" fill="#ba421d" stroke="#f8fafc" stroke-width="3"/>
+      <circle cy="-4.5" r="3.6" fill="#fff"/>
+      <path d="M-6.5 7 Q-6 1 0 1 T6.5 7" fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/>
+    </g>
+    <g id="branch" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+      <circle cx="4" cy="4" r="3"/><circle cx="4" cy="22" r="3"/><circle cx="20" cy="4" r="3"/>
+      <path d="M4 7 V19 M4 18 C4 10 20 16 20 7"/>
+    </g>
+  </defs>
+
+  <!-- Command ribbon -->
+  <rect x="1" y="1" width="1678" height="526" rx="24" fill="#f8fafc" stroke="#c8d3e1" stroke-width="2"/>
+  <path d="M0 76 V24 Q0 0 24 0 H1656 Q1680 0 1680 24 V76 Z" fill="#152940"/>
+  <path d="M380 0 H1240 L1262 38 1240 76 H380 L402 38 Z" fill="#233c5b"/>
+  <path d="M380 1 402 38 380 75 M1240 1 1262 38 1240 75" stroke="#59718c" stroke-width="1.5" fill="none"/>
+  <g fill="none" stroke="#afcaff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M47 23 H64 L72 31 V53 H47 Z M63 23 V32 H72 M53 38 H66 M53 45 H62"/>
+    <path d="M450 27 H459 Q466 27 466 34 V42 Q466 49 473 49 H480 M450 49 H459 Q466 49 466 42 V34 Q466 27 473 27 H480 M474 21 480 27 474 33 M474 43 480 49 474 55"/>
+    <path d="M1316 23 V44 M1307 32 1316 23 1325 32 M1302 42 V53 H1330 V42"/>
+  </g>
+  <g fill="#fff" font-size="23" font-weight="700">
+    <text x="89" y="34">/the-factory:spec</text>
+    <text x="498" y="34">/the-factory:run</text>
+    <text x="1348" y="34">/the-factory:ship</text>
+  </g>
+  <g fill="#d4e0f2" font-size="16" font-weight="500">
+    <text x="89" y="58">메인 세션 · spec author</text>
+    <text x="498" y="58">메인 세션 · orchestrator</text>
+    <text x="1348" y="58">메인 세션 · orchestrator</text>
+  </g>
+
+  <!-- Horizontal guides distinguish lane names from the directed paths. -->
+  <g fill="none" stroke="#cbd6e2" stroke-width="1.5" stroke-dasharray="3 6">
+    <path d="M232 308 H515 M232 390 H515 M232 472 H831"/>
+  </g>
+  <g font-size="19" font-weight="650">
+    <use xlink:href="#branch" x="42" y="295" color="#007766"/>
+    <text x="82" y="314" fill="#006b5d">worktree T1</text>
+    <use xlink:href="#branch" x="42" y="377" color="#7440b9"/>
+    <text x="82" y="396" fill="#6635aa">worktree T2</text>
+    <path d="M54 458 66 463 V471 Q66 479 54 486 Q42 479 42 471 V463 Z M49 471 53 475 60 467" fill="none" stroke="#ac316e" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="82" y="478" fill="#9c255e">위험 검토</text>
+  </g>
+
+  <!-- Both worktrees start at the baseline. Only their checked results merge. -->
+  <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M536 194 Q554 194 554 222 V356 Q554 390 588 390 H715 Q749 390 749 356 V222 Q749 194 767 194" stroke="#8048c5"/>
+    <path d="M536 194 Q573 194 573 236 V282 Q573 308 599 308 H704 Q730 308 730 282 V236 Q730 194 767 194" stroke="#008674"/>
+    <path d="M842 194 Q861 194 861 224 V441 Q861 472 892 472 H947 Q978 472 978 441 V224 Q978 194 997 194" stroke="#bc397b"/>
+    <path d="M34 194 H1620" stroke="#3059c9"/>
+    <path d="M365 187 373 194 365 201 M643 187 651 194 643 201 M1244 187 1252 194 1244 201" stroke="#3059c9" stroke-width="4"/>
+  </g>
+  <!-- Short leaders associate alternating captions with their commits. -->
+  <g stroke="#96a8c1" stroke-width="1.6" fill="none">
+    <path d="M34 191 V142 M74 204 V219 M143 184 V164 M206 204 V219 M271 184 V164 M336 209 V219"/>
+    <path d="M410 184 V164 M472 209 V219 M536 184 V164 M767 184 V176 L740 158 M842 184 V164 M920 204 V219 M997 179 V164"/>
+    <path d="M1053 204 V219 M1107 179 V141 M1165 209 V219 M1220 179 V164"/>
+    <path d="M1280 204 V219 M1340 179 V164 M1402 209 V219 M1464 184 V164 M1517 209 V219 M1578 184 V164 M1620 204 V219"/>
+  </g>
+
+  <!-- spec -->
+  <text x="44" y="128" font-size="16" text-anchor="middle" font-weight="650" fill="#274eb7">요청</text>
+  <use xlink:href="#step" x="74" y="194"/>
+  <use xlink:href="#step" x="143" y="194"/>
+  <use xlink:href="#step" x="206" y="194"/>
+  <use xlink:href="#step" x="271" y="194"/>
+  <use xlink:href="#human" x="336" y="194"/>
+  <g text-anchor="middle" font-weight="650">
+    <text x="74" y="240">librarian</text>
+    <text x="143" y="128">explorer</text>
+    <text x="206" y="240">spec author</text>
+    <text x="271" y="128">spec-critic</text>
+    <text x="336" y="240" fill="#a63816">인터뷰</text>
+  </g>
+  <g fill="#455971" text-anchor="middle" font-size="16">
+    <text x="74" y="261">위키 조회</text>
+    <text x="143" y="150">코드 조사</text>
+    <text x="206" y="261">spec 초안 작성</text>
+    <text x="271" y="150">spec 허점 검토</text>
+    <text x="336" y="261">질문에 답변</text>
+    <text x="336" y="282">spec 확정</text>
+  </g>
+
+  <!-- run: plan, worktrees and integration -->
+  <use xlink:href="#step" x="410" y="194"/>
+  <use xlink:href="#gate" x="472" y="194"/>
+  <use xlink:href="#step" x="536" y="194"/>
+  <use xlink:href="#step" x="767" y="194"/>
+  <g text-anchor="middle" font-weight="650">
+    <text x="410" y="128">planner</text>
+    <text x="472" y="240">plan 게이트</text>
+    <text x="536" y="128">토픽 브랜치</text>
+    <text x="695" y="128">작업 병합</text>
+  </g>
+  <g fill="#455971" text-anchor="middle" font-size="16">
+    <text x="410" y="150">작업 분할</text>
+    <text x="536" y="150">기준 상태 검사</text>
+    <text x="695" y="150">통합 검사</text>
+  </g>
+  <g stroke="#f8fafc" stroke-width="3">
+    <circle cx="648" cy="308" r="11" fill="#008674"/>
+    <circle cx="648" cy="390" r="11" fill="#8048c5"/>
+    <circle cx="920" cy="472" r="11" fill="#bc397b"/>
+  </g>
+  <use xlink:href="#gate" x="696" y="308"/>
+  <use xlink:href="#gate" x="696" y="390"/>
+  <g text-anchor="middle" font-weight="650">
+    <text x="650" y="282" fill="#006b5d">implementer</text>
+    <text x="650" y="366" fill="#6635aa">test-writer</text>
+    <text x="688" y="342">task 게이트</text>
+    <text x="688" y="424">task 게이트</text>
+  </g>
+
+  <!-- run: concurrent review joins at verification, then approval and recheck -->
+  <use xlink:href="#step" x="842" y="194"/>
+  <use xlink:href="#step" x="920" y="194"/>
+  <use xlink:href="#gate" x="997" y="194"/>
+  <use xlink:href="#step" x="1053" y="194"/>
+  <use xlink:href="#gate" x="1107" y="194"/>
+  <use xlink:href="#human" x="1165" y="194"/>
+  <use xlink:href="#gate" x="1220" y="194"/>
+  <g text-anchor="middle" font-weight="650">
+    <text x="842" y="150">simplifier</text>
+    <text x="920" y="240">verifier</text>
+    <text x="920" y="507" fill="#9c255e">risk-reviewer</text>
+    <text x="997" y="150">verify 게이트</text>
+    <text x="1053" y="240">orchestrator</text>
+    <text x="1107" y="128">report 게이트</text>
+    <text x="1165" y="240" fill="#a63816">보고서</text>
+    <text x="1220" y="106">report 게이트</text>
+  </g>
+  <g fill="#455971" text-anchor="middle" font-size="16">
+    <text x="1053" y="261">보고서 작성</text>
+    <text x="1165" y="261">승인</text>
+    <text x="1220" y="128">재검사</text>
+    <text x="1220" y="150">승인 트리 기록</text>
+  </g>
+
+  <!-- ship -->
+  <use xlink:href="#step" x="1280" y="194"/>
+  <use xlink:href="#gate" x="1340" y="194"/>
+  <use xlink:href="#human" x="1402" y="194"/>
+  <use xlink:href="#step" x="1464" y="194"/>
+  <use xlink:href="#human" x="1517" y="194"/>
+  <use xlink:href="#step" x="1578" y="194"/>
+  <use xlink:href="#step" x="1620" y="194"/>
+  <g text-anchor="middle" font-weight="650">
+    <text x="1280" y="240">커밋</text>
+    <text x="1340" y="106">push 게이트</text>
+    <text x="1402" y="240" fill="#a63816">push</text>
+    <text x="1464" y="150">push 완료</text>
+    <text x="1517" y="240" fill="#a63816">PR 생성</text>
+    <text x="1578" y="150">PR 생성 완료</text>
+    <text x="1620" y="240">librarian</text>
+  </g>
+  <g fill="#455971" text-anchor="middle" font-size="16">
+    <text x="1280" y="261">정리</text>
+    <text x="1340" y="128">승인 확인</text>
+    <text x="1340" y="150">트리 변경 없음</text>
+    <text x="1402" y="261">확인</text>
+    <text x="1517" y="261">확인</text>
+    <text x="1620" y="261">위키 갱신</text>
+  </g>
+
+  <!-- Key -->
+  <g transform="translate(1078 332)">
+    <path d="M0 0 H556 M0 116 H556" stroke="#cbd6e2" stroke-width="1.5"/>
+    <use xlink:href="#step" x="115" y="42"/>
+    <use xlink:href="#gate" x="323" y="42"/>
+    <use xlink:href="#human" x="490" y="42"/>
+    <g font-size="17" font-weight="600" text-anchor="middle">
+      <text x="115" y="86">에이전트 또는 메인 세션</text>
+      <text x="323" y="86">자동 게이트</text>
+      <text x="490" y="86">사용자</text>
+    </g>
+  </g>
+</svg>

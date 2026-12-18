@@ -56,7 +56,7 @@ To try the plugin end to end, install it from the local marketplace (`claude plu
 ## Conventions
 
 - **Keep `README.md` and `README.ko.md` in sync.** Every user-facing change goes into both.
-- **Version bump on every change.** Bump `version` in `.claude-plugin/plugin.json`. If the plugin description changes, also update `description` in `../../.claude-plugin/marketplace.json`. Both describe the plugin as having "nine bounded subagents", so update that count when you add or remove an agent.
+- **Version bump when behaviour changes, not for documents.** A change to skills, agents, hooks, scripts, templates or the dashboard bumps `version` in `.claude-plugin/plugin.json` (semver). A change to only `README*.md`, `CLAUDE.md`, diagrams or comments does not.
 - Adding a command means a new `skills/<name>/SKILL.md`, plus a row in `skills/help/SKILL.md` and in both READMEs.
-- Commit messages are in Korean: `[Factory][ENH|BUG|DOC] <summary>`, then a `[Detail]` line saying what was wrong, a bullet list of changes, and the version bump as the last bullet.
+- Commit messages are in Korean: `[Factory][ENH|BUG|DOC] <summary>`, then a `[Detail]` line saying what was wrong, a bullet list of changes, and the version bump as the last bullet when there is one.
 - Prompt prose style: short, declarative and specific ("Do not...", "Only..."). Each rule says what is enforced and by which mechanism. Avoid hedging.
