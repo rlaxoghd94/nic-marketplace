@@ -195,7 +195,9 @@ details[open] .chev{transform:rotate(90deg)}
 /* What a task is: a line under its row that opens into the brief, requirements, scope and result. */
 .t tbody tr.has-about > th,.t tbody tr.has-about > td{border-bottom:0;padding-bottom:4px}
 .t.fit tr.task-about > td{padding:0;white-space:normal}
-.task-about details{border:0}
+/* On a narrow screen the table scrolls sideways; what a task is stays in view, as wide as the visible part. */
+.tbl-wrap{container-type:inline-size}
+.task-about details{border:0;position:sticky;left:0;width:100cqw;max-width:100%;box-sizing:border-box}
 .task-about summary{padding:0 16px 8px;min-height:32px;gap:8px;flex-wrap:nowrap;align-items:flex-start;color:var(--sub);font-size:13px;line-height:1.5}
 .task-about summary .chev{flex:none;margin-top:3px}
 .task-about details[open] > summary{color:var(--text)}
