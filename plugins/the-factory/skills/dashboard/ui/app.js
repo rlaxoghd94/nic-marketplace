@@ -102,10 +102,10 @@ const rexOn = () => !!(S && S.rex && S.rex.available);
 
 // ---------- icons ----------
 const ICON = {
-  logo: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21V9l6 4V9l6 4V5h6v16z"/></svg>',
+  logo: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21V9l6 4V9l6 4V5h6v16z"/></svg>',
   sun: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
-  chev: '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+  chev: '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
 };
 
 // ---------- theme ----------
@@ -138,7 +138,7 @@ function sidebar(current) {
   return `<nav class="side" aria-label="Factory home and topics">
     <div class="brand">${ICON.logo}<span>the-factory</span></div>
     <div class="group"><div class="label">Home</div>
-      <div class="mono wrap">${dash(S.home)}${S.mode ? ` (${esc(S.mode)})` : ''}</div>
+      <div class="mono wrap">${S.home ? esc(S.home).replace(/\//g, '/<wbr>') : '–'}${S.mode ? ` (${esc(S.mode)})` : ''}</div>
       <div class="desc">${repos} repo${repos === 1 ? '' : 's'} · panes: ${dash(S.panes_mode)} · ${rexOn() ? 'rex' : 'no rex'}</div>
     </div>
     <div class="topics"><div class="label">Topics</div>${links || '<div class="desc">No topics yet.</div>'}</div>
