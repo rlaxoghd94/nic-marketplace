@@ -18,8 +18,8 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 
 ## Rules
 
-- Every AC maps to at least one task. List the mapping and check it before you finish.
-- `owns` is relative to the task's repository. Tasks in the same repository that may run in parallel own disjoint files; if two need the same file, make them sequential (`after`) or merge them.
+- Every AC maps to at least one task. List the mapping and check it before you finish. `reqs` holds requirement IDs (`R1`, every AC of it) or AC IDs (`R1-AC2`); the orchestrator's plan gate reads that column and refuses a table that leaves an AC out.
+- `owns` is relative to the task's repository: comma-separated paths or globs (`src/pay/**`, `tests/test_pay_*.py`, a single file). A script checks every file a task changes against it, so list everything the task must touch, including its tests and any generated or lock file. Tasks in the same repository that may run in parallel own disjoint files; if two need the same file, make them sequential (`after`) or merge them.
 - When a task in one repository depends on another repository's change (a client on an API, a consumer on a schema), write the contract between them and decide deliberately: both in parallel against the contract, or `after` when the consumer cannot be checked without the provider.
 - `parallel: yes` only when the task needs no other unmerged task's output.
 - Assign agents and models by these defaults; deviate only with a reason in the brief:

@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
 """the-factory phase gates: is this phase finished? Decided here, not by the model that did the work.
 
+    python3 check.py <home> <topic> plan
+    python3 check.py <home> <topic> task <id> --since <commit> [--fix]
     python3 check.py <home> <topic> verify|report [--verifier <path>]
 
 <home> is the folder that contains .the-factory/. Reads files and `git rev-parse`; writes nothing.
 Exit 0 and `ok` when the gate holds. Exit 1 with one line per problem otherwise. Exit 2 on a usage
 error or a missing topic.
 
+plan:   every AC of the spec is covered by a task that is not retired, every task names a registered
+        repository and files it owns, `after` points at tasks that exist, and no two parallel tasks
+        of one repository own the same ground.
+task:   the task's work file says DONE (with a root cause when --fix), it committed something since
+        <commit>, left nothing it owns uncommitted, and every file it changed is one it owns.
 verify: the verifier's work file is finished, accounts for every AC of the spec exactly once with a
-        valid verdict, its STATUS agrees with its rows, and its Ranges end at the tip of each repository's topic branch.
+        valid verdict and evidence behind every PASS and FAIL, its STATUS agrees with its rows, and its Ranges end at the tip of each repository's topic branch.
 report: verify holds, and attempts/<attempt>.md carries the verifier's table unchanged and the
         current head and tree of every repository.
 
@@ -21,7 +28,9 @@ import re
 import subprocess
 import sys
 
-GATES = ("verify", "report")
+GATES = ("plan", "task", "verify", "report")
+TASK_COLUMNS = ("id", "repo", "reqs", "agent", "model/effort", "owns", "after", "parallel", "status", "merged", "work")
+TASK_ID = re.compile(r"[A-Za-z]+[0-9]+[A-Za-z]?")
 VERIFIER_STATUS = ("PASS", "FAIL", "INCOMPLETE")
 VERDICTS = ("PASS", "FAIL", "UNVERIFIED")
 AC_ID = r"[A-Za-z][A-Za-z0-9]*-AC[0-9]+[A-Za-z]?"
@@ -143,7 +152,94 @@ def sha_matches(short, full):
     return bool(full) and len(short) >= 7 and re.fullmatch(r"[0-9a-f]+", short) is not None and full.startswith(short)
 
 
+def items(cell):
+    """Comma-separated values of a table cell, without backticks; '-' and '' give none."""
+    return [] if blank(cell) else [v for v in (x.strip().strip("`").strip() for x in cell.split(",")) if v]
+
+
+# ---------- owned paths ----------
+
+WILD = re.compile(r"[*?\[]")
+
+
+def norm(pattern):
+    p = pattern.strip()
+    while p.startswith("./"):
+        p = p[2:]
+    return p + "**" if p.endswith("/") else p
+
+
+def glob_regex(pattern):
+    out, i, p = [], 0, norm(pattern)
+    while i < len(p):
+        if p.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif p.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif p[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif p[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(p[i]))
+            i += 1
+    return re.compile("".join(out))
+
+
+def owned(path, patterns):
+    """Is `path` (relative to the repository) matched by one of the `owns` patterns? A plain path also owns what is under it."""
+    for raw in patterns:
+        p = norm(raw)
+        if not WILD.search(p):
+            if path == p or path.startswith(p.rstrip("/") + "/"):
+                return True
+        elif glob_regex(p).fullmatch(path):
+            return True
+    return False
+
+
+def may_overlap(a, b):
+    """Could two `owns` patterns match the same file? Decided from the text alone; when unsure, yes."""
+    a, b = norm(a), norm(b)
+    wa, wb = WILD.search(a), WILD.search(b)
+    if not wa and not wb:
+        return a == b or a.startswith(b.rstrip("/") + "/") or b.startswith(a.rstrip("/") + "/")
+    if not wa or not wb:
+        plain, pattern, w = (a, b, wb) if not wa else (b, a, wa)
+        return owned(plain, [pattern]) or pattern[:w.start()].startswith(plain.rstrip("/") + "/")
+    pa, pb = a[:wa.start()], b[:wb.start()]
+    if not (pa.startswith(pb) or pb.startswith(pa)):
+        return False
+    sa, sb = re.split(r"[*?\]]", a)[-1], re.split(r"[*?\]]", b)[-1]
+    return not (sa and sb and not (sa.endswith(sb) or sb.endswith(sa)))
+
+
 # ---------- the topic on disk ----------
+
+def git_out(path, *args):
+    """stdout of a git command in `path`, or None when it fails."""
+    try:
+        out = subprocess.run(["git", "-C", path] + list(args), capture_output=True, text=True, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def checkout_of(path, branch):
+    """The working tree that has `branch` checked out, among the worktrees of the repository at `path`, or None."""
+    listing = git_out(path, "worktree", "list", "--porcelain") or ""
+    here = None
+    for line in listing.splitlines():
+        if line.startswith("worktree "):
+            here = line[len("worktree "):]
+        elif line == "branch refs/heads/" + branch:
+            return here
+    return None
+
 
 def git_ids(path, ref="HEAD"):
     """(commit, tree) of `ref` in the repository at `path`, or (None, reason). `ref` is HEAD or refs/heads/<branch>."""
@@ -171,7 +267,7 @@ class Topic:
         self.dir = os.path.join(self.factory, topic)
         self.problems = []
         self.verifier_path = verifier_path or self.latest_verifier()
-        self.repos = self.state_repos()      # [(name, head, tree)] for every row of STATE.md's Repos table
+        self.repos = []                      # [(name, head, tree)] for every row of STATE.md's Repos table
         self.verifier_rows = None
 
     def name(self, path):
@@ -220,9 +316,153 @@ class Topic:
             out.append((name, head, tree))
         return out
 
+    # ---- the plan ----
+
+    def tasks(self, with_log=False):
+        """Rows of STATE.md's Tasks table as dicts. With `with_log`, also the rows that were moved to LOG.md."""
+        state = read(os.path.join(self.dir, "STATE.md"))
+        if state is None:
+            self.add("STATE.md", "file is missing")
+            return None
+        rows = table(strip_comments(state), ("id", "repo", "reqs"))
+        if rows is None:
+            self.add("STATE.md", "no `| id | repo | reqs | ... |` Tasks table")
+            return None
+        if with_log:
+            for line in (read(os.path.join(self.dir, "LOG.md")) or "").splitlines():
+                row = cells(line) if line.strip().startswith("|") else []
+                if len(row) >= 9 and TASK_ID.fullmatch(row[0]) and row[0] not in [r[0] for r in rows]:
+                    rows.append(row)
+        return [dict(zip(TASK_COLUMNS, r + [""] * len(TASK_COLUMNS))) for r in rows if not blank(r[0])]
+
+    def paths(self):
+        project = read(os.path.join(self.factory, "PROJECT.md"))
+        if project is None:
+            self.add("PROJECT.md", "file is missing")
+            return {}
+        return {r[0]: r[1] for r in table(strip_comments(project), ("repo", "path")) or [] if not blank(r[1])}
+
+    # ---- gate: plan ----
+
+    def plan(self):
+        spec = read(os.path.join(self.dir, "spec.md"))
+        wanted = spec_acs(spec) if spec is not None else []
+        if spec is None:
+            self.add("spec.md", "file is missing")
+        elif not wanted:
+            self.add("spec.md", "no acceptance criterion (`- R1-AC1: ...`) found")
+        tasks = self.tasks(with_log=True)
+        if tasks is None:
+            return
+        live = [t for t in tasks if t["status"].lower() != "retired"]
+        if not live:
+            self.add("STATE.md", "the Tasks table has no task")
+            return
+        paths = self.paths()
+        ids = [t["id"] for t in tasks]
+        requirements = {ac.split("-AC")[0] for ac in wanted}
+        covered = set()
+        for t in live:
+            where = "task %s" % t["id"]
+            if ids.count(t["id"]) > 1:
+                self.add(where, "the id is used by %d rows" % ids.count(t["id"]))
+            if blank(t["repo"]) or "," in t["repo"]:
+                self.add(where, "repo is %r; a task works in exactly one repository" % t["repo"])
+            elif paths and t["repo"] not in paths:
+                self.add(where, "repository %s is not in PROJECT.md's Repos table" % t["repo"])
+            if not items(t["owns"]):
+                self.add(where, "owns no files")
+            if not items(t["reqs"]):
+                self.add(where, "covers no requirement")
+            for req in items(t["reqs"]):
+                if req in wanted:
+                    covered.add(req)
+                elif req in requirements:
+                    covered.update(ac for ac in wanted if ac.split("-AC")[0] == req)
+                elif wanted:
+                    self.add(where, "reqs names %s, which is not a requirement or AC of spec.md" % req)
+            for dep in items(t["after"]):
+                if dep not in ids:
+                    self.add(where, "comes after %s, which is not a task" % dep)
+                elif dep == t["id"]:
+                    self.add(where, "comes after itself")
+        for ac in wanted:
+            if ac not in covered:
+                self.add("STATE.md", "%s is in spec.md but no task covers it" % ac)
+        side = [t for t in live if t["parallel"].lower() == "yes"]
+        for i, a in enumerate(side):
+            for b in side[i + 1:]:
+                if a["repo"] != b["repo"]:
+                    continue
+                hit = next(((x, y) for x in items(a["owns"]) for y in items(b["owns"]) if may_overlap(x, y)), None)
+                if hit:
+                    self.add("tasks %s and %s" % (a["id"], b["id"]),
+                             "both parallel in %s and both may own the same file (%s and %s); order them with `after` or merge them"
+                             % (a["repo"], hit[0], hit[1]))
+
+    # ---- gate: task ----
+
+    def task(self, task_id, since, fix=False):
+        tasks = self.tasks()
+        if tasks is None:
+            return
+        row = next((t for t in tasks if t["id"] == task_id), None)
+        where = "task %s" % task_id
+        if row is None:
+            self.add(where, "has no row in STATE.md's Tasks table")
+            return
+        work = row["work"].strip("`") if not blank(row["work"]) else "work/%s-%s.md" % (task_id, row["agent"])
+        text = read(os.path.join(self.dir, work))
+        if text is None:
+            self.add(work, "the work file is missing")
+        else:
+            status = status_of(text)
+            if status != "DONE":
+                self.add(work, "STATUS is %s; the task is finished only on DONE" % (status or "missing"))
+            if fix:
+                m = re.search(r"^##\s+Root cause\s*\n(.*?)(?=^##\s|\Z)", text, flags=re.M | re.S)
+                cause = squash(m.group(1)) if m else kv(text, "Root cause")
+                if blank(cause):
+                    self.add(work, "a fix task with no root cause; it names the cause (path:line) before it changes code")
+
+        path = self.paths().get(row["repo"])
+        if path is None:
+            self.add(where, "repository %s has no path in PROJECT.md's Repos table" % row["repo"])
+            return
+        path = os.path.join(self.home, path)
+        state = strip_comments(read(os.path.join(self.dir, "STATE.md")) or "")
+        topic_branch = next((r[1].strip("`") for r in table(state, ("repo", "branch")) or []
+                             if r[0] == row["repo"] and not blank(r[1])), None)
+        if topic_branch is None:
+            self.add("STATE.md", "the Repos table has no branch for repository %s" % row["repo"])
+            return
+        own = topic_branch + "--" + task_id   # a task that ran in a worktree has its own branch until it is merged
+        branch = own if git_out(path, "rev-parse", "--verify", "--quiet", "refs/heads/" + own) else topic_branch
+        ref = "refs/heads/" + branch
+        if git_out(path, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is None:
+            self.add(where, "repository %s has no branch %s at %s" % (row["repo"], branch, path))
+            return
+        if not re.fullmatch(r"[0-9a-fA-F]{7,40}", since or "") or \
+                git_out(path, "merge-base", "--is-ancestor", since, ref) is None:
+            self.add(where, "--since %s is not a commit that %s contains" % (since, branch))
+            return
+        if not (git_out(path, "rev-list", since + ".." + ref) or "").strip():
+            self.add(where, "no commit on %s since %s" % (branch, since[:12]))
+        patterns = items(row["owns"])
+        changed = (git_out(path, "diff", "--name-only", since, ref) or "").splitlines()
+        for f in changed:
+            if not owned(f, patterns):
+                self.add(where, "changed %s, which it does not own (owns: %s)" % (f, ", ".join(patterns) or "nothing"))
+        tree = checkout_of(path, branch)
+        for line in (git_out(tree, "status", "--porcelain", "--untracked-files=all") or "").splitlines() if tree else []:
+            f = line[3:].split(" -> ")[-1].strip('"')
+            if owned(f, patterns):
+                self.add(where, "left %s uncommitted" % f)
+
     # ---- gate: verify ----
 
     def verify(self):
+        self.repos = self.state_repos()
         spec = read(os.path.join(self.dir, "spec.md"))
         wanted = spec_acs(spec) if spec is not None else []
         if spec is None:
@@ -273,6 +513,8 @@ class Topic:
             verdicts.append(v)
             if v is None:
                 self.add(vf, "%s verdict is %r; it must start with one of %s" % (ac, cell, " | ".join(VERDICTS)))
+            elif v in ("PASS", "FAIL") and blank(_ev):
+                self.add(vf, "%s is %s with no evidence; a verdict needs the command and what it showed" % (ac, v))
         if status == "PASS":
             for (ac, _r, _c, _e), v in zip(rows, verdicts):
                 if v is not None and v != "PASS":
@@ -354,36 +596,56 @@ class Topic:
             self.add(rel, "an AC has more than one row in the report")
 
 
-def problems(home, topic, gate, verifier_path=None):
+def problems(home, topic, gate, verifier_path=None, task=None, since=None, fix=False):
     """Why `gate` does not hold for the topic, one string per problem. Empty when it holds."""
     if gate not in GATES:
         raise ValueError("unknown gate: %r" % (gate,))
     t = Topic(home, topic, verifier_path)
-    t.verify()
-    if gate == "report":
-        t.report()
+    if gate == "plan":
+        t.plan()
+    elif gate == "task":
+        if not task or not since:
+            raise ValueError("the task gate needs a task id and --since <commit>")
+        t.task(task, since, fix)
+    else:
+        t.verify()
+        if gate == "report":
+            t.report()
     return t.problems
+
+
+USAGE = ("usage: check.py <home> <topic> plan | task <id> --since <commit> [--fix] | "
+         "verify|report [--verifier <path>]")
 
 
 def main(argv):
     args = list(argv)
-    verifier = None
-    if "--verifier" in args:
-        i = args.index("--verifier")
-        if i + 1 >= len(args):
-            print("usage: check.py <home> <topic> verify|report [--verifier <path>]", file=sys.stderr)
-            return 2
-        verifier = args[i + 1]
-        del args[i:i + 2]
-    if len(args) != 3 or args[2] not in GATES:
-        print("usage: check.py <home> <topic> verify|report [--verifier <path>]", file=sys.stderr)
+    opts = {}
+    for flag in ("--verifier", "--since"):
+        if flag in args:
+            i = args.index(flag)
+            if i + 1 >= len(args):
+                print(USAGE, file=sys.stderr)
+                return 2
+            opts[flag] = args[i + 1]
+            del args[i:i + 2]
+    fix = "--fix" in args
+    if fix:
+        args.remove("--fix")
+    task = None
+    if len(args) == 4 and args[2] == "task":
+        task = args.pop()
+    is_task = len(args) == 3 and args[2] == "task"
+    if len(args) != 3 or args[2] not in GATES or is_task != bool(task and "--since" in opts) \
+            or (not is_task and (fix or "--since" in opts)):
+        print(USAGE, file=sys.stderr)
         return 2
     home, topic, gate = args
     if not os.path.isdir(os.path.join(home, ".the-factory", topic)):
         print("no topic %r under %s" % (topic, os.path.join(home, ".the-factory")), file=sys.stderr)
         return 2
     try:
-        found = problems(home, topic, gate, verifier)
+        found = problems(home, topic, gate, opts.get("--verifier"), task, opts.get("--since"), fix)
     except Exception as e:  # a gate that crashes must not read as a gate that holds
         found = ["check.py: %s: %s" % (type(e).__name__, e)]
     if found:

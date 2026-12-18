@@ -6,10 +6,18 @@ Goal of these phases: the spec implemented on one local topic branch per reposit
 
 ## 1. Plan (`phase: plan`)
 
-- **Scale S**: write one row yourself: `T1`, the repository, all requirement IDs, `implementer`, `sonnet/high`, owns = the files the explorer identified, `parallel: no`.
-- **Scale M or L**: dispatch the planner (at scale L with `model: fable` and `effort: high`; at M its own default). Copy its Tasks table into `STATE.md` unchanged, then check it: every AC is covered, every task names exactly one repository, and no two `parallel: yes` tasks in the same repository own the same file. If the check fails, send it back once with the specific defect.
+- **Scale S**: write one row yourself: `T1`, the repository, all requirement IDs, `implementer`, `sonnet/high`, owns = the files the explorer identified and the test paths that go with them (the task gate rejects a change outside `owns`), `parallel: no`.
+- **Scale M or L**: dispatch the planner (at scale L with `model: fable` and `effort: high`; at M its own default). Copy its Tasks table into `STATE.md` unchanged.
 - `SPEC-GAP` from the planner: set `phase: interview`, list the gaps in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>` to settle them, and stop.
 - **Re-plan** (after feedback, a spec change or a merge conflict): give the planner the current table and the cause. Merged tasks keep their IDs and stay `done`; replaced tasks become `retired`.
+
+Then, at every scale and after every re-plan, run the gate:
+
+```sh
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> plan
+```
+
+It exits 0 when every AC of the spec is covered by a task that is not retired, every task names one registered repository and the files it owns, `after` points at tasks that exist, and no two `parallel: yes` tasks of one repository may own the same file. Each printed line names one defect. Send the lines to the planner once (at scale S, fix your own row); if the gate still fails, stop and put them to the human. You do not start a task on a plan that fails it.
 
 Note the planner's `risk-review` answer in `LOG.md`.
 
@@ -30,7 +38,7 @@ Repeat until every task is `done` and merged:
    - It is the only task of the wave in its repository: it works in `<repo>` itself, on the topic branch.
    - Otherwise: `git -C <repo> worktree add H/.the-factory/<topic>/wt/<id> -b <topic branch>--<id> <topic branch>`, and it works there.
 3. Dispatch the wave in one message, as `reference/dispatch.md` describes.
-4. Handle each return (`dispatch.md`, Returns).
+4. Handle each return (`dispatch.md`, Returns). A task is `done` only when the task gate there exits 0, and only a `done` task is merged.
 5. For each task that used a worktree, in task-ID order: `git -C <repo> merge --no-ff <topic branch>--<id>`, then `git -C <repo> worktree remove H/.the-factory/<topic>/wt/<id>` and `git -C <repo> branch -d <topic branch>--<id>`. Mark `merged: yes`. A task that worked on the topic branch directly is merged as soon as it is `done`.
 6. A merge conflict means the plan gave two tasks the same ground. Run `git -C <repo> merge --abort` and send the conflict to the planner. Do not resolve it yourself.
 
@@ -69,7 +77,7 @@ With the gate passing:
   - `TEST`: the failing check is a test a test-writer wrote, and it is the test that disagrees with the spec. It becomes a fix task for the test-writer.
   - `IMPL`: everything else. It becomes a fix task for an implementer.
   When you cannot tell, it is `IMPL`.
-- With `TEST` or `IMPL` items and `fix-round` below `max-fix-rounds`: increment `fix-round`. Group the items into fix tasks by repository and by the files they name, so that one cause is fixed once, and return to step 3 for those tasks. A fix brief is marked `Fix` and carries, per item, the AC text, the verifier's command, expected against actual, and the location, and nothing else from the verifier. An AC that also failed in the previous round gets the next model tier up and the path of the previous fix's work file. After the fixes merge, go to step 5 for a full verification with a fresh verifier. Do not simplify again.
+- With `TEST` or `IMPL` items and `fix-round` below `max-fix-rounds`: increment `fix-round`. Group the items into fix tasks by repository and by the files they name, so that one cause is fixed once. A fix task is a row in the Tasks table like any other, with a new ID and the files its items name as `owns`. Return to step 3 for those tasks; their task gate runs with `--fix`. A fix brief is marked `Fix` and carries, per item, the AC text, the verifier's command, expected against actual, and the location, and nothing else from the verifier. An AC that also failed in the previous round gets the next model tier up and the path of the previous fix's work file. After the fixes merge, go to step 5 for a full verification with a fresh verifier. Do not simplify again.
 - `fix-round` has reached the limit: stop fixing. Set `phase: report`; the failures go to the human as they are.
 - `UNVERIFIED` items never trigger a fix round and never disappear. They go to the report.
 

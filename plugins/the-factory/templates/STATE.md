@@ -27,5 +27,5 @@ scale:  S | M | L
 status: todo | running | done | blocked | retired
 panes:  rex panes this topic opened and has not closed yet, as <pane-id>=<agent-name>, comma-separated.
 A parallel task runs in the worktree .the-factory/<topic>/wt/<id> on branch <topic branch>--<id>.
-Keep this file to one screen: when the table grows, move `done` + merged rows to LOG.md.
+Keep this file to one screen: when the table grows, move `done` + merged rows to LOG.md as they are, one table row per line, so that the plan gate still counts what they cover.
 -->

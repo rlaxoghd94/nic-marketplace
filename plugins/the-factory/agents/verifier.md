@@ -28,7 +28,7 @@ You start with the spec, the project profile, and a diff for each repository the
 - `FAIL`: you ran something and saw otherwise. Give the exact command, expected, actual, and `path:line`. The command is what the fixer will run to reproduce it.
 - `UNVERIFIED`: you could not run a meaningful check. Say what blocked you and what a human would have to do to check it.
 
-Reading code and finding it plausible is `UNVERIFIED`, not `PASS`. When in doubt between two verdicts, choose the less favourable one.
+Reading code and finding it plausible is `UNVERIFIED`, not `PASS`. A `PASS` or `FAIL` row with an empty evidence cell fails the orchestrator's gate. When in doubt between two verdicts, choose the less favourable one.
 
 ## Budget
 
