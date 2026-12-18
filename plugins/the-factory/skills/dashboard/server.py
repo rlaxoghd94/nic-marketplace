@@ -26,6 +26,8 @@ except Exception:  # a copy of the dashboard without the plugin's scripts still 
 SKIP_DIRS = {"wiki", "work"}
 TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 LOG_LIMIT = 50
+TEXT_LIMIT = 4000               # a brief or a root cause longer than this is cut; the file has the rest
+RESULT_LINES = 30
 PANE_QUIET_S = 10 * 60          # a pane whose screen has not changed for this long is shown as quiet
 ACTIVE_PHASES = {"plan", "build", "simplify", "verify", "report"}  # phases where the orchestrator should be moving
 CONTENT_TYPES = {
@@ -210,6 +212,83 @@ def started_at(task_id, log):
         if pat.search(e["event"]):
             return e["time"]
     return None
+
+
+def clip(text, limit=TEXT_LIMIT):
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + " …"
+
+
+def parse_briefs(text, ids):
+    """A planner work file -> {task id: brief text}. A brief is the body of a `### <task id>` heading, wherever
+    it stands and whatever language the file is in; `### T1 <-> T2` is a contract and is not taken."""
+    wanted = {i.lower(): i for i in ids if i}
+    out, cur = {}, None
+    for line in strip_comments(text).splitlines():
+        m = re.match(r"^#{2,3}\s+(.*?)\s*$", line)
+        if m:
+            cur = wanted.get(m.group(1).lower()) if line.startswith("###") else None
+            if cur:
+                out[cur] = []
+        elif cur:
+            out[cur].append(line)
+    return {k: clip("\n".join(v)) for k, v in out.items() if "\n".join(v).strip()}
+
+
+def brief_goal(text):
+    """The `Goal:` line of a brief, or None when it has none."""
+    for line in text.splitlines():
+        m = re.match(r"^\s*(?:[-*]\s+)?\**(?:goal|목표)\**\s*[:：]\**\s*(.+)$", line, re.I)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
+def first_line(text):
+    return next((l.strip() for l in text.splitlines() if l.strip()), None)
+
+
+def parse_spec(text):
+    """spec.md -> ordered {requirement id: {"title", "acs": {AC id: text}}}. An AC's text stops before its verify method."""
+    reqs = {}
+    for line in strip_comments(text).splitlines():
+        m = re.match(r"^###\s+(R\d+)\b[\s:.\-—]*(.*?)\s*$", line)
+        if m:
+            reqs.setdefault(m.group(1), {"title": none_if_blank(m.group(2)), "acs": {}})
+            continue
+        m = re.match(r"^\s*[-*]\s+\**((R\d+)-AC\d+)\**\s*[:：]\s*(.*)$", line)
+        if m:
+            body = re.split(r"\s+[—–-]+\s+(?:verify|검증)\b", m.group(3), maxsplit=1)[0].strip()
+            reqs.setdefault(m.group(2), {"title": None, "acs": {}})["acs"][m.group(1)] = body
+    return reqs
+
+
+def task_requirements(cell, spec):
+    """A task's `reqs` cell -> [{"id", "title", "acs": [{"id", "text"}]}], in the order the cell names them.
+    `R1` stands for every AC of R1; `R1-AC2` for that one. An ID the spec does not have is kept, without text."""
+    out = {}
+    for item in re.split(r"[,\s]+", cell or ""):
+        m = re.fullmatch(r"(R\d+)(?:-AC\d+)?", item)
+        if not m:
+            continue
+        req = spec.get(m.group(1), {"title": None, "acs": {}})
+        entry = out.setdefault(m.group(1), {"id": m.group(1), "title": req["title"], "acs": []})
+        acs = list(req["acs"]) if item == m.group(1) else [item]
+        for ac in acs:
+            if all(a["id"] != ac for a in entry["acs"]):
+                entry["acs"].append({"id": ac, "text": req["acs"].get(ac)})
+    return list(out.values())
+
+
+def parse_result(text):
+    """A task's work file -> what it reports: STATUS, the per-AC lines and, for a fix task, the root cause."""
+    m = re.search(r"^STATUS:\s*(.+?)\s*$", text, re.M)
+    sec = sections(strip_comments(text))
+    per_ac = [l.strip() for l in sec.get("per ac", []) if l.strip()][:RESULT_LINES]
+    cause = paragraph(sec.get("root cause", []))
+    if cause and cause.startswith("<") and cause.endswith(">"):
+        cause = None
+    return {"status": m.group(1) if m else None, "per_ac": per_ac, "root_cause": clip(cause) if cause else None}
 
 
 def split_dash(item):
@@ -416,6 +495,61 @@ def resolve_pane(pid, name, blocks):
     return {"id": pid, "name": name, "state": "gone"}, None
 
 
+def work_file(tdir, rel):
+    """Text of a file under <topic>/work/, or None. `rel` comes from STATE.md, so a path that leaves work/ is not read."""
+    if not rel:
+        return None
+    work = os.path.realpath(os.path.join(tdir, "work"))
+    path = os.path.realpath(os.path.join(tdir, rel))
+    if os.path.commonpath([work, path]) != work or not os.path.isfile(path):
+        return None
+    try:
+        return read(path)
+    except OSError:
+        return None
+
+
+def planner_briefs(tdir, ids):
+    """Briefs from every planner work file of the topic; a newer file wins for an ID both have."""
+    try:
+        files = sorted((e.path for e in os.scandir(os.path.join(tdir, "work"))
+                        if e.name.endswith("-planner.md") and e.is_file()), key=os.path.getmtime)
+    except OSError:
+        return {}
+    out = {}
+    for path in files:
+        try:
+            out.update(parse_briefs(read(path), ids))
+        except OSError:
+            pass
+    return out
+
+
+def describe_tasks(tdir, tasks):
+    """Say what each task is, from what the run already wrote: the planner's brief, else the brief file a pane
+    agent was started with, and the spec's text for the requirements the task covers. Reads only."""
+    try:
+        spec = parse_spec(read(os.path.join(tdir, "spec.md")))
+    except OSError:
+        spec = {}
+    briefs = planner_briefs(tdir, [t["id"] for t in tasks])
+    for t in tasks:
+        tid, own = t["id"], f"work/{t['id']}-{t['agent']}" if t["id"] and t["agent"] else None
+        brief, source = briefs.get(tid), "planner"
+        if not brief and own:
+            text = work_file(tdir, own + ".brief.md")
+            brief, source = (clip(text), "brief file") if text and text.strip() else (None, None)
+        reqs = task_requirements(t["reqs"], spec)
+        titles = "; ".join(f"{r['id']} {r['title']}" for r in reqs if r["title"])
+        summary = brief_goal(brief) if brief else None
+        if not summary and brief and source == "planner":
+            summary = first_line(brief)
+        result = work_file(tdir, t["work"] or (own + ".md" if own else None)) if t["status"] != "todo" else None
+        t.update(summary=summary or titles or None, brief=brief, brief_source=source if brief else None,
+                 requirements=reqs, result=parse_result(result) if result else None)
+    return tasks
+
+
 def verify_progress(tdir):
     """How far the newest verifier work file has got, or None when there is none or it cannot be read."""
     if factory_check is None:
@@ -499,6 +633,7 @@ def build_topic(factory, name, project, blocks, rex, now=None):
             if t["id"] and p["name"] and (p["name"] == t["id"] or p["name"].startswith(t["id"] + "-")):
                 t["pane"] = {"id": p["id"], "name": p["name"], "state": p["state"]}
         tasks.append(t)
+    describe_tasks(tdir, tasks)
     attempts = []
     for n, path in attempt_files(tdir):
         try:

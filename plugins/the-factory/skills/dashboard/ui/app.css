@@ -191,6 +191,28 @@ details[open] .chev{transform:rotate(90deg)}
 .t.fit th.grow,.t.fit td.grow{width:100%;white-space:normal;overflow-wrap:anywhere}
 .t.fit th.grow > span{display:block;min-width:96px} /* a cell ignores min-width, its content does not */
 
+/* What a task is: a line under its row that opens into the brief, requirements, scope and result. */
+.t tbody tr.has-about > th,.t tbody tr.has-about > td{border-bottom:0;padding-bottom:4px}
+.t.fit tr.task-about > td{padding:0;white-space:normal}
+.task-about details{border:0}
+.task-about summary{padding:4px 16px 10px;min-height:32px;gap:8px;flex-wrap:nowrap;align-items:flex-start;color:var(--sub);font-size:13px;line-height:1.5}
+.task-about summary .chev{flex:none;margin-top:3px}
+.task-about details[open] > summary{color:var(--text)}
+.task-line{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.task-about details[open] .task-line{display:block}
+.task-detail{margin:0 16px 14px 40px;padding:12px 14px;border-radius:8px;background:var(--inset);display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px 28px;font-size:13px;line-height:1.5}
+.td-sec{min-width:0}
+.td-sec h4{margin:0 0 6px;font-size:11px;font-weight:600;color:var(--sub);text-transform:uppercase;letter-spacing:.04em;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+.td-sec h4 .desc{font-size:11px;text-transform:none;letter-spacing:0;font-weight:400}
+.td-pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.td-req + .td-req{margin-top:8px}
+.td-req ul,.td-lines{margin:4px 0 0;padding-left:18px}
+.td-req li,.td-lines li{overflow-wrap:anywhere}
+.td-facts{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:4px 12px}
+.td-facts dt{color:var(--sub)}
+.td-facts dd{margin:0;overflow-wrap:anywhere;font-size:12px}
+@media (max-width:720px){.task-detail{margin-left:16px}}
+
 /* Side cards */
 .log{display:flex;flex-direction:column;gap:8px;line-height:1.45}
 .log span:first-child{color:var(--sub)}

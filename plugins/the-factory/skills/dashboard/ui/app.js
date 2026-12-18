@@ -216,17 +216,48 @@ function paneCell(t) {
   if (!rexOn() || t.pane.state === 'gone') return `<td class="sub mono">${esc(t.pane.name || shortId(t.pane.id))}${t.pane.state === 'gone' ? ' (gone)' : ''}</td>`;
   return `<td class="pane-cell"><button type="button" class="linkbtn" data-act="focus" data-id="${esc(t.pane.id)}" data-name="${esc(t.pane.name)}" data-k="tp-${esc(t.id)}" aria-label="Jump to pane ${esc(t.pane.name)}">${esc(t.pane.name || shortId(t.pane.id))}</button></td>`;
 }
+// What a task is: one line under its row, and the brief, requirements, files and result when opened.
+function taskAbout(topic, t) {
+  const reqs = t.requirements || [];
+  const line = t.summary || (t.reqs ? `Covers ${t.reqs}` : '');
+  const parts = [];
+  if (t.brief) {
+    parts.push(`<div class="td-sec"><h4>Brief <span class="desc">${t.brief_source === 'planner' ? 'from the planner' : 'as given to the agent'}</span></h4>
+      <div class="td-pre">${esc(t.brief)}</div></div>`);
+  }
+  if (reqs.length) {
+    parts.push(`<div class="td-sec"><h4>Requirements</h4>${reqs.map((r) => `<div class="td-req">
+      <div><span class="mono">${esc(r.id)}</span>${r.title ? ` ${esc(r.title)}` : ''}</div>
+      ${r.acs.length ? `<ul>${r.acs.map((a) => `<li><span class="mono sub">${esc(a.id)}</span>${a.text ? ` ${esc(a.text)}` : ''}</li>`).join('')}</ul>` : ''}</div>`).join('')}</div>`);
+  }
+  const facts = [['Owns', t.owns], ['After', t.after], ['Repository', t.repo]].filter(([, v]) => v);
+  if (facts.length) {
+    parts.push(`<div class="td-sec"><h4>Scope</h4><dl class="td-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd class="mono">${esc(v)}</dd>`).join('')}</dl></div>`);
+  }
+  const res = t.result;
+  if (res && (res.status || res.per_ac.length || res.root_cause)) {
+    parts.push(`<div class="td-sec"><h4>Result <span class="desc">${res.status ? `work file says ${esc(res.status)}` : 'work file has no STATUS yet'}</span></h4>
+      ${res.root_cause ? `<div class="td-pre">Root cause: ${esc(res.root_cause)}</div>` : ''}
+      ${res.per_ac.length ? `<ul class="td-lines">${res.per_ac.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}</div>`);
+  }
+  if (!line && !parts.length) return '';
+  const k = `${topic.name}/task-${t.id}`;
+  const isOpen = openDetails.has(k) ? openDetails.get(k) : false;
+  return `<tr class="task-about"><td colspan="7"><details data-k="${esc(k)}"${isOpen ? ' open' : ''}>
+    <summary>${ICON.chev}<span class="task-line">${esc(line || 'Details')}</span></summary>
+    <div class="task-detail">${parts.join('') || '<p class="desc">Nothing more is written down for this task.</p>'}</div></details></td></tr>`;
+}
 function taskTable(topic) {
   const tasks = topic.tasks || [];
   if (!tasks.length) return '<p class="desc">No tasks yet. The planner writes the task table in the plan phase.</p>';
-  const rows = tasks.map((t) => `<tr>
+  const rows = tasks.map((t) => { const about = taskAbout(topic, t); return `<tr${about ? ' class="has-about"' : ''}>
     <th scope="row" class="mono">${esc(t.id)}</th>
     <td>${dash(t.agent)}</td>
     <td class="mono">${t.model || t.effort ? `${dash(t.model)} / ${dash(t.effort)}` : '–'}</td>
     <td>${taskStatus(t)}</td>
     <td class="mono sub grow">${workDir(topic, t)}</td>
     <td>${t.status === 'running' && t.started_at ? `<span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : '–'}</td>
-    ${paneCell(t)}</tr>`).join('');
+    ${paneCell(t)}</tr>${about}`; }).join('');
   return `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Tasks, scrolls sideways"><table class="t fit" style="min-width:680px">
     <thead><tr><th scope="col">Task</th><th scope="col">Agent</th><th scope="col">Model / effort</th>
     <th scope="col">Status</th><th scope="col" class="grow"><span>Working dir · branch</span></th><th scope="col">Elapsed</th><th scope="col">Pane</th></tr></thead>
