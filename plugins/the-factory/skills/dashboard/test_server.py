@@ -150,6 +150,96 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(server.classify_capture(""), ("working", None, None))
 
 
+class TaskDetailTests(unittest.TestCase):
+    """What a task is, read from the planner's briefs, the spec and the task's work file."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(self.tmp, ".the-factory"))
+        self.tdir = os.path.join(self.tmp, ".the-factory", "search-facets")
+
+    def tasks(self):
+        st, _ = server.parse_state(server.read(os.path.join(self.tdir, "STATE.md")))
+        return {t["id"]: t for t in server.describe_tasks(self.tdir, st["tasks"])}
+
+    def test_summary_is_the_goal_of_the_planners_brief(self):
+        t1 = self.tasks()["t1"]
+        self.assertEqual(t1["summary"], "Add per-brand, per-price-band and per-rating counts to the search response.")
+        self.assertEqual(t1["brief_source"], "planner")
+        self.assertIn("Out of scope: the index rebuild (t2) and caching (t6).", t1["brief"])
+        self.assertNotIn("### t2", t1["brief"])
+
+    def test_brief_without_a_goal_line_is_summarised_by_its_first_line(self):
+        self.assertEqual(self.tasks()["t5"]["summary"],
+                         "Write tests for the panel and the chips from the spec, not from the components.")
+
+    def test_a_contract_heading_is_not_a_brief(self):
+        briefs = server.parse_briefs("## Contracts\n### t3 <-> t4\nshared hook\n## Briefs\n### T3\nGoal: panel\n", ["t3", "t4"])
+        self.assertEqual(briefs, {"t3": "Goal: panel"})
+
+    def test_task_without_a_brief_is_summarised_by_its_requirement(self):
+        t6 = self.tasks()["t6"]
+        self.assertIsNone(t6["brief"])
+        self.assertEqual(t6["summary"], "R2 Facet index")
+
+    def test_requirements_carry_the_acs_the_task_covers_without_the_verify_method(self):
+        t3 = self.tasks()["t3"]
+        self.assertEqual(t3["requirements"], [{"id": "R3", "title": "Facet panel in the web search page", "acs": [
+            {"id": "R3-AC1", "text": "choosing a facet updates the result list and the URL"},
+            {"id": "R3-AC2", "text": "the panel is usable with the keyboard alone"}]}])
+        spec = server.parse_spec("### R1 Title\n- R1-AC1: a\n- R1-AC2: b — verify: `x` -> y\n")
+        whole = server.task_requirements("R1, R9-AC1", spec)
+        self.assertEqual([a["id"] for a in whole[0]["acs"]], ["R1-AC1", "R1-AC2"])
+        self.assertEqual(whole[1], {"id": "R9", "title": None, "acs": [{"id": "R9-AC1", "text": None}]})
+
+    def test_korean_spec_and_brief(self):
+        spec = server.parse_spec("### R1 검색 필터\n- R1-AC1: 브랜드별 개수를 돌려준다 — 검증 (api): `pnpm test` -> 통과\n")
+        self.assertEqual(spec["R1"], {"title": "검색 필터", "acs": {"R1-AC1": "브랜드별 개수를 돌려준다"}})
+        self.assertEqual(server.brief_goal("목표: 필터 패널 구현\n범위 밖: 칩"), "필터 패널 구현")
+
+    def test_result_comes_from_the_work_file_of_a_started_task(self):
+        tasks = self.tasks()
+        self.assertEqual(tasks["t1"]["result"], {"status": "DONE", "root_cause": None, "per_ac": [
+            "R1-AC1: done — api/src/search/facets.ts:41", "R1-AC2: done — api/src/search/facets.ts:58"]})
+        self.assertIsNone(tasks["t3"]["result"])  # running, nothing written yet
+        self.assertIsNone(tasks["t6"]["result"])  # todo
+
+    def test_fix_task_is_described_by_its_brief_file_and_root_cause(self):
+        with open(os.path.join(self.tdir, "STATE.md")) as f:
+            state = f.read()
+        row = "| t7 | api | R2-AC2 | implementer | sonnet / high | api/src/search/cache.ts | - | no | done | yes | - |\n"
+        with open(os.path.join(self.tdir, "STATE.md"), "w") as f:
+            f.write(state.replace("| t6 | api ", row + "| t6 | api ", 1))
+        with open(os.path.join(self.tdir, "work", "t7-implementer.brief.md"), "w") as f:
+            f.write("Topic: search-facets    Task: t7    Language: en\nGoal: Fix the cache key so two queries do not share counts.\n")
+        with open(os.path.join(self.tdir, "work", "t7-implementer.md"), "w") as f:
+            f.write("STATUS: DONE\n## Root cause\napi/src/search/cache.ts:12 — key left out the query\n## Commands run\n")
+        t7 = self.tasks()["t7"]
+        self.assertEqual((t7["brief_source"], t7["summary"]),
+                         ("brief file", "Fix the cache key so two queries do not share counts."))
+        self.assertEqual(t7["result"]["root_cause"], "api/src/search/cache.ts:12 — key left out the query")
+
+    def test_work_path_that_leaves_the_work_directory_is_not_read(self):
+        with open(os.path.join(self.tdir, "secret.md"), "w") as f:
+            f.write("STATUS: DONE\n")
+        self.assertIsNone(server.work_file(self.tdir, "../search-facets/secret.md"))
+        self.assertIsNone(server.work_file(self.tdir, os.path.join(self.tdir, "secret.md")))
+        self.assertIsNotNone(server.work_file(self.tdir, "work/t1-implementer.md"))
+
+    def test_long_brief_is_cut(self):
+        briefs = server.parse_briefs("### t1\n" + "x" * 9000, ["t1"])
+        self.assertLessEqual(len(briefs["t1"]), server.TEXT_LIMIT + 2)
+
+    def test_topic_without_spec_or_work_still_lists_its_tasks(self):
+        tdir = os.path.join(self.tmp, ".the-factory", "checkout-retry")
+        st, _ = server.parse_state(server.read(os.path.join(tdir, "STATE.md")))
+        t1 = server.describe_tasks(tdir, st["tasks"])[0]
+        self.assertEqual((t1["summary"], t1["brief"], t1["result"]), (None, None, None))
+        self.assertEqual(t1["requirements"][0], {"id": "R1", "title": None, "acs": [
+            {"id": "R1-AC1", "text": None}, {"id": "R1-AC2", "text": None}, {"id": "R1-AC3", "text": None}]})
+
+
 class HttpTests(unittest.TestCase):
     home = HOME
 
@@ -190,6 +280,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(t3["started_at"], "2026-12-14T13:46:00Z")
         self.assertEqual(t3["pane"]["state"], "working")
         self.assertIsNone(next(t for t in sf["tasks"] if t["id"] == "t6")["pane"])
+        self.assertEqual(t3["summary"], "Build the facet panel on the search page and keep the URL in step with the chosen facets.")
         self.assertEqual(sf["log"][0]["event"], "t5 started in pane t5-test-writer")
 
     def test_state_without_rex(self):
