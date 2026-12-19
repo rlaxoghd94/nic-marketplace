@@ -4,7 +4,6 @@
 'use strict';
 
 const MOCK = new URLSearchParams(location.search).has('mock');
-const PHASES = ['spec', 'interview', 'plan', 'build', 'simplify', 'verify', 'report', 'awaiting-human', 'approved', 'shipped'];
 
 let S = null;              // last /api/state
 let mockOffset = 0;        // mock mode: shift "now" so elapsed times match the sample story
@@ -97,7 +96,6 @@ function defaultTopic() {
   const w = (S.waiting || []).find((x) => findTopic(x.topic));
   return w ? w.topic : S.topics[0].name;
 }
-const isWaiting = (name) => (S.waiting || []).some((w) => w.topic === name);
 const rexOn = () => !!(S && S.rex && S.rex.available);
 
 // ---------- icons ----------
@@ -122,67 +120,184 @@ function toggleTheme() {
 }
 
 // ---------- pieces ----------
+// The six steps a person follows. STATE.md has ten phases; `stage` (from the server) folds them into these.
+const STAGES = ['spec', 'plan', 'build', 'verify', 'report', 'ship'];
+const STAGE_NOTE = {
+  spec: 'The spec is being written', interview: 'The spec interview is open', plan: 'The planner is splitting the spec into tasks',
+  build: 'Tasks are being built', simplify: 'The simplifier is reducing the merged change', verify: 'The verifier is running every acceptance criterion',
+  report: 'The report is being written', 'awaiting-human': 'The report is ready for your decision',
+  approved: 'Approved, waiting to be shipped', shipped: 'Shipped',
+};
+const waitingOf = (t) => (t && t.waiting) || (S.waiting || []).filter((w) => w.topic === t.name);
+const taskName = (t) => t.title || t.summary || (t.reqs ? `Covers ${t.reqs}` : t.id || 'Task');
+const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
+
+// One bar for a topic's tasks: done, running and blocked shares of the plan.
+function taskBar(p, cls = '') {
+  if (!p || !p.total) return '';
+  const seg = (n, c) => (n ? `<i class="${c}" style="flex-grow:${n}"></i>` : '');
+  return `<span class="bar-seg ${cls}" role="img" aria-label="${p.done} of ${p.total} tasks done">${seg(p.done, 'g')}${seg(p.running, 'b')}${seg(p.blocked, 'r')}${seg(p.total - p.done - p.running - p.blocked, '')}</span>`;
+}
+function progressText(t) {
+  const p = t.progress;
+  if (p && p.total && ['build', 'verify', 'report', 'ship'].includes(t.stage)) return `${p.done}/${p.total} tasks`;
+  return '';
+}
+
 function sidebar(current) {
   const topics = S.topics || [];
   const repos = (S.repos || []).length;
   const links = topics.map((t) => {
     const cur = t.name === current;
-    let meta;
-    if (isWaiting(t.name) && !cur) meta = '<span class="needs"><span class="dot s" style="background:var(--peach)"></span>needs you</span>';
-    else {
-      const showN = ['plan', 'build', 'simplify', 'verify', 'report', 'awaiting-human'].includes(t.phase) && t.attempt != null;
-      meta = `<span class="meta">${dash(t.phase)}${showN ? ` · #${esc(t.attempt)}` : ''}</span>`;
-    }
-    return `<a class="topic${t.phase === 'shipped' ? ' done' : ''}" href="${topicHref(t.name)}" data-k="nav-${esc(t.name)}"${cur ? ' aria-current="page"' : ''}><span class="wrap">${esc(t.name)}</span>${meta}</a>`;
+    const wait = waitingOf(t).length;
+    const where = [t.stage || t.phase, progressText(t)].filter(Boolean).map(esc).join(' · ');
+    return `<a class="topic${t.phase === 'shipped' ? ' done' : ''}" href="${topicHref(t.name)}" data-k="nav-${esc(t.name)}"${cur ? ' aria-current="page"' : ''}>
+      <span class="tp-top"><span class="tp-name">${esc(t.name)}</span>${wait ? '<span class="needs"><span class="dot s" style="background:var(--peach)"></span>needs you</span>' : ''}</span>
+      ${t.goal_line ? `<span class="tp-goal">${esc(t.goal_line)}</span>` : ''}
+      <span class="tp-prog">${progressText(t) ? taskBar(t.progress) : ''}<span class="meta">${where || '–'}</span></span></a>`;
   }).join('');
   return `<nav class="side" aria-label="Factory home and topics">
     <div class="brand">${ICON.logo}<span>the-factory</span></div>
-    <div class="group"><div class="label">Home</div>
-      <div class="mono wrap">${S.home ? esc(S.home).replace(/\//g, '/<wbr>') : '–'}${S.mode ? ` (${esc(S.mode)})` : ''}</div>
-      <div class="desc">${repos} repo${repos === 1 ? '' : 's'} · panes: ${dash(S.panes_mode)} · ${rexOn() ? 'rex' : 'no rex'}</div>
-    </div>
     <div class="topics"><div class="label">Topics</div>${links || '<div class="desc">No topics yet.</div>'}</div>
-    <div class="side-foot desc"><div>Read-only. Decisions are typed by you in the orchestrator session.</div>${MOCK ? '<div>Mock data (?mock=1)</div>' : ''}</div>
+    <div class="side-foot desc">
+      <div class="mono wrap">${S.home ? esc(S.home).replace(/\//g, '/<wbr>') : '–'}${S.mode ? ` (${esc(S.mode)})` : ''}</div>
+      <div>${repos} repo${repos === 1 ? '' : 's'} · panes: ${dash(S.panes_mode)} · ${rexOn() ? 'rex' : 'no rex'}</div>
+      <div>Read-only. Decisions are typed by you in the orchestrator session.</div>${MOCK ? '<div>Mock data (?mock=1)</div>' : ''}</div>
   </nav>`;
 }
 
-function stepper(phase) {
-  const i = PHASES.indexOf(phase);
-  return `<ol class="stepper" aria-label="Pipeline phase">${PHASES.map((p, j) =>
-    `<li class="${i >= 0 && j < i ? 'past' : ''}"${j === i ? ' aria-current="step"' : ''}><span>${p}</span></li>`).join('')}</ol>`;
+// 1. Is anything waiting on me, and what do I do about it?
+function needCard(topic) {
+  const items = waitingOf(topic);
+  const others = [...new Set((S.waiting || []).map((w) => w.topic).filter((n) => n !== topic.name))];
+  const elsewhere = others.length ? `<span class="desc">Also waiting: ${others.map((n) => `<a href="${topicHref(n)}">${esc(n)}</a>`).join(', ')}</span>` : '';
+  if (!items.length) {
+    return `<section class="calm" aria-label="Waiting on you"><span class="dot" style="background:var(--green)"></span><span>Nothing here is waiting on you</span>${elsewhere}</section>`;
+  }
+  const rows = items.map((w, i) => {
+    const btn = [];
+    if (w.kind === 'decision') {
+      btn.push(`<a class="btn primary" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Open report</a>`,
+        `<button type="button" class="btn" data-act="approve" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-ap">Approve</button>`,
+        `<button type="button" class="btn" data-act="feedback" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-fb">Give feedback</button>`);
+    }
+    if (w.pane_id && rexOn()) btn.push(`<button type="button" class="btn primary" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>`);
+    if (w.kind === 'spec') btn.push(`<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="w${i}-spec">Go to the spec session</button>`);
+    const since = w.kind === 'stalled' && w.since ? ` for <span data-started="${esc(w.since)}">${elapsed(w.since)}</span>` : '';
+    const title = String(w.title || w.kind).replace(new RegExp(`^${topic.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:\\s*`), '');
+    return `<div class="need-row"><div class="need-text">
+        <div class="need-title">${esc(/^[a-z]+\s/.test(title) ? title.charAt(0).toUpperCase() + title.slice(1) : title)}${since}</div>
+        ${w.detail ? `<div class="wrap${w.pane_id ? ' mono' : ''}">${esc(w.detail)}</div>` : ''}
+        ${w.check_failed ? `<div class="field-err">The report check failed (${esc(w.check_failed)}). Open the report before you decide.</div>` : ''}
+        ${w.action ? `<div class="need-do wrap">${esc(w.action)}</div>` : ''}
+        ${w.command ? `<div class="copyline cmd"><code>${esc(w.command)}</code><button type="button" class="btn small" data-act="copy-cmd" data-cmd="${esc(w.command)}" data-k="w${i}-cmd">Copy</button></div>` : ''}
+      </div>${btn.length ? `<div class="actions">${btn.join('')}</div>` : ''}</div>`;
+  }).join('');
+  return `<section class="card need" aria-labelledby="need-h">
+    <div class="need-h"><h2 id="need-h"><span class="dot" style="background:var(--peach)"></span>Waiting on you${items.length > 1 ? ` · ${items.length}` : ''}</h2>${elsewhere}</div>${rows}</section>`;
 }
 
-function waitingCard() {
-  const items = S.waiting || [];
-  const rows = items.map((w, i) => {
-    let actions = '';
-    if (w.kind === 'decision') {
-      actions = `<div class="actions">
-        <a class="btn primary" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Open report</a>
-        <button type="button" class="btn" data-act="feedback" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-fb">Give feedback</button>
-        <button type="button" class="btn" data-act="approve" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-ap">Approve</button></div>`;
-    } else if (w.kind === 'permission') {
-      actions = rexOn() && w.pane_id ? `<button type="button" class="btn" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>` : '';
-    } else if (w.kind === 'spec') {
-      actions = `<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="w${i}-spec">Answer in spec session</button>`;
-    } else if (w.kind === 'stalled') {
-      // A quiet pane is looked at in place; a topic with no progress is resumed with the run command.
-      actions = w.pane_id
-        ? (rexOn() ? `<button type="button" class="btn" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>` : '')
-        : `<button type="button" class="btn" data-act="copy-cmd" data-cmd="${esc(w.command)}" data-k="w${i}-cmd">Copy resume command</button>`;
-    }
-    const since = w.kind === 'stalled' && w.since ? ` · for <span data-started="${esc(w.since)}">${elapsed(w.since)}</span>` : '';
-    const title = w.title && w.title.startsWith(w.topic) ? w.title : `${w.topic} · ${w.title || w.kind}`;
-    return `<div class="row"><div class="row-text"><div class="row-title">${esc(title)}${since}</div>
-      ${w.detail ? `<div class="${w.kind === 'permission' || w.pane_id ? 'mono desc' : 'desc'} wrap">${esc(w.detail)}</div>` : ''}
-      ${w.command ? `<div class="mono desc">${esc(w.command)}</div>` : ''}
-      ${w.check_failed ? `<div class="field-err">Report check failed (${esc(w.check_failed)}). Open the report before you decide.</div>` : ''}</div>${actions}</div>`;
+// 2. What does this topic make?
+function goalCard(topic) {
+  const out = topic.non_goals || [];
+  const k = `${topic.name}/nongoals`;
+  return `<section class="card pad goal" aria-labelledby="goal-h"><h2 id="goal-h">What this makes</h2>
+    ${topic.goal ? `<p class="lead wrap">${md(topic.goal)}</p>` : '<p class="desc">The spec has no goal yet.</p>'}
+    ${out.length ? `<details class="fold" data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span>Not part of it · ${out.length}</span></summary>
+      <ul class="list">${out.map((x) => `<li class="wrap">${md(x)}</li>`).join('')}</ul></details>` : ''}</section>`;
+}
+
+// 3. Where is it in the whole flow?
+function whereCard(topic) {
+  const i = STAGES.indexOf(topic.stage);
+  const finished = topic.phase === 'shipped';
+  const steps = STAGES.map((s, j) => {
+    const cls = finished || (i >= 0 && j < i) ? 'past' : j === i ? 'now' : '';
+    return `<li class="${cls}"${j === i && !finished ? ' aria-current="step"' : ''}><span class="fl-dot"></span><span class="fl-name">${s}</span></li>`;
   }).join('');
-  return `<section class="card${items.length ? ' attn' : ''}" aria-labelledby="inbox-h">
-    <div class="card-h"><h2 id="inbox-h"><span class="dot" style="background:${items.length ? 'var(--peach)' : 'var(--green)'}"></span>Waiting on you · ${items.length}</h2>
-      <span class="desc">all topics · STATE.md, attempts/, rex capture</span></div>
-    ${rows || '<p class="empty desc">Nothing is waiting on you.</p>'}
-  </section>`;
+  const p = topic.progress || {};
+  const left = [p.running ? `${p.running} running` : null, p.blocked ? `${p.blocked} blocked` : null, p.todo ? `${p.todo} to go` : null].filter(Boolean).join(' · ');
+  const v = topic.verify && topic.verify.total ? topic.verify : null;
+  const judged = v ? v.total - v.not_reached : 0;
+  const facts = [topic.attempt != null ? `attempt ${topic.attempt}${topic.max_attempts ? ` of ${topic.max_attempts}` : ''}` : null,
+    topic.fix_round ? `fix round ${topic.fix_round}${topic.max_fix_rounds ? ` of ${topic.max_fix_rounds}` : ''}` : null].filter(Boolean).join(' · ');
+  return `<section class="card pad where" aria-labelledby="where-h"><h2 id="where-h">Where it is <span class="desc h-note">${esc(STAGE_NOTE[topic.phase] || topic.phase || 'unknown phase')}</span></h2>
+    <ol class="flow" aria-label="Steps">${steps}</ol>
+    ${p.total ? `<div class="count"><strong>${p.done} of ${p.total}</strong> tasks done${left ? ` <span class="desc">· ${esc(left)}</span>` : ''}</div>${taskBar(p, 'big')}`
+      : '<div class="desc">No tasks yet. The planner writes them in the plan step.</div>'}
+    ${v ? `<div class="count"><strong>${judged} of ${v.total}</strong> criteria judged <span class="desc">· ${v.pass} pass${v.fail ? ` · ${v.fail} fail` : ''}${v.unverified ? ` · ${v.unverified} not verified` : ''}</span></div>
+      <progress class="bar" max="${esc(v.total)}" value="${esc(judged)}" aria-label="Criteria judged">${judged} of ${v.total}</progress>` : ''}
+    ${facts ? `<div class="desc">${esc(facts)}</div>` : ''}</section>`;
+}
+
+// What a task serves: the requirements it covers, by title when the spec has one.
+function servesLine(t) {
+  const reqs = (t.requirements || []).map((r) => `<span class="req"><span class="mono">${esc(r.id)}</span>${r.title ? ` ${esc(r.title)}` : ''}</span>`);
+  return reqs.length ? reqs.join('') : (t.reqs ? `<span class="req mono">${esc(t.reqs)}</span>` : '');
+}
+const taskMeta = (t) => [t.id, t.agent, t.model || t.effort ? `${t.model || '–'}/${t.effort || '–'}` : null].filter(Boolean).map(esc).join(' · ');
+function paneLink(t) {
+  if (!t.pane) return '';
+  const name = esc(t.pane.name || shortId(t.pane.id));
+  if (!rexOn() || t.pane.state === 'gone') return ` · ${name}${t.pane.state === 'gone' ? ' (pane gone)' : ''}`;
+  return ` · <button type="button" class="linkbtn inline" data-act="focus" data-id="${esc(t.pane.id)}" data-name="${esc(t.pane.name)}" data-k="now-${esc(t.id)}" aria-label="Jump to pane ${name}">pane ${name}</button>`;
+}
+const fixTag = (t) => (t.is_fix ? `<span class="pill sev">fix${t.fix_for ? ` for ${esc(t.fix_for)}` : ''}</span> ` : '');
+
+// 4. What is being done right now, in words?
+function nowCard(topic) {
+  const running = (topic.tasks || []).filter((t) => t.status === 'running');
+  const rows = running.map((t) => {
+    const state = t.pane && t.pane.state === 'permission' ? '<span class="pill peach">waiting on you</span>'
+      : t.pane && t.pane.state === 'quiet' ? '<span class="pill peach">no new output</span>' : '';
+    return `<li class="work"><span class="dot run" aria-hidden="true"></span><div class="work-text">
+      <div class="work-title wrap">${fixTag(t)}${esc(taskName(t))} ${state}</div>
+      ${t.title && t.summary && t.summary !== t.title ? `<div class="wrap">${esc(t.summary)}</div>` : ''}
+      ${servesLine(t) ? `<div class="serves">${servesLine(t)}</div>` : ''}
+      <div class="desc meta-line">${taskMeta(t)}${t.started_at ? ` · running for <span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : ''}${paneLink(t)}</div></div></li>`;
+  });
+  if (!rows.length) {
+    // No task is running: say what the phase itself is doing, when it is doing something.
+    if (!['spec', 'plan', 'simplify', 'verify', 'report'].includes(topic.phase)) return '';
+    const helpers = (topic.panes || []).filter((p) => p.state !== 'gone').map((p) => esc(p.name || shortId(p.id))).join(', ');
+    rows.push(`<li class="work"><span class="dot run" aria-hidden="true"></span><div class="work-text">
+      <div class="work-title">${esc(STAGE_NOTE[topic.phase])}</div>${helpers ? `<div class="desc meta-line">${helpers}</div>` : ''}</div></li>`);
+  }
+  return `<section class="card pad" aria-labelledby="now-h"><h2 id="now-h">Happening now${running.length > 1 ? ` <span class="desc h-note">${running.length} tasks side by side</span>` : ''}</h2>
+    <ul class="works">${rows.join('')}</ul></section>`;
+}
+
+// 5. What is left, in which order? Tasks of one step wait for nothing in that step.
+function planCard(topic) {
+  const tasks = (topic.tasks || []).filter((t) => t.status !== 'retired');
+  if (!tasks.length) return '';
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const levels = [...new Set(tasks.map((t) => t.level || 0))].sort((a, b) => a - b);
+  const mark = { done: 'g', running: 'b', blocked: 'r' };
+  const line = (t) => {
+    const waits = (t.deps || []).map((d) => byId.get(d)).filter((d) => d && d.status !== 'done');
+    const note = t.status === 'done' ? '' : t.status === 'running' ? 'running' : t.status === 'blocked' ? 'blocked'
+      : waits.length ? `waits for ${waits.map((d) => `${esc(d.id)}${d.status === 'running' ? ' (running)' : ''}`).join(', ')}` : 'ready to start';
+    return `<li class="pl-task ${t.status === 'done' ? 'is-done' : ''}"><span class="dot ${mark[t.status] || ''}" aria-hidden="true"></span>
+      <span class="pl-name wrap">${fixTag(t)}${esc(taskName(t))}</span>
+      <span class="desc pl-meta"><span class="mono">${esc(t.id)}</span>${note ? ` · ${note}` : ''}</span></li>`;
+  };
+  const open = [], closed = [];
+  levels.forEach((lv, n) => {
+    const group = tasks.filter((t) => (t.level || 0) === lv);
+    const rest = group.filter((t) => t.status !== 'done');
+    const html = `<li class="step${rest.length ? '' : ' is-done'}"><div class="step-h"><span class="step-n">Step ${n + 1}</span>
+        <span class="desc">${group.length > 1 ? `${group.length} tasks side by side` : 'one task'}${rest.length && rest.length < group.length ? ` · ${group.length - rest.length} done` : ''}</span></div>
+      <ul class="pl-tasks">${group.map(line).join('')}</ul></li>`;
+    (rest.length ? open : closed).push(html);
+  });
+  const p = topic.progress || {};
+  const k = `${topic.name}/plan-done`;
+  const doneFold = closed.length ? `<details class="fold" data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}>
+      <summary>${ICON.chev}<span>${open.length ? `Finished steps · ${closed.length}` : `All ${p.total} tasks are done · ${closed.length} step${closed.length === 1 ? '' : 's'}`}</span></summary>
+      <ol class="steps">${closed.join('')}</ol></details>` : '';
+  return `<section class="card pad" aria-labelledby="plan-h"><h2 id="plan-h">${open.length ? 'What is left' : 'The plan'} <span class="desc h-note">${open.length ? `${p.total - p.done} of ${p.total} tasks · ${open.length} step${open.length === 1 ? '' : 's'} to go` : `${levels.length} step${levels.length === 1 ? '' : 's'}`}</span></h2>
+    ${open.length ? `<ol class="steps">${open.join('')}</ol>` : ''}${doneFold}</section>`;
 }
 
 function decisionPill(a) {
@@ -190,7 +305,60 @@ function decisionPill(a) {
   const color = d === 'approved' ? 'green' : d === 'rejected' ? 'red' : 'peach';
   return `<span class="pill ${color}"><span class="dot s" style="background:var(--${color})"></span>${esc(d || 'no decision')}</span>`;
 }
-const acText = (a) => (a.ac_total != null ? `AC ${a.ac_pass ?? '–'}/${a.ac_total}` : 'AC –');
+
+// 7. How did it turn out? The newest report in numbers, and where to start reading.
+function resultCard(topic) {
+  const atts = topic.attempts || [];
+  if (!atts.length) return '';
+  const a = atts[0];
+  const r = a.risks || {};
+  const stat = (n, label, color) => `<div class="stat${n && color ? ` ${color}` : ''}"><span class="stat-n">${n ?? '–'}</span><span class="stat-l">${label}</span></div>`;
+  const risks = [['high', 'red'], ['medium', 'peach'], ['low', ''], ['other', '']].filter(([s]) => r[s])
+    .map(([s, c]) => `<span class="pill ${c} sev">${r[s]} ${s === 'other' ? 'unrated' : s}</span>`).join(' ');
+  const look = (a.look_first || []).map((x) => `<li class="wrap"><span class="mono">${dash(x.location)}</span>${x.why ? `<br><span class="desc">${md(x.why)}</span>` : ''}</li>`).join('');
+  const older = atts.slice(1).map((x) => `<a class="chip" href="${reportHref(topic.name, x.n)}" data-k="old-${x.n}"><span class="dot s" style="background:var(--${x.decision === 'approved' ? 'green' : x.decision === 'rejected' ? 'red' : 'peach'})"></span>#${esc(x.n)} ${esc(x.decision || 'pending')}${x.ac_total != null ? ` · ${esc(x.ac_pass ?? '–')}/${esc(x.ac_total)}` : ''}</a>`).join('');
+  const stale = topic.attempt != null && a.n !== topic.attempt;
+  return `<section class="card pad" aria-labelledby="res-h"><h2 id="res-h">Result of attempt ${esc(a.n)} ${decisionPill(a)}${stale ? `<span class="desc h-note">attempt ${esc(topic.attempt)} is still being built</span>` : ''}</h2>
+    <div class="stats">${stat(a.ac_pass, 'pass', 'green')}${stat(a.ac_fail, 'fail', 'red')}${stat(a.ac_unverified, 'not verified', 'peach')}<div class="stat of"><span class="stat-l">of ${a.ac_total ?? '–'} criteria</span>${risks ? `<span class="risk-line"><span class="stat-l">Risks</span> ${risks}</span>` : '<span class="stat-l">No risks reported</span>'}</div></div>
+    ${a.summary ? `<p class="wrap">${md(a.summary)}</p>` : ''}
+    ${(a.not_verified || []).length ? `<div><h3>Not verified</h3><ul class="list">${a.not_verified.map((x) => `<li class="wrap">${md(x)}</li>`).join('')}</ul></div>` : ''}
+    ${a.feedback ? `<div><div class="desc">Your feedback</div><div class="quote">${esc(a.feedback)}</div></div>` : ''}
+    ${look ? `<div><h3>Look here first</h3><ol class="list look">${look}</ol></div>` : ''}
+    <div class="actions"><a class="btn${a.decision === 'pending' || !a.decision ? ' primary' : ''}" href="${reportHref(topic.name, a.n)}" data-k="res-open">Open the full report</a>${older}</div></section>`;
+}
+
+// 6. What happened so far, as events and not as log lines.
+const KIND = { you: ['You', 'mauve'], fix: ['Fix', 'peach'], issue: ['Problem', 'red'], result: ['Result', 'green'], report: ['Report', 'green'], note: ['', ''], progress: ['', ''] };
+function eventText(e) {
+  if (e.kind !== 'progress') return md(e.text);
+  const list = (xs) => (xs.length > 6 ? `${xs.slice(0, 6).map(esc).join(', ')} and ${xs.length - 6} more` : xs.map(esc).join(', '));
+  const parts = [];
+  if (e.started.length) parts.push(`started ${list(e.started)}`);
+  if (e.done.length) parts.push(`finished ${list(e.done)}`);
+  const merged = e.merged.filter((x) => !e.done.includes(x));
+  if (merged.length) parts.push(`merged ${list(merged)}`);
+  const s = parts.join(' · ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function timelineCard(topic) {
+  const evs = topic.timeline || [];
+  let day = null;
+  const item = (e) => {
+    const d = new Date(e.time);
+    const dayKey = isNaN(d) ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const head = dayKey && dayKey !== day ? `<li class="tl-day">${esc(dayKey)}</li>` : '';
+    day = dayKey || day;
+    const [label, color] = KIND[e.kind] || KIND.note;
+    return `${head}<li class="tl tl-${e.kind}"><span class="tl-time">${hhmm(e.time)}</span><span class="dot${color ? '' : ' s'}" style="background:var(--${color || 's1'})" aria-hidden="true"></span>
+      <div class="tl-text wrap">${label ? `<span class="tl-kind ${color}">${label}</span> ` : ''}${eventText(e)}</div></li>`;
+  };
+  const first = evs.slice(0, 14).map(item).join('');
+  const rest = evs.slice(14).map(item).join('');
+  const k = `${topic.name}/timeline-more`;
+  return `<section class="card pad" aria-labelledby="tl-h"><h2 id="tl-h">What happened <span class="desc h-note">newest first</span></h2>
+    ${evs.length ? `<ol class="timeline">${first}</ol>${rest ? `<details class="fold" data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span>Earlier · ${evs.length - 14}</span></summary><ol class="timeline">${rest}</ol></details>` : ''}`
+      : '<p class="desc">Nothing is logged yet.</p>'}</section>`;
+}
 
 function taskStatus(t) {
   if (t.pane && t.pane.state === 'permission') return '<span class="pill peach">waiting on you</span>';
@@ -219,7 +387,7 @@ function paneCell(t) {
 // What a task is: one line under its row, and the brief, requirements, files and result when opened.
 function taskAbout(topic, t) {
   const reqs = t.requirements || [];
-  const line = t.summary || (t.reqs ? `Covers ${t.reqs}` : '');
+  const line = t.title || t.summary || (t.reqs ? `Covers ${t.reqs}` : '');
   const parts = [];
   if (t.brief) {
     parts.push(`<div class="td-sec"><h4>Brief <span class="desc">${t.brief_source === 'planner' ? 'from the planner' : 'as given to the agent'}</span></h4>
@@ -235,10 +403,11 @@ function taskAbout(topic, t) {
     parts.push(`<div class="td-sec"><h4>Scope</h4><dl class="td-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd class="mono">${esc(v)}</dd>`).join('')}</dl></div>`);
   }
   const res = t.result;
-  if (res && (res.status || res.per_ac.length || res.root_cause)) {
+  if (res && (res.status || res.per_ac.length || res.root_cause || res.not_done)) {
     parts.push(`<div class="td-sec"><h4>Result <span class="desc">${res.status ? `work file says ${esc(res.status)}` : 'work file has no STATUS yet'}</span></h4>
       ${res.root_cause ? `<div class="td-pre">Root cause: ${esc(res.root_cause)}</div>` : ''}
-      ${res.per_ac.length ? `<ul class="td-lines">${res.per_ac.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}</div>`);
+      ${res.per_ac.length ? `<ul class="td-lines">${res.per_ac.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+      ${res.not_done ? `<div class="td-pre">Not done: ${esc(res.not_done)}</div>` : ''}</div>`);
   }
   if (!line && !parts.length) return '';
   const k = `${topic.name}/task-${t.id}`;
@@ -264,53 +433,7 @@ function taskTable(topic) {
     <tbody>${rows}</tbody></table></div>`;
 }
 
-function attemptsCard(topic) {
-  const atts = topic.attempts || [];
-  const cur = topic.attempt;
-  const hasCurReport = atts.some((a) => a.n === cur);
-  const trail = atts.slice().reverse().map((a) => a.ac_pass ?? '?');
-  if (cur != null && !hasCurReport) trail.push('?');
-  const blocks = [];
-  const open = (k, def) => (openDetails.has(k) ? openDetails.get(k) : def);
-
-  if (cur != null && !hasCurReport) {
-    const k = `${topic.name}/att-${cur}`;
-    const started = (topic.log || []).slice().reverse().find((l) => new RegExp(`attempt ${cur}\\b`).test(l.event || ''));
-    blocks.push(`<details data-k="${esc(k)}"${open(k, true) ? ' open' : ''}>
-      <summary>${ICON.chev}<span style="font-weight:700">#${esc(cur)}</span>
-        <span class="pill blue"><span class="dot s" style="background:var(--blue)"></span>in progress · ${dash(topic.phase)}</span>
-        <span class="desc">${started ? `started ${hhmm(started.time)} · ` : ''}${(topic.tasks || []).length} tasks</span>
-        <span class="desc push">AC —</span></summary>
-      <div class="att-body">${taskTable(topic)}</div></details>`);
-  }
-  atts.forEach((a) => {
-    const k = `${topic.name}/att-${a.n}`;
-    const isCur = a.n === cur;
-    const body = `${a.summary ? `<div class="wrap">${esc(a.summary)}</div>` : ''}
-      ${a.feedback ? `<div class="quote">“${esc(a.feedback)}”</div>` : ''}
-      ${isCur ? taskTable(topic) : ''}
-      <div class="actions"><a class="btn small" href="${reportHref(topic.name, a.n)}" data-k="${esc(k)}-open">Open report</a></div>`;
-    blocks.push(`<details data-k="${esc(k)}"${open(k, isCur) ? ' open' : ''}>
-      <summary>${ICON.chev}<span style="font-weight:700">#${esc(a.n)}</span>${decisionPill(a)}
-        <span class="desc">${a.ac_fail ? `${a.ac_fail} fail · ` : ''}${a.ac_unverified ? `${a.ac_unverified} not verified · ` : ''}${a.mtime ? `report ${hhmm(a.mtime)}` : ''}</span>
-        <span class="desc push">${acText(a)}</span></summary>
-      <div class="att-body${isCur ? '' : ' indent'}">${body}</div></details>`);
-  });
-  return `<section class="card" aria-labelledby="att-h">
-    <div class="card-h"><h2 id="att-h">Attempts · ${esc(topic.name)}</h2>
-      <span class="desc">attempts/&lt;N&gt;.md${trail.length ? ` · AC passed: ${trail.map(esc).join(' → ')}` : ''}</span></div>
-    ${blocks.join('') || '<p class="empty desc">No attempt has started yet.</p>'}
-  </section>`;
-}
-
-function activityCard(topic) {
-  const log = (topic.log || []).slice(0, 12);
-  return `<section class="card pad" aria-labelledby="log-h"><h2 id="log-h">Activity</h2>
-    ${log.length ? `<div class="mono log">${log.map((l) => `<div class="wrap"><span>${hhmm(l.time)}</span> ${esc(l.event)}</div>`).join('')}</div>`
-      : '<p class="desc">LOG.md is empty.</p>'}</section>`;
-}
-
-function panesCard(topic) {
+function panesList(topic) {
   const panes = topic.panes || [];
   const dotColor = { working: 'var(--blue)', permission: 'var(--peach)', quiet: 'var(--peach)', gone: 'var(--s1)', unknown: 'var(--s1)' };
   const label = { working: 'working', permission: 'permission prompt', quiet: 'no new output', gone: 'gone', unknown: 'unknown' };
@@ -320,20 +443,31 @@ function panesCard(topic) {
         : `<span class="mono" style="min-height:44px;display:inline-flex;align-items:center">${esc(p.name || shortId(p.id))}</span>`}
       <span class="desc push">${esc(label[p.state] || p.state || 'unknown')}${p.state === 'quiet' && p.quiet_since ? ` for <span data-started="${esc(p.quiet_since)}">${elapsed(p.quiet_since)}</span>` : ''}</span></div>
     ${p.last_line ? `<div class="mono last">› ${esc(p.last_line)}</div>` : ''}</div>`).join('');
-  return `<section class="card pad" aria-labelledby="panes-h"><h2 id="panes-h">Open panes · rex</h2>
-    ${rexOn() ? '' : '<p class="desc">rex is not available here, so pane state is unknown and pane actions are hidden.</p>'}
-    ${items ? `<div class="panes">${items}</div>` : '<p class="desc">This topic has no open panes.</p>'}</section>`;
+  return `${rexOn() ? '' : '<p class="desc">rex is not available here, so pane state is unknown and pane actions are hidden.</p>'}
+    ${items ? `<div class="panes">${items}</div>` : '<p class="desc">This topic has no open panes.</p>'}`;
 }
 
-// While the verifier runs: how many criteria it has judged so far, read from its work file.
-function verifyCard(topic) {
-  const v = topic.verify;
-  if (!v || !v.total) return '';
-  const judged = v.total - v.not_reached;
-  const parts = [`${v.pass} pass`, v.fail ? `${v.fail} fail` : null, v.unverified ? `${v.unverified} not verified` : null].filter(Boolean).join(' · ');
-  return `<section class="card pad" aria-labelledby="vf-h"><h2 id="vf-h">Verifying <span class="desc h-note">${esc(v.status === 'RUNNING' ? 'in progress' : `verifier status ${v.status || 'unknown'}`)} · updated ${hhmm(v.updated)}</span></h2>
-    <progress class="bar" max="${esc(v.total)}" value="${esc(judged)}" aria-label="Criteria judged">${esc(judged)} of ${esc(v.total)}</progress>
-    <div class="desc"><strong>${esc(judged)} of ${esc(v.total)}</strong> criteria judged${judged ? ` · ${esc(parts)}` : ''}</div></section>`;
+// Everything the orchestrator needs and a person rarely does: IDs, agents, models, branches, panes, raw log.
+function detailsCard(topic) {
+  const fold = (id, title, note, body) => {
+    const k = `${topic.name}/more-${id}`;
+    return `<details data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span class="fold-t">${title}</span><span class="desc">${note}</span></summary><div class="more-body">${body}</div></details>`;
+  };
+  const tasks = topic.tasks || [];
+  const live = (topic.panes || []).filter((p) => ['working', 'permission', 'quiet'].includes(p.state)).length;
+  const repos = (topic.repos || []).map((r) => `<dt>${dash(r.repo)}</dt><dd class="mono">${dash(r.branch)}${r.base ? ` · from ${esc(r.base)}` : ''}${r.approved_tree ? ` · approved tree ${esc(r.approved_tree)}` : ''}</dd>`).join('');
+  const facts = `<dl class="td-facts">
+    <dt>Phase</dt><dd class="mono">${dash(topic.phase)}</dd><dt>Scale</dt><dd class="mono">${dash(topic.scale)}</dd>
+    <dt>Attempt</dt><dd class="mono">${dash(topic.attempt)} / ${dash(topic.max_attempts)}</dd><dt>Fix round</dt><dd class="mono">${dash(topic.fix_round)} / ${dash(topic.max_fix_rounds)}</dd>
+    <dt>Spec</dt><dd class="mono">${dash(topic.spec_status)}</dd><dt>Next (STATE.md)</dt><dd>${dash(topic.next)}</dd>
+    <dt>Updated</dt><dd class="mono">${dash(topic.updated)}</dd>${repos}</dl>`;
+  const log = (topic.log || []);
+  return `<section class="card more" aria-labelledby="more-h"><div class="card-h"><h2 id="more-h">For the orchestrator</h2><span class="desc">IDs, agents, models, branches, panes, the raw log</span></div>
+    ${fold('tasks', 'Task table', `${tasks.length} task${tasks.length === 1 ? '' : 's'} · brief, requirements, files and result per task`, taskTable(topic))}
+    ${fold('panes', 'Open panes', rexOn() ? `${live} live` : 'rex is not available', panesList(topic))}
+    ${fold('state', 'Run state', [topic.phase, topic.scale && topic.scale !== '-' ? `scale ${topic.scale}` : null, headerBranch(topic)].filter(Boolean).map(esc).join(' · '), facts)}
+    ${fold('log', 'Raw log', `LOG.md, newest ${log.length} lines`, log.length ? `<div class="mono log">${log.map((l) => `<div class="wrap"><span>${hhmm(l.time)}</span> ${esc(l.phase)} ${esc(l.event)}</div>`).join('')}</div>` : '<p class="desc">LOG.md is empty.</p>')}
+  </section>`;
 }
 
 // The report gate of scripts/check.py: does the report still match the verifier's result and the code?
@@ -357,6 +491,8 @@ function headerBranch(topic) {
 }
 
 // ---------- views ----------
+// A topic, in the order a person asks: is anything waiting on me, what is this, where is it, what is being done,
+// what is left, what happened, how did it turn out. What only the orchestrator needs is folded at the end.
 function dashboardView(name) {
   const topic = findTopic(name);
   if (!topic) {
@@ -365,28 +501,22 @@ function dashboardView(name) {
       <header class="head"><div class="head-l"><h1>${none ? 'No topics yet' : 'Topic not found'}</h1>
         <div class="desc">${none ? 'Start one in a Claude session with <span class="mono">/the-factory:spec &lt;topic&gt;</span>. It shows up here as soon as its STATE.md exists.'
           : `There is no topic named <span class="mono">${esc(name)}</span> in this home.`}</div></div>${themeButton()}</header>
-      ${none ? '' : waitingCard()}
     </main>`;
   }
-  const live = (topic.panes || []).filter((p) => p.state === 'working' || p.state === 'permission' || p.state === 'quiet').length;
-  const ctx = ['Topic', topic.scale && topic.scale !== '-' ? `scale ${topic.scale}` : null, S.mode, headerBranch(topic)].filter(Boolean).map(esc).join(' · ');
+  // The newest report leads when it is about the attempt in hand; while a later attempt is being built, the plan does.
+  const current = (topic.attempts || []).length && topic.attempts[0].n === topic.attempt;
+  // Before there is a plan or a report the events are all there is, so they take the whole width.
+  const body = nowCard(topic) + (current ? resultCard(topic) + planCard(topic) : planCard(topic) + resultCard(topic));
   return `<main class="main" id="main">
-    <header class="head">
-      <div class="head-l"><div class="desc">${ctx}</div><h1>${esc(topic.name)}</h1>
-        <div class="desc wrap">Next: ${dash(topic.next)}</div></div>
-      <div class="tiles">
-        <div class="tile"><span>Attempt</span><span>${dash(topic.attempt)} / ${dash(topic.max_attempts)}</span></div>
-        <div class="tile"><span>Fix round</span><span>${dash(topic.fix_round)} / ${dash(topic.max_fix_rounds)}</span></div>
-        <div class="tile"><span>Agents live</span><span>${rexOn() ? `${live} pane${live === 1 ? '' : 's'}` : '–'}</span></div>
-        ${themeButton()}
-      </div>
-    </header>
-    ${stepper(topic.phase)}
-    <div class="cols">
-      <div class="col-main">${errorsCard(topic)}${verifyCard(topic)}${waitingCard()}${attemptsCard(topic)}</div>
-      <aside class="col-side" aria-label="Activity and panes">${activityCard(topic)}${panesCard(topic)}</aside>
-    </div>
-    <footer class="desc">Reads .the-factory/*/STATE.md, LOG.md, attempts/*.md, work/ and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
+    <header class="head"><div class="head-l"><h1>${esc(topic.name)}</h1></div>${themeButton()}</header>
+    ${errorsCard(topic)}${needCard(topic)}
+    <div class="overview">${goalCard(topic)}${whereCard(topic)}</div>
+    ${body ? `<div class="cols">
+      <div class="col-main">${body}</div>
+      <aside class="col-side" aria-label="What happened">${timelineCard(topic)}</aside>
+    </div>` : timelineCard(topic)}
+    ${detailsCard(topic)}
+    <footer class="desc">Reads .the-factory/*/spec.md, STATE.md, LOG.md, attempts/*.md, work/ and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
   </main>`;
 }
 

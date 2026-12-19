@@ -13,7 +13,7 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 
 1. **Tasks**: each is one agent's job in exactly one repository, small enough to finish in one context (roughly ten files or fewer). A requirement that spans repositories becomes one task per repository. Give each a stable ID (`T1`, `T2`, ...). On a re-plan, keep the IDs of tasks that survive and never reuse a retired ID.
 2. **The assignment table**, in exactly the column order of `STATE.md`.
-3. **A brief per task**: goal, requirement and AC IDs, owned files, out of scope, done-when.
+3. **A brief per task**: a title, goal, requirement and AC IDs, owned files, out of scope, done-when. The title is the rest of the brief's heading line after the ID: one line saying what the task makes, in words a person who has not read the plan understands, with no ID or file path. The dashboard shows it as the task's name.
 4. **Contracts**: for every seam between two tasks, the interface both sides code against (signatures, schemas, file formats, error behaviour). Parallel implementers cannot talk to each other; the contract is all they share.
 
 ## Rules
@@ -54,7 +54,7 @@ risk-review: yes | no — <reason>
 | id | repo | reqs | agent | model/effort | owns | after | parallel | status | merged | work |
 | T1 | api | R1,R2 | implementer | sonnet/high | src/a/**, tests/a/** | - | yes | todo | - | - |
 ## Briefs
-### T1
+### T1 <one line: what this task makes>
 Goal: ...
 Out of scope: ...
 Done when: <AC ids pass; commands>

@@ -1,0 +1,109 @@
+{
+ "topic": "search-facets",
+ "n": 2,
+ "scale": "M",
+ "repos": [
+  {
+   "repo": "api",
+   "branch": "factory/search-facets",
+   "base": "main",
+   "head": "9b1e0a4",
+   "tree": "4c2d9e1f"
+  },
+  {
+   "repo": "web",
+   "branch": "factory/search-facets",
+   "base": "main",
+   "head": "2f77c3b",
+   "tree": "81aa03c5"
+  }
+ ],
+ "summary": "Facet filters for search are built in api and web. Two web criteria fail.",
+ "acs": [
+  {
+   "id": "R1-AC1",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "12 passed"
+  },
+  {
+   "id": "R1-AC2",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "counts follow filters"
+  },
+  {
+   "id": "R1-AC3",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "200 OK"
+  },
+  {
+   "id": "R2-AC1",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "facets returned"
+  },
+  {
+   "id": "R2-AC2",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "cache hit logged"
+  },
+  {
+   "id": "R3-AC1",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "chips render"
+  },
+  {
+   "id": "R3-AC2",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "chip click filters"
+  },
+  {
+   "id": "R4-AC1",
+   "repo": "web",
+   "verdict": "FAIL",
+   "evidence": "chips overflow at 375px"
+  },
+  {
+   "id": "R4-AC2",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "screenshot"
+  },
+  {
+   "id": "R4-AC3",
+   "repo": "web",
+   "verdict": "FAIL",
+   "evidence": "empty facet visible"
+  }
+ ],
+ "not_verified": [
+  "none"
+ ],
+ "risks": [
+  "low api/src/search/facets.ts — facet query adds one aggregation per request (confidence: medium)"
+ ],
+ "human_checks": [
+  "Try the facet chips on a phone-width window."
+ ],
+ "look_first": [
+  {
+   "location": "api/src/search/facets.ts:31",
+   "why": "the aggregation that builds the counts"
+  }
+ ],
+ "assumptions": [
+  "t1 — facets with zero results are hidden"
+ ],
+ "review_notes": [],
+ "change": null,
+ "simplification": "ponytail-review, 412 -> 356 lines.",
+ "decision": "rejected",
+ "approved_trees": null,
+ "feedback": "Chips overflow on mobile.\nEmpty facets are still shown when a filter removes every result.",
+ "markdown": "# Attempt 2: search-facets\n\nscale: M\n\n| repo | branch | base | head | tree |\n| --- | --- | --- | --- | --- |\n| api | factory/search-facets | main | 9b1e0a4 | 4c2d9e1f |\n| web | factory/search-facets | main | 2f77c3b | 81aa03c5 |\n\n## Summary\n\nFacet filters for search are built in api and web. Two web criteria fail.\n\n## Acceptance criteria\n\n| AC | repo | verdict | evidence |\n| --- | --- | --- | --- |\n| R1-AC1 | api | PASS | 12 passed |\n| R1-AC2 | api | PASS | counts follow filters |\n| R1-AC3 | api | PASS | 200 OK |\n| R2-AC1 | api | PASS | facets returned |\n| R2-AC2 | api | PASS | cache hit logged |\n| R3-AC1 | web | PASS | chips render |\n| R3-AC2 | web | PASS | chip click filters |\n| R4-AC1 | web | FAIL | chips overflow at 375px |\n| R4-AC2 | web | PASS | screenshot |\n| R4-AC3 | web | FAIL | empty facet visible |\n\n## Not verified\n\n- none\n\n## Risks\n\n- low api/src/search/facets.ts — facet query adds one aggregation per request (confidence: medium)\n\nChecks only you can do:\n- Try the facet chips on a phone-width window.\n\n## Where to look first\n\n1. api/src/search/facets.ts:31 — the aggregation that builds the counts\n\n## Assumptions and deviations\n\n- t1 — facets with zero results are hidden\n\n## Simplification\n\nponytail-review, 412 -> 356 lines.\n\n## Decision\n\ndecision: rejected\napproved-trees: -\nfeedback: Chips overflow on mobile.\nEmpty facets are still shown when a filter removes every result.\n"
+}

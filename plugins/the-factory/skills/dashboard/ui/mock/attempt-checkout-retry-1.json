@@ -7,84 +7,103 @@
    "repo": "api",
    "branch": "factory/checkout-retry",
    "base": "main",
-   "head": "4be01d9",
-   "tree": "a3f91c2e8d0b4f6a"
+   "head": "51c0d2e",
+   "tree": "7d03e9b2"
   },
   {
    "repo": "web",
    "branch": "factory/checkout-retry",
    "base": "main",
-   "head": "77c2a10",
-   "tree": "c71e0b8a9f3d21e4"
+   "head": "e4a61f0",
+   "tree": "0b3f12aa"
   }
  ],
+ "summary": "Failed card payments are retried up to three times with backoff. Two criteria fail: a retry from a second tab charges twice.",
  "acs": [
   {
-   "id": "AC-1",
+   "id": "R1-AC1",
    "repo": "api",
    "verdict": "PASS",
-   "evidence": "pnpm test retry.spec.ts → 12 passed"
+   "evidence": "`pnpm test retry` 9 passed"
   },
   {
-   "id": "AC-2",
+   "id": "R1-AC2",
    "repo": "api",
    "verdict": "PASS",
-   "evidence": "backoff 1s, 2s, 4s seen in retry.log"
+   "evidence": "backoff 1s, 2s, 4s in log"
   },
   {
-   "id": "AC-3",
+   "id": "R1-AC3",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "gives up after 3"
+  },
+  {
+   "id": "R2-AC1",
    "repo": "api",
    "verdict": "FAIL",
-   "evidence": "duplicate charge seen on timeout"
+   "evidence": "two charges with the same key from two tabs"
   },
   {
-   "id": "AC-4",
-   "repo": "web",
-   "verdict": "PASS",
-   "evidence": "playwright retry-banner.spec → 4 passed"
-  },
-  {
-   "id": "AC-5",
-   "repo": "web",
+   "id": "R2-AC2",
+   "repo": "api",
    "verdict": "FAIL",
-   "evidence": "banner stays after success"
+   "evidence": "key not stored before the provider call"
   },
   {
-   "id": "AC-6",
-   "repo": "api, web",
-   "verdict": "PASS",
-   "evidence": "retry_state field sent by api, read by web"
-  },
-  {
-   "id": "AC-7",
-   "repo": "api",
-   "verdict": "PASS",
-   "evidence": "no retry on 4xx declines → 3 cases"
-  },
-  {
-   "id": "AC-8",
-   "repo": "api",
-   "verdict": "UNVERIFIED",
-   "evidence": "provider sandbox unreachable from agent"
-  },
-  {
-   "id": "AC-9",
+   "id": "R3-AC1",
    "repo": "web",
    "verdict": "PASS",
-   "evidence": "axe: retry banner has role=status"
+   "evidence": "spinner shows \"Retrying\""
+  },
+  {
+   "id": "R3-AC2",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "final error message shown"
+  },
+  {
+   "id": "R3-AC3",
+   "repo": "web",
+   "verdict": "PASS",
+   "evidence": "button disabled while retrying"
+  },
+  {
+   "id": "R4-AC1",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "14 tests added"
+  },
+  {
+   "id": "R4-AC2",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "coverage 91%"
   }
  ],
- "approved_trees": null,
- "markdown": "# Attempt 1: checkout-retry\n",
- "summary": "Retry with backoff works; duplicate-charge protection and banner dismissal fail.",
  "not_verified": [
-  "AC-8 — provider sandbox unreachable from agent."
+  "none"
  ],
- "risks": [],
- "human_checks": [],
- "look_first": [],
- "assumptions": [],
+ "risks": [
+  "high api/src/payments/retry.ts — double charge when two tabs retry together (confidence: high)"
+ ],
+ "human_checks": [
+  "none"
+ ],
+ "look_first": [
+  {
+   "location": "api/src/payments/idempotency.ts:18",
+   "why": "the key is written after the provider call"
+  }
+ ],
+ "assumptions": [
+  "t2 — idempotency keys live 24 hours"
+ ],
+ "review_notes": [],
+ "change": null,
  "simplification": "not run",
  "decision": "rejected",
- "feedback": "Retries charge the card twice when the provider times out. The banner never goes away after success."
+ "approved_trees": null,
+ "feedback": "Retries are not idempotent across tabs.\nStore the key before calling the provider.",
+ "markdown": "# Attempt 1: checkout-retry\n\nscale: M\n\n| repo | branch | base | head | tree |\n| --- | --- | --- | --- | --- |\n| api | factory/checkout-retry | main | 51c0d2e | 7d03e9b2 |\n| web | factory/checkout-retry | main | e4a61f0 | 0b3f12aa |\n\n## Summary\n\nFailed card payments are retried up to three times with backoff. Two criteria fail: a retry from a second tab charges twice.\n\n## Acceptance criteria\n\n| AC | repo | verdict | evidence |\n| --- | --- | --- | --- |\n| R1-AC1 | api | PASS | `pnpm test retry` 9 passed |\n| R1-AC2 | api | PASS | backoff 1s, 2s, 4s in log |\n| R1-AC3 | api | PASS | gives up after 3 |\n| R2-AC1 | api | FAIL | two charges with the same key from two tabs |\n| R2-AC2 | api | FAIL | key not stored before the provider call |\n| R3-AC1 | web | PASS | spinner shows \"Retrying\" |\n| R3-AC2 | web | PASS | final error message shown |\n| R3-AC3 | web | PASS | button disabled while retrying |\n| R4-AC1 | api | PASS | 14 tests added |\n| R4-AC2 | api | PASS | coverage 91% |\n\n## Not verified\n\n- none\n\n## Risks\n\n- high api/src/payments/retry.ts — double charge when two tabs retry together (confidence: high)\n\nChecks only you can do:\n- none\n\n## Where to look first\n\n1. api/src/payments/idempotency.ts:18 — the key is written after the provider call\n\n## Assumptions and deviations\n\n- t2 — idempotency keys live 24 hours\n\n## Simplification\n\nnot run\n\n## Decision\n\ndecision: rejected\napproved-trees: -\nfeedback: Retries are not idempotent across tabs.\nStore the key before calling the provider.\n"
 }

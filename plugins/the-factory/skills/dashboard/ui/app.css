@@ -56,32 +56,34 @@ p{margin:0}
 .shell{min-height:100vh;display:flex;flex-wrap:wrap;align-items:stretch}
 
 /* Sidebar */
-.side{flex:1 1 240px;max-width:280px;box-sizing:border-box;padding:20px 16px;background:var(--side);display:flex;flex-direction:column;gap:24px;position:sticky;top:0;height:100vh;overflow-y:auto;align-self:flex-start}
+.side{flex:1 1 260px;max-width:300px;box-sizing:border-box;padding:20px 16px;background:var(--side);display:flex;flex-direction:column;gap:24px;position:sticky;top:0;height:100vh;overflow-y:auto;align-self:flex-start}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:16px;color:var(--strong)}
 .brand svg{color:var(--mauve)}
 .group{display:flex;flex-direction:column;gap:4px}
 .label{font-size:12px;color:var(--sub)}
-.topics{display:flex;flex-direction:column;gap:2px}
-.topics .label{margin-bottom:6px}
-.topic{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:36px;box-sizing:border-box;padding:4px 8px;margin:0 -8px;border-radius:8px;color:var(--text);text-decoration:none;transition:background-color .15s,color .15s}
+.topics{display:flex;flex-direction:column;gap:4px}
+.topics .label{margin-bottom:4px}
+/* A topic in the list answers three things without opening it: is it waiting on me, what is it, how far is it. */
+.topic{display:flex;flex-direction:column;gap:4px;box-sizing:border-box;padding:8px;margin:0 -8px;border-radius:8px;color:var(--text);text-decoration:none;transition:background-color .15s,color .15s}
 .topic:hover{background:var(--ctl);color:var(--strong)}
 .topic:active{background:var(--ctl-h)}
-.topic[aria-current="page"]{background:var(--sel);color:var(--strong);font-weight:600}
-.topic > :first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.topic .meta{flex:none;font-size:11px;color:var(--sub);white-space:nowrap}
-.topic[aria-current="page"] .meta{font-weight:500;color:var(--strong)}
-.topic.done{color:var(--sub)}
+.topic[aria-current="page"]{background:var(--sel);color:var(--strong)}
+.tp-top{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:20px}
+.tp-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--strong)}
+.tp-goal{font-size:12px;line-height:1.4;color:var(--sub);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.topic[aria-current="page"] .tp-goal{color:var(--text)}
+.tp-prog{display:flex;align-items:center;gap:8px}
+.tp-prog .bar-seg{flex:1 1 0;min-width:0}
+.topic .meta{flex:none;font-size:11px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums}
+.topic[aria-current="page"] .meta{color:var(--text)}
+.topic.done .tp-name{font-weight:500;color:var(--text)}
 .needs{font-size:11px;font-weight:600;color:var(--peach-fg);background:var(--peach-bg);padding:2px 8px;border-radius:99px;display:flex;align-items:center;gap:4px;white-space:nowrap;flex:none}
-.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;font-size:12px}
 
 /* Main */
 .main{flex:999 1 560px;min-width:0;box-sizing:border-box;padding:24px 32px;display:flex;flex-direction:column;gap:20px}
-.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
 .head-l{display:flex;flex-direction:column;gap:8px;min-width:0}
-.tiles{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
-.tile{background:var(--card);box-shadow:var(--elev);border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:2px}
-.tile span:first-child{font-size:11px;color:var(--sub)}
-.tile span:last-child{font-weight:600;color:var(--strong);font-variant-numeric:tabular-nums}
 
 .btn{min-height:44px;box-sizing:border-box;padding:0 16px;border-radius:8px;border:0;background:var(--ctl);color:var(--strong);font:inherit;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px;text-decoration:none;white-space:nowrap;transition:background-color .15s,box-shadow .15s,transform .15s}
 .btn:hover{color:var(--strong);background:var(--ctl-h);box-shadow:var(--elev);transform:translateY(-1px)}
@@ -99,12 +101,106 @@ p{margin:0}
 .linkbtn.mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 
-/* Phases are a readout, not buttons: plain text in order, with the current one marked. */
-.stepper{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px}
-.stepper li{color:var(--sub);display:flex;align-items:center;gap:8px}
-.stepper li + li::before{content:"›";color:var(--sub)}
-.stepper li.past{color:var(--text)}
-.stepper li[aria-current="step"] span{background:var(--sel);color:var(--strong);font-weight:600;padding:2px 8px;border-radius:99px}
+/* Task shares of a plan: done, running, blocked, and the rest. */
+.bar-seg{display:flex;gap:2px;height:4px;border-radius:2px;overflow:hidden;background:none}
+.bar-seg i{flex:1 1 0;min-width:2px;background:var(--s0);border-radius:2px}
+.bar-seg i.g{background:var(--green)}.bar-seg i.b{background:var(--blue)}.bar-seg i.r{background:var(--red)}
+.bar-seg.big{height:8px;border-radius:4px}.bar-seg.big i{border-radius:4px}
+
+/* 1. Waiting on you: the one loud surface of the page. */
+.calm{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:13px;color:var(--sub)}
+.calm > span:nth-child(2){color:var(--text)}
+.card.need{background:var(--peach-bg);box-shadow:inset 4px 0 0 var(--peach),var(--elev)}
+.need-h{padding:12px 20px 0;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+.need-h h2{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--peach-fg)}
+.need-row{padding:12px 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;border-bottom:1px solid color-mix(in srgb,var(--peach) 30%,transparent)}
+.need-row:last-child{border-bottom:0}
+.need-text{flex:1 1 360px;min-width:0;display:flex;flex-direction:column;gap:4px;color:var(--text)}
+.need-title{font-size:20px;line-height:1.3;font-weight:600;color:var(--strong);overflow-wrap:anywhere}
+.need-do{color:var(--strong);font-weight:500}
+.need .btn:not(.primary){background:var(--card)}
+.need .btn:not(.primary):hover{background:var(--ctl)}
+.copyline.cmd{margin-top:4px;max-width:560px}
+.copyline.cmd code{background:var(--card)}
+
+/* 2 and 3. What it makes and where it is, side by side when there is room. */
+.overview{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:stretch}
+@media (min-width:1100px){.overview{grid-template-columns:minmax(0,1.5fr) minmax(360px,1fr)}}
+.lead{font-size:16px;line-height:1.6;color:var(--strong);max-width:78ch;white-space:pre-line}
+details.fold{border:0}
+.fold > summary{padding:4px 0;min-height:32px;gap:8px;color:var(--sub);font-size:13px;border-radius:8px}
+.fold > summary:hover{background:none;color:var(--strong)}
+.fold[open] > summary{color:var(--text)}
+.fold > .list{margin-top:4px;max-width:78ch}
+.flow{list-style:none;margin:4px 0 0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.flow li{display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--sub);min-width:0}
+.fl-dot{height:6px;border-radius:3px;background:var(--s0)}
+.flow li.past .fl-dot{background:var(--green)}
+.flow li.past{color:var(--text)}
+.flow li.now .fl-dot{background:var(--mauve)}
+.flow li.now{color:var(--strong);font-weight:600}
+.fl-name{overflow:hidden;text-overflow:ellipsis}
+.count{color:var(--text);font-variant-numeric:tabular-nums}
+.count strong{color:var(--strong);font-size:16px}
+.where{gap:8px}
+.where .flow{margin-bottom:8px}
+
+/* 4. Happening now: what is being made, in words; the ID, agent and model come last and small. */
+.works{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
+.work{display:flex;gap:12px;align-items:flex-start}
+.work > .dot{margin-top:8px}
+.dot.run{background:var(--blue);box-shadow:0 0 0 4px var(--blue-bg)}
+.work-text{min-width:0;display:flex;flex-direction:column;gap:4px}
+.work-title{font-size:16px;line-height:1.4;font-weight:600;color:var(--strong)}
+.serves{display:flex;flex-wrap:wrap;gap:4px 8px;font-size:13px}
+.req{background:var(--inset);border-radius:4px;padding:0 8px;overflow-wrap:anywhere}
+.meta-line{font-size:12px}
+.linkbtn.inline{min-height:0;font-size:inherit}
+
+/* 5. The plan as steps: tasks of one step run side by side, a later step waits for an earlier one. */
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.step{display:grid;grid-template-columns:96px minmax(0,1fr);gap:4px 16px;padding:12px 0;border-top:1px solid var(--s0)}
+.steps > .step:first-child{border-top:0;padding-top:0}
+.step-h{display:flex;flex-direction:column;gap:2px}
+.step-n{font-weight:600;color:var(--strong)}
+.step.is-done .step-n{color:var(--sub);font-weight:500}
+.pl-tasks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.pl-task{display:grid;grid-template-columns:8px minmax(0,1fr);gap:0 12px;align-items:baseline}
+.pl-task > .dot{background:var(--s1);align-self:start;margin-top:7px}
+.pl-task > .dot.g{background:var(--green)}.pl-task > .dot.b{background:var(--blue)}.pl-task > .dot.r{background:var(--red)}
+.pl-name{color:var(--strong)}
+.pl-task.is-done .pl-name{color:var(--text)}
+.pl-meta{grid-column:2;font-size:12px}
+.fold > .steps{margin-top:8px}
+@media (max-width:640px){.step{grid-template-columns:minmax(0,1fr)}.step-h{flex-direction:row;gap:8px;align-items:baseline}}
+
+/* 7. Result: three figures, the risks, and where to start reading. */
+.stats{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-end}
+.stat{display:flex;flex-direction:column;gap:0}
+.stat-n{font-size:28px;line-height:1.15;font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
+.stat.green .stat-n{color:var(--green-fg)}.stat.red .stat-n{color:var(--red-fg)}.stat.peach .stat-n{color:var(--peach-fg)}
+.stat-l{font-size:12px;color:var(--sub)}
+.stat.of{gap:4px;padding-bottom:1px}
+.risk-line{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--strong)}
+.list.look{gap:8px}
+.card.pad > p{max-width:90ch}
+
+/* 6. What happened: a time, a mark for the kind of event, and the event. */
+.timeline{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.tl{display:grid;grid-template-columns:40px 8px minmax(0,1fr);gap:0 8px;align-items:baseline;font-size:13px;line-height:1.5}
+.tl > .dot{align-self:start;margin-top:7px;justify-self:center}
+.tl-time{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.tl-progress .tl-text,.tl-note .tl-text{color:var(--sub)}
+.tl-kind{font-weight:600;color:var(--strong)}
+.tl-kind.red{color:var(--red-fg)}.tl-kind.green{color:var(--green-fg)}.tl-kind.peach{color:var(--peach-fg)}.tl-kind.mauve{color:var(--mauve)}
+.tl-day{font-size:12px;font-weight:600;color:var(--sub)}
+.fold > .timeline{margin-top:12px}
+
+/* For the orchestrator: folded rows at the end of the page. */
+.more .fold-t{font-weight:600;color:var(--strong)}
+.more-body{padding:0 16px 16px}
+.more-body > .tbl-wrap{margin:0 -4px}
 
 /* Sized for a 1920px screen first: two columns, the side one about a third of the main one so its lists do not
    wrap into ribbons. Narrower windows only have to keep working: the report keeps two columns down to 1040px,
@@ -138,8 +234,6 @@ p{margin:0}
 .dot{width:8px;height:8px;border-radius:99px;flex:none;display:inline-block}
 .dot.s{width:6px;height:6px}
 .errors{background:var(--red-bg)}
-.card.attn > .card-h{background:var(--peach-bg);border-bottom-color:transparent}
-.card.attn > .card-h .desc{color:var(--text)}
 
 .pill{font-size:12px;font-weight:500;padding:2px 8px;border-radius:99px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;background:var(--ctl);color:var(--strong)}
 .h-note{font-weight:400;margin-left:8px}
@@ -262,14 +356,15 @@ details[open] .chev{transform:rotate(90deg)}
 .dialog textarea[aria-invalid="true"]{border-color:var(--red)}
 .facts{color:var(--strong)}
 
-@media (max-width:640px){
-  /* The sidebar becomes a strip: brand and a sideways-scrolling row of topics. The home path and the
+@media (max-width:900px){
+  /* Half a laptop screen and narrower. The sidebar becomes a strip: brand and a sideways-scrolling row of topics. The home path and the
      read-only note are repeated in the page footer and the decision note, so they are dropped here. */
   .side{max-width:none;flex-basis:100%;position:static;height:auto;overflow:visible;padding:12px 16px;gap:8px}
-  .side .group,.side .side-foot,.side .topics .label{display:none}
+  .side .side-foot,.side .topics .label,.tp-goal,.tp-prog .bar-seg{display:none}
   .side{min-width:0;align-self:auto}
   .topics{flex-direction:row;overflow-x:auto;gap:8px;min-width:0;scrollbar-width:none}
-  .topic{margin:0;flex:none;background:var(--ctl)}
+  .topic{margin:0;flex:none;background:var(--ctl);padding:4px 12px;justify-content:center;gap:0}
+  .need-row,.need-h{padding-left:16px;padding-right:16px}
   .btn.small,.chip,.topic{min-height:44px}
   .main{padding:20px 16px}
   .att-body.indent{padding-left:16px}
