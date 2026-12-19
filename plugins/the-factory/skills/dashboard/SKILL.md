@@ -1,6 +1,6 @@
 ---
 name: dashboard
-description: Open the-factory's live dashboard in a browser - every topic's phase, attempts, agents with their model and effort, open rex panes, and what is waiting on you. Read-only; it never records a decision. Use /the-factory:dashboard [stop] [port].
+description: Open the-factory's live dashboard in a browser - per topic what is waiting on you, what it makes, where it is, what is being done, what is left, what happened and how the report turned out. Read-only; it never records a decision. Use /the-factory:dashboard [stop] [port].
 argument-hint: "[stop] [port]"
 disable-model-invocation: true
 ---
@@ -19,7 +19,7 @@ The dashboard is `${CLAUDE_SKILL_DIR}/server.py`, a Python standard-library serv
    - Inside rex (`REX_BLOCK` is set): `rex run --json --focus=false --label factory-dashboard -c "H" -- python3 "${CLAUDE_SKILL_DIR}/server.py" --home "H" --port <port>`. Keep the block ID (`.block_ids[0]`).
    - Otherwise: `nohup python3 "${CLAUDE_SKILL_DIR}/server.py" --home "H" --port <port> > "H/.the-factory/work/dashboard.log" 2>&1 &`.
    - Read its first line, `the-factory dashboard: <url>`: from `rex capture -b <block> --trim`, or from the log file. Wait up to ten seconds for it. Write the URL to `H/.the-factory/work/dashboard.url`, and the rex block ID or the process ID to `H/.the-factory/work/dashboard.pid` as `rex <block>` or `pid <n>`.
-4. **Open it**: `rex open <url>` inside rex, otherwise `open <url>` on macOS or `xdg-open <url>`. Tell the human the URL and one line on what they can do there: watch topics, open reports, jump to an agent's pane. Approve and Reject on the report page only copy the reply and focus the orchestrator's pane: the decision is still typed by the human in the orchestrator session.
+4. **Open it**: `rex open <url>` inside rex, otherwise `open <url>` on macOS or `xdg-open <url>`. Tell the human the URL and one line on what they can do there: see what waits on them and how far each topic is, open reports, jump to an agent's pane. Approve and Reject on the report page only copy the reply and focus the orchestrator's pane: the decision is still typed by the human in the orchestrator session.
 5. **Stop** (only with `stop`): read `H/.the-factory/work/dashboard.pid`. `rex <block>`: `rex block close <block>`. `pid <n>`: `kill <n>`. Delete `dashboard.url` and `dashboard.pid`, and say it is stopped.
 
 Done when the human has a working URL, or was told the dashboard is stopped.

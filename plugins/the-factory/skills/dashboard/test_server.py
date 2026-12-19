@@ -200,7 +200,7 @@ class TaskDetailTests(unittest.TestCase):
 
     def test_result_comes_from_the_work_file_of_a_started_task(self):
         tasks = self.tasks()
-        self.assertEqual(tasks["t1"]["result"], {"status": "DONE", "root_cause": None, "per_ac": [
+        self.assertEqual(tasks["t1"]["result"], {"status": "DONE", "root_cause": None, "not_done": None, "per_ac": [
             "R1-AC1: done — api/src/search/facets.ts:41", "R1-AC2: done — api/src/search/facets.ts:58"]})
         self.assertIsNone(tasks["t3"]["result"])  # running, nothing written yet
         self.assertIsNone(tasks["t6"]["result"])  # todo
@@ -233,11 +233,152 @@ class TaskDetailTests(unittest.TestCase):
 
     def test_topic_without_spec_or_work_still_lists_its_tasks(self):
         tdir = os.path.join(self.tmp, ".the-factory", "checkout-retry")
+        os.remove(os.path.join(tdir, "spec.md"))
+        shutil.rmtree(os.path.join(tdir, "work"))
         st, _ = server.parse_state(server.read(os.path.join(tdir, "STATE.md")))
         t1 = server.describe_tasks(tdir, st["tasks"])[0]
-        self.assertEqual((t1["summary"], t1["brief"], t1["result"]), (None, None, None))
+        self.assertEqual((t1["title"], t1["summary"], t1["brief"], t1["result"]), (None, None, None, None))
         self.assertEqual(t1["requirements"][0], {"id": "R1", "title": None, "acs": [
             {"id": "R1-AC1", "text": None}, {"id": "R1-AC2", "text": None}, {"id": "R1-AC3", "text": None}]})
+
+
+class HumanViewTests(unittest.TestCase):
+    """What a person reads on a topic: its goal, where it is, the order of its tasks, events, the result."""
+
+    def topic(self, name, home=HOME):
+        state = server.build_state(home, server.Rex(runner=FakeRex()))
+        return next(t for t in state["topics"] if t["name"] == name)
+
+    def test_goal_and_non_goals_come_from_the_spec(self):
+        t = self.topic("search-facets")
+        self.assertEqual(t["goal_line"], "Shoppers narrow search results by brand, price band and rating without a full page reload.")
+        self.assertEqual(t["non_goals"], ["Facets on the category pages.", "Saving a facet selection per shopper."])
+        cr = self.topic("checkout-retry")
+        self.assertEqual(cr["spec_status"], "confirmed")
+        self.assertTrue(cr["goal"].endswith("the chosen delivery slot."))
+        self.assertEqual(cr["goal_line"], "A shopper whose card payment fails can retry from the checkout page without being charged twice.")
+
+    def test_korean_spec_headings_and_template_placeholders(self):
+        intro = server.parse_spec_intro("status: draft\n## 목표\n\n판을 만든다. 둘째 문장.\n\n## 범위 밖\n\n- 색과 글꼴\n- 없음\n")
+        self.assertEqual((intro["goal_line"], intro["non_goals"]), ("판을 만든다.", ["색과 글꼴"]))
+        empty = server.parse_spec_intro("## Goal\n\n<one paragraph>\n\n## Non-goals\n\n- <item>\n")
+        self.assertEqual((empty["goal"], empty["goal_line"], empty["non_goals"]), (None, None, []))
+
+    def test_stage_folds_the_ten_phases_into_six_steps(self):
+        self.assertEqual([server.stage_of(p) for p in ("interview", "simplify", "awaiting-human", "approved", "nope", None)],
+                         ["spec", "build", "report", "ship", None, None])
+        self.assertEqual(self.topic("search-facets")["stage"], "build")
+
+    def test_progress_counts_tasks_and_leaves_retired_ones_out(self):
+        self.assertEqual(self.topic("search-facets")["progress"], {"total": 6, "done": 2, "running": 3, "blocked": 0, "todo": 1})
+        tasks = [{"status": s} for s in ("done", "retired", "blocked", None)]
+        self.assertEqual(server.task_progress(tasks), {"total": 3, "done": 1, "running": 0, "blocked": 1, "todo": 0})
+
+    def test_task_title_is_the_planners_heading_then_the_goal(self):
+        tasks = {t["id"]: t for t in self.topic("search-facets")["tasks"]}
+        self.assertEqual(tasks["t3"]["title"], "Facet panel on the search page")
+        self.assertEqual(tasks["t4"]["title"], "Chips for the active facets")  # `### t4: <title>`
+        self.assertEqual(tasks["t1"]["title"], "Add per-brand, per-price-band and per-rating counts to the search response.")
+        self.assertIsNone(tasks["t6"]["title"])  # no brief: the screen falls back to the requirement titles
+        self.assertEqual(tasks["t6"]["summary"], "R2 Facet index")
+        self.assertIn("Out of scope: the chip row", tasks["t3"]["brief"])  # a titled heading still opens the brief
+
+    def test_a_contract_heading_has_no_title(self):
+        titles = server.brief_titles("### t3 <-> t4\n### t3 ↔ t4\n### T3 Panel\n### C1 shared types\n", ["t3", "t4"])
+        self.assertEqual(titles, {"t3": "Panel"})
+
+    def test_levels_follow_after_and_survive_a_cycle(self):
+        tasks = {t["id"]: t for t in self.topic("search-facets")["tasks"]}
+        self.assertEqual([tasks[i]["level"] for i in ("t1", "t2", "t3", "t6")], [0, 1, 1, 2])
+        self.assertEqual(tasks["t6"]["deps"], ["t2"])
+        loop = server.order_tasks([{"id": "a", "after": "b, zz"}, {"id": "b", "after": "a"}, {"id": None, "after": None}])
+        self.assertEqual(loop[0]["deps"], ["b"])
+        self.assertTrue(all(isinstance(t["level"], int) for t in loop))
+
+    def test_task_rows_moved_to_the_log_are_still_tasks(self):
+        t = self.topic("rate-limit-v2")
+        self.assertEqual([k["id"] for k in t["tasks"]], ["t1", "t2", "t3"])
+        self.assertEqual(t["progress"]["done"], 3)
+        self.assertFalse(any(e["time"].startswith("|") for e in t["log"]))
+
+    def test_fix_task_says_what_it_repairs(self):
+        t3 = next(k for k in self.topic("rate-limit-v2")["tasks"] if k["id"] == "t3")
+        self.assertEqual((t3["is_fix"], t3["fix_for"], t3["title"]),
+                         (True, "t2", "Retry-After header is missing on the 429 answer"))
+        log = server.parse_log("2026-01-01T00:00:00+0900 build T10 PARTIAL->done: 2 failures in hub.test.ts; added fix task T25 (no fix-round)\n"
+                               "2026-01-01T00:01:00+0900 build T23 PARTIAL->done (bca314a): types fail -> fix task T28\n")
+        notes = server.fix_notes(log, ["T10", "T23", "T25", "T28"])
+        self.assertEqual(notes["T25"], {"for": "T10", "why": "2 failures in hub.test.ts"})
+        self.assertEqual(notes["T28"], {"for": "T23", "why": "types fail"})
+        self.assertEqual(log[0]["time"], "2026-01-01T00:00:00+09:00")  # a form browsers read
+
+    def test_timeline_keeps_events_and_counts_routine_lines_together(self):
+        log = server.parse_log("\n".join("2026-01-01T00:0%d:00Z %s" % (i, l) for i, l in enumerate([
+            "build T1 started in pane", "build T2 started in pane", "build T1 DONE (abc), git agrees",
+            "build T1 merged into factory/x", "build T2 PARTIAL->done: 2 tests fail; added fix task T3",
+            "build T3 started", "verify v1-verifier started in pane",
+            "verify gate ok; v1-verifier DONE: 5 PASS, 1 UNVERIFIED, 0 FAIL",
+            "report attempts/1.md written", "awaiting-human human: approve"])))
+        events = server.timeline(log, ["T1", "T2", "T3"])
+        self.assertEqual([e["kind"] for e in events], ["you", "report", "result", "progress", "progress", "fix", "progress"])
+        first = events[-1]
+        self.assertEqual((first["started"], first["done"], first["merged"]), (["T1", "T2"], ["T1"], ["T1"]))
+        self.assertEqual(events[3]["started"], ["v1-verifier"])  # an agent that is not a task is named as it is
+        self.assertEqual(events[5]["tasks"], ["T2", "T3"])
+        self.assertEqual(server.timeline(server.parse_log("garbage line\n2026 x\n"), []),
+                         [{"time": "2026", "phase": "x", "kind": "note", "text": "", "tasks": []},
+                          {"time": "garbage", "phase": "line", "kind": "note", "text": "", "tasks": []}])
+
+    def test_result_counts_risks_by_severity(self):
+        a = self.topic("checkout-retry")["attempts"][0]
+        self.assertEqual(a["risks"], {"high": 0, "medium": 1, "low": 1, "other": 0})
+        self.assertEqual(a["look_first"][0]["location"], "api/src/payments/retry.ts:42")
+        self.assertEqual(len(a["not_verified"]), 1)
+        self.assertEqual(self.topic("rate-limit-v2")["attempts"][0]["not_verified"], [])  # "none" is not an item
+        self.assertEqual(server.risk_counts(["HIGH a", "높음 b", "**Low** c", "something"]),
+                         {"high": 2, "medium": 0, "low": 1, "other": 1})
+
+    def test_each_topic_carries_what_waits_on_the_human_and_what_to_do(self):
+        cr = self.topic("checkout-retry")["waiting"]
+        self.assertEqual([w["kind"] for w in cr], ["decision"])
+        self.assertIn("approve", cr[0]["action"])
+        spec = self.topic("admin-audit-log")["waiting"][0]
+        self.assertEqual((spec["kind"], spec["command"]), ("spec", "/the-factory:spec admin-audit-log"))
+        self.assertEqual(self.topic("rate-limit-v2")["waiting"], [])
+
+    def test_blocked_task_and_approved_topic_wait_on_the_human(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(tmp, ".the-factory"))
+        sf = os.path.join(tmp, ".the-factory", "search-facets")
+        text = server.read(os.path.join(sf, "STATE.md")).replace("| yes | running | no | work/t3", "| yes | blocked | no | work/t3")
+        with open(os.path.join(sf, "STATE.md"), "w") as f:
+            f.write(text)
+        with open(os.path.join(sf, "work", "t3-implementer.md"), "w") as f:
+            f.write("STATUS: BLOCKED\n## Not done / blocked\nThe design tokens package is missing.\n")
+        rl = os.path.join(tmp, ".the-factory", "rate-limit-v2", "STATE.md")
+        with open(rl, "w") as f:
+            f.write(server.read(os.path.join(HOME, ".the-factory", "rate-limit-v2", "STATE.md")).replace("phase: shipped", "phase: approved"))
+        blocked = next(w for w in self.topic("search-facets", tmp)["waiting"] if w["kind"] == "blocked")
+        self.assertEqual((blocked["task"], blocked["detail"]), ("t3", "The design tokens package is missing."))
+        self.assertIn("work/t3-implementer.md", blocked["action"])
+        ship = self.topic("rate-limit-v2", tmp)["waiting"]
+        self.assertEqual([(w["kind"], w["command"]) for w in ship], [("ship", "/the-factory:ship rate-limit-v2")])
+
+    def test_old_topic_without_the_new_files_still_opens(self):
+        t = self.topic("admin-audit-log")
+        self.assertEqual((t["tasks"], t["progress"]["total"], t["stage"]), ([], 0, "spec"))
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(tmp, ".the-factory"))
+        cr = os.path.join(tmp, ".the-factory", "checkout-retry")
+        os.remove(os.path.join(cr, "spec.md"))
+        os.remove(os.path.join(cr, "LOG.md"))
+        shutil.rmtree(os.path.join(cr, "work"))
+        t = self.topic("checkout-retry", tmp)
+        self.assertNotIn("errors", t)
+        self.assertEqual((t["goal"], t["goal_line"], t["non_goals"], t["timeline"]), (None, None, [], []))
+        self.assertEqual([k["title"] for k in t["tasks"]], [None] * 4)
 
 
 class HttpTests(unittest.TestCase):
@@ -267,7 +408,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual((s["mode"], s["language"], s["panes_mode"], s["repos"]), ("workspace", "en", "auto", ["api", "web"]))
         self.assertTrue(s["rex"]["available"])
         names = [t["name"] for t in s["topics"]]
-        self.assertEqual(sorted(names), ["admin-audit-log", "checkout-retry", "search-facets"])
+        self.assertEqual(sorted(names), ["admin-audit-log", "checkout-retry", "rate-limit-v2", "search-facets"])
         self.assertEqual([w["kind"] for w in s["waiting"]], ["permission", "decision", "spec"])
         self.assertEqual(s["waiting"][0]["pane_id"], B4)
         self.assertEqual(s["waiting"][1]["detail"], "9 of 10 AC pass, 1 not verified")
@@ -346,7 +487,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(r.fp.readline(), b"event: state\n")
         data = r.fp.readline()
         self.assertTrue(data.startswith(b"data: {"))
-        self.assertEqual(len(json.loads(data[6:])["topics"]), 3)
+        self.assertEqual(len(json.loads(data[6:])["topics"]), 4)
         c.close()
 
 

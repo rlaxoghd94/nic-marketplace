@@ -1,0 +1,64 @@
+{
+ "topic": "rate-limit-v2",
+ "n": 1,
+ "scale": "S",
+ "repos": [
+  {
+   "repo": "api",
+   "branch": "factory/rate-limit-v2",
+   "base": "main",
+   "head": "4f1a29b1c0de",
+   "tree": "9b1c0de4f1a2"
+  }
+ ],
+ "summary": "Sliding-window limits per API key. All 4 criteria pass.",
+ "acs": [
+  {
+   "id": "R1-AC1",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "`pnpm test limits` -> 12 passed"
+  },
+  {
+   "id": "R1-AC2",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "`pnpm test limits` -> 12 passed"
+  },
+  {
+   "id": "R1-AC3",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "`pnpm test limits` -> 12 passed"
+  },
+  {
+   "id": "R2-AC1",
+   "repo": "api",
+   "verdict": "PASS",
+   "evidence": "`pnpm test headers` -> 3 passed"
+  }
+ ],
+ "not_verified": [
+  "none"
+ ],
+ "risks": [
+  "LOW api/src/limits/window.ts:30 — the window is kept in memory per instance."
+ ],
+ "human_checks": [],
+ "look_first": [
+  {
+   "location": "api/src/limits/window.ts:18-44",
+   "why": "the sliding-window arithmetic."
+  }
+ ],
+ "assumptions": [
+  "none"
+ ],
+ "review_notes": [],
+ "change": "api 6 files +212 -48",
+ "simplification": "simplifier ran once: nothing to reduce.",
+ "decision": "approved",
+ "approved_trees": "api=9b1c0de4f1a2",
+ "feedback": null,
+ "markdown": "# Attempt 1: rate-limit-v2\n\nscale: S\nchange: api 6 files +212 -48\n\n| repo | branch | base | head | tree |\n| --- | --- | --- | --- | --- |\n| api | factory/rate-limit-v2 | main | 4f1a29b1c0de | 9b1c0de4f1a2 |\n\n## Summary\n\nSliding-window limits per API key. All 4 criteria pass.\n\n## Acceptance criteria\n\n| AC | repo | verdict | evidence |\n| --- | --- | --- | --- |\n| R1-AC1 | api | PASS | `pnpm test limits` -> 12 passed |\n| R1-AC2 | api | PASS | `pnpm test limits` -> 12 passed |\n| R1-AC3 | api | PASS | `pnpm test limits` -> 12 passed |\n| R2-AC1 | api | PASS | `pnpm test headers` -> 3 passed |\n\n## Not verified\n\n- none\n\n## Risks\n\n- LOW api/src/limits/window.ts:30 — the window is kept in memory per instance.\n\n## Where to look first\n\n1. api/src/limits/window.ts:18-44 — the sliding-window arithmetic.\n\n## Assumptions and deviations\n\n- none\n\n## Simplification\n\nsimplifier ran once: nothing to reduce.\n\n## Decision\n\ndecision: approved\napproved-trees: api=9b1c0de4f1a2\nfeedback:\n"
+}

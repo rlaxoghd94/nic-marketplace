@@ -1,39 +1,26 @@
 {
- "home": "/Users/me/work/shop",
+ "home": "/home/you/shop",
  "mode": "workspace",
  "language": "en",
  "panes_mode": "auto",
  "repos": [
   "api",
-  "web",
-  "infra"
+  "web"
  ],
  "generated_at": "2026-12-14T14:02:11Z",
  "rex": {
   "available": true,
   "blocks": [
    {
-    "id": "block:01a27262-0000-7000-8000-000000000001",
-    "label": "orchestrator · checkout-retry"
-   },
-   {
-    "id": "block:01a27262-0000-7000-8000-000000000002",
+    "id": "block:01a2f000-0000-7000-8000-0000000000aa",
     "label": "orchestrator · search-facets"
    },
    {
-    "id": "block:01a27262-0000-7000-8000-000000000003",
-    "label": "spec · admin-audit-log"
-   },
-   {
-    "id": "block:01a27262-0000-7000-8000-000000000012",
-    "label": "t2-test-writer"
-   },
-   {
-    "id": "block:01a27262-0000-7000-8000-000000000013",
+    "id": "block:01a2f000-0000-7000-8000-000000000003",
     "label": "t3-implementer"
    },
    {
-    "id": "block:01a27262-0000-7000-8000-000000000014",
+    "id": "block:01a2f000-0000-7000-8000-000000000004",
     "label": "t4-implementer"
    }
   ]
@@ -42,25 +29,109 @@
   {
    "kind": "permission",
    "topic": "search-facets",
-   "pane_id": "block:01a27262-0000-7000-8000-000000000014",
+   "pane_id": "block:01a2f000-0000-7000-8000-000000000004",
    "title": "t4-implementer asks for permission",
-   "detail": "Bash: pnpm add @tanstack/react-virtual"
+   "detail": "Do you want to proceed?",
+   "action": "Answer the prompt in its pane."
   },
   {
    "kind": "decision",
    "topic": "checkout-retry",
    "attempt": 2,
    "title": "checkout-retry: attempt 2 report is ready",
-   "detail": "9 of 10 AC pass, 1 not verified. Risk reviewer: 1 item to check (new env var)."
+   "detail": "9 of 10 AC pass, 1 not verified",
+   "action": "Read the report, then type approve or your feedback in the orchestrator session.",
+   "check_failed": 3
   },
   {
    "kind": "spec",
    "topic": "admin-audit-log",
    "title": "admin-audit-log: spec interview",
-   "detail": "Interview question 3 of 7: should audit rows be kept after a user is deleted? Recommended: yes, anonymised."
+   "detail": "answer the spec-critic's 4 questions on retention and export format",
+   "action": "Answer the questions in the session running the spec command.",
+   "command": "/the-factory:spec admin-audit-log"
   }
  ],
  "topics": [
+  {
+   "name": "admin-audit-log",
+   "phase": "interview",
+   "scale": null,
+   "attempt": 1,
+   "max_attempts": 5,
+   "fix_round": 0,
+   "max_fix_rounds": 2,
+   "next": "answer the spec-critic's 4 questions on retention and export format",
+   "updated": "2026-12-14T13:51:00Z",
+   "repos": [],
+   "tasks": [],
+   "panes": [],
+   "attempts": [],
+   "log": [
+    {
+     "time": "2026-12-14T13:51:00Z",
+     "phase": "interview",
+     "event": "spec-critic asked 4 questions"
+    },
+    {
+     "time": "2026-12-14T13:44:12Z",
+     "phase": "spec",
+     "event": "spec drafted with 3 requirements"
+    },
+    {
+     "time": "2026-12-14T13:30:00Z",
+     "phase": "spec",
+     "event": "librarian recalled 2 wiki pages"
+    }
+   ],
+   "goal": "Admins see who changed which setting and when, and can export the list. Entries cannot be edited after they are written.",
+   "goal_line": "Admins see who changed which setting and when, and can export the list.",
+   "non_goals": [
+    "Auditing shopper actions."
+   ],
+   "spec_status": "draft",
+   "stage": "spec",
+   "progress": {
+    "total": 0,
+    "done": 0,
+    "running": 0,
+    "blocked": 0,
+    "todo": 0
+   },
+   "timeline": [
+    {
+     "time": "2026-12-14T13:51:00Z",
+     "phase": "interview",
+     "kind": "note",
+     "text": "spec-critic asked 4 questions",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T13:44:12Z",
+     "phase": "spec",
+     "kind": "note",
+     "text": "spec drafted with 3 requirements",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T13:30:00Z",
+     "phase": "spec",
+     "kind": "note",
+     "text": "librarian recalled 2 wiki pages",
+     "tasks": []
+    }
+   ],
+   "waiting": [
+    {
+     "kind": "spec",
+     "topic": "admin-audit-log",
+     "title": "admin-audit-log: spec interview",
+     "detail": "answer the spec-critic's 4 questions on retention and export format",
+     "action": "Answer the questions in the session running the spec command.",
+     "command": "/the-factory:spec admin-audit-log"
+    }
+   ]
+  },
   {
    "name": "checkout-retry",
    "phase": "awaiting-human",
@@ -70,85 +141,191 @@
    "fix_round": 1,
    "max_fix_rounds": 2,
    "next": "wait for the human's decision on attempt 2",
-   "updated": "2026-12-14T14:02:00Z",
+   "updated": "2026-12-14T13:20:05Z",
    "repos": [
     {
      "repo": "api",
      "branch": "factory/checkout-retry",
      "base": "main",
-     "approved_tree": "-"
+     "approved_tree": null
     },
     {
      "repo": "web",
      "branch": "factory/checkout-retry",
      "base": "main",
-     "approved_tree": "-"
+     "approved_tree": null
     }
    ],
    "tasks": [
     {
      "id": "t1",
      "repo": "api",
-     "reqs": "AC-1,AC-2,AC-3",
+     "reqs": "R1-AC1, R1-AC2, R1-AC3",
      "agent": "implementer",
-     "model": "sonnet",
+     "model": "opus",
      "effort": "high",
-     "owns": "api/src/payments/*",
-     "after": "-",
+     "owns": "api/src/payments/retry.ts",
+     "after": null,
      "parallel": "no",
      "status": "done",
      "merged": "yes",
      "work": "work/t1-implementer.md",
-     "started_at": null,
-     "pane": null
+     "started_at": "2026-12-14T08:15:02Z",
+     "pane": null,
+     "title": "Retry endpoint for a failed payment",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Add `POST /payments/:id/retry` with the 3-retry limit and the 409 answer.",
+     "brief": "Goal: Add `POST /payments/:id/retry` with the 3-retry limit and the 409 answer.\nDone when: R1-AC1 to R1-AC3 pass; `pnpm test retry`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R1",
+       "title": "Retry endpoint",
+       "acs": [
+        {
+         "id": "R1-AC1",
+         "text": "`POST /payments/:id/retry` starts a new attempt for a failed payment"
+        },
+        {
+         "id": "R1-AC2",
+         "text": "a payment that already succeeded answers 409"
+        },
+        {
+         "id": "R1-AC3",
+         "text": "at most 3 retries per payment"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [],
+     "level": 0
     },
     {
      "id": "t2",
      "repo": "api",
-     "reqs": "AC-1..AC-7",
-     "agent": "test-writer",
-     "model": "sonnet",
-     "effort": "medium",
-     "owns": "api/test/payments/*",
-     "after": "-",
-     "parallel": "yes",
-     "status": "done",
-     "merged": "yes",
-     "work": "work/t2-test-writer.md",
-     "started_at": null,
-     "pane": null
-    },
-    {
-     "id": "t3",
-     "repo": "web",
-     "reqs": "AC-4,AC-5,AC-9",
+     "reqs": "R2-AC1, R2-AC2",
      "agent": "implementer",
      "model": "sonnet",
-     "effort": "high",
-     "owns": "web/src/checkout/*",
+     "effort": "medium",
+     "owns": "api/src/payments/idempotency.ts",
      "after": "t1",
      "parallel": "no",
      "status": "done",
      "merged": "yes",
-     "work": "work/t3-implementer.md",
-     "started_at": null,
-     "pane": null
+     "work": "work/t2-implementer.md",
+     "started_at": "2026-12-14T09:01:13Z",
+     "pane": null,
+     "title": "Charge once however often the shopper retries",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Store an idempotency key per payment so that repeated retries charge once.",
+     "brief": "Goal: Store an idempotency key per payment so that repeated retries charge once.\nDone when: R2-AC1 and R2-AC2 pass; `pnpm test idempotency`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R2",
+       "title": "Idempotency",
+       "acs": [
+        {
+         "id": "R2-AC1",
+         "text": "two retries with the same key charge once"
+        },
+        {
+         "id": "R2-AC2",
+         "text": "the key survives a second browser tab"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
     },
     {
-     "id": "v1",
-     "repo": "api, web",
-     "reqs": "all",
-     "agent": "verifier",
-     "model": "opus",
-     "effort": "high",
-     "owns": "-",
-     "after": "t3",
-     "parallel": "no",
+     "id": "t3",
+     "repo": "web",
+     "reqs": "R3-AC1, R3-AC2",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "web/src/checkout/*",
+     "after": "t1",
+     "parallel": "yes",
      "status": "done",
-     "merged": "-",
-     "work": "work/v1-verifier.md",
-     "started_at": null,
-     "pane": null
+     "merged": "yes",
+     "work": "work/t3-implementer.md",
+     "started_at": "2026-12-14T09:02:30Z",
+     "pane": null,
+     "title": "Retry button on the checkout page",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Show the failure reason and a retry button, disabled while a retry runs.",
+     "brief": "Goal: Show the failure reason and a retry button, disabled while a retry runs.\nDone when: R3-AC1 and R3-AC2 pass; `pnpm test checkout`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R3",
+       "title": "Retry button on the checkout page",
+       "acs": [
+        {
+         "id": "R3-AC1",
+         "text": "a failed payment shows a retry button and the reason"
+        },
+        {
+         "id": "R3-AC2",
+         "text": "the button is disabled while a retry runs"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
+    },
+    {
+     "id": "t4",
+     "repo": "api",
+     "reqs": "R4-AC1",
+     "agent": "test-writer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "api/test/payments/*",
+     "after": "t1",
+     "parallel": "yes",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t4-test-writer.md",
+     "started_at": "2026-12-14T09:02:35Z",
+     "pane": null,
+     "title": "API tests for the retry limit",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Write the payment tests from the spec.",
+     "brief": "Goal: Write the payment tests from the spec.\nDone when: R4-AC1 passes; `pnpm test payments`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R4",
+       "title": "Payment tests",
+       "acs": [
+        {
+         "id": "R4-AC1",
+         "text": "the retry limit and the 409 case are covered by API tests"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
     }
    ],
    "panes": [],
@@ -157,293 +334,250 @@
      "n": 2,
      "decision": "pending",
      "feedback": null,
+     "summary": "Failed card payments are retried up to three times with backoff, and the idempotency key is now stored before the provider call. Nine of ten criteria pass; the webhook replay criterion could not be run without provider sandbox credentials.",
+     "mtime": "2026-12-16T02:32:33Z",
+     "risks": {
+      "high": 0,
+      "medium": 1,
+      "low": 1,
+      "other": 0
+     },
+     "look_first": [
+      {
+       "location": "api/src/payments/retry.ts:42",
+       "why": "the timeout path decides whether to retry"
+      },
+      {
+       "location": "api/src/payments/idempotency.ts:18",
+       "why": "key written before the provider call now"
+      }
+     ],
+     "not_verified": [
+      "R2-AC3 — webhook replay needs provider sandbox credentials; run `pnpm test:webhooks` with `PAY_SANDBOX_KEY` set"
+     ],
      "ac_total": 10,
      "ac_pass": 9,
      "ac_fail": 0,
-     "ac_unverified": 1,
-     "summary": "Failed card payments are now retried up to three times with backoff, and the checkout page shows the retry state.",
-     "mtime": "2026-12-14T14:01:00Z"
+     "ac_unverified": 1
     },
     {
      "n": 1,
      "decision": "rejected",
-     "feedback": "Retries charge the card twice when the provider times out. The banner never goes away after success.",
-     "ac_total": 9,
-     "ac_pass": 6,
-     "ac_fail": 2,
-     "ac_unverified": 1,
-     "summary": "Retry with backoff works; duplicate-charge protection and banner dismissal fail.",
-     "mtime": "2026-12-14T11:20:00Z"
-    }
-   ],
-   "log": [
-    {
-     "time": "2026-12-14T14:02:00Z",
-     "phase": "report",
-     "event": "checkout-retry → awaiting-human"
-    },
-    {
-     "time": "2026-12-14T14:01:00Z",
-     "phase": "report",
-     "event": "attempts/2.md written"
-    },
-    {
-     "time": "2026-12-14T13:44:00Z",
-     "phase": "verify",
-     "event": "v1 verifier: 9 PASS, 1 UNVERIFIED"
-    },
-    {
-     "time": "2026-12-14T13:10:00Z",
-     "phase": "simplify",
-     "event": "simplifier: +341 → +268"
-    },
-    {
-     "time": "2026-12-14T12:30:00Z",
-     "phase": "build",
-     "event": "t3 merged into factory/checkout-retry"
-    },
-    {
-     "time": "2026-12-14T10:05:00Z",
-     "phase": "plan",
-     "event": "attempt 2 opened · planner: 4 tasks"
-    }
-   ]
-  },
-  {
-   "name": "search-facets",
-   "phase": "build",
-   "scale": "M",
-   "attempt": 3,
-   "max_attempts": 5,
-   "fix_round": 0,
-   "max_fix_rounds": 2,
-   "next": "wait for t2, t3, t4; then merge wave 2",
-   "updated": "2026-12-14T13:58:00Z",
-   "repos": [
-    {
-     "repo": "api",
-     "branch": "factory/search-facets",
-     "base": "main",
-     "approved_tree": "-"
-    },
-    {
-     "repo": "web",
-     "branch": "factory/search-facets",
-     "base": "main",
-     "approved_tree": "-"
-    }
-   ],
-   "tasks": [
-    {
-     "id": "t1",
-     "repo": "api",
-     "reqs": "AC-1,AC-2",
-     "agent": "implementer",
-     "model": "sonnet",
-     "effort": "high",
-     "owns": "api/src/search/*",
-     "after": "-",
-     "parallel": "no",
-     "status": "done",
-     "merged": "yes",
-     "work": "work/t1-implementer.md",
-     "started_at": "2026-12-14T13:38:00Z",
-     "pane": null
-    },
-    {
-     "id": "t2",
-     "repo": "web",
-     "reqs": "AC-1..AC-10",
-     "agent": "test-writer",
-     "model": "sonnet",
-     "effort": "medium",
-     "owns": "web/test/search/*",
-     "after": "-",
-     "parallel": "yes",
-     "status": "running",
-     "merged": "no",
-     "work": "work/t2-test-writer.md",
-     "started_at": "2026-12-14T13:58:00Z",
-     "pane": {
-      "id": "block:01a27262-0000-7000-8000-000000000012",
-      "name": "t2-test-writer",
-      "state": "working"
-     }
-    },
-    {
-     "id": "t3",
-     "repo": "web",
-     "reqs": "AC-6",
-     "agent": "implementer",
-     "model": "opus",
-     "effort": "high",
-     "owns": "web/src/search/facets/*",
-     "after": "t1",
-     "parallel": "yes",
-     "status": "running",
-     "merged": "no",
-     "work": "work/t3-implementer.md",
-     "started_at": "2026-12-14T13:53:00Z",
-     "pane": {
-      "id": "block:01a27262-0000-7000-8000-000000000013",
-      "name": "t3-implementer",
-      "state": "working"
-     }
-    },
-    {
-     "id": "t4",
-     "repo": "web",
-     "reqs": "AC-7,AC-8",
-     "agent": "implementer",
-     "model": "sonnet",
-     "effort": "high",
-     "owns": "web/src/search/list/*",
-     "after": "t1",
-     "parallel": "yes",
-     "status": "running",
-     "merged": "no",
-     "work": "work/t4-implementer.md",
-     "started_at": "2026-12-14T13:56:00Z",
-     "pane": {
-      "id": "block:01a27262-0000-7000-8000-000000000014",
-      "name": "t4-implementer",
-      "state": "permission"
-     }
-    },
-    {
-     "id": "t5",
-     "repo": "web",
-     "reqs": "AC-9",
-     "agent": "implementer",
-     "model": "sonnet",
-     "effort": "high",
-     "owns": "web/src/search/url.ts",
-     "after": "t3",
-     "parallel": "no",
-     "status": "todo",
-     "merged": "no",
-     "work": "-",
-     "started_at": null,
-     "pane": null
-    },
-    {
-     "id": "v1",
-     "repo": "api, web",
-     "reqs": "all",
-     "agent": "verifier",
-     "model": "opus",
-     "effort": "high",
-     "owns": "-",
-     "after": "t5",
-     "parallel": "no",
-     "status": "todo",
-     "merged": "-",
-     "work": "-",
-     "started_at": null,
-     "pane": null
-    }
-   ],
-   "panes": [
-    {
-     "id": "block:01a27262-0000-7000-8000-000000000012",
-     "name": "t2-test-writer",
-     "state": "working",
-     "last_line": "Write web/test/search/facets.spec.ts"
-    },
-    {
-     "id": "block:01a27262-0000-7000-8000-000000000013",
-     "name": "t3-implementer",
-     "state": "working",
-     "last_line": "Bash pnpm test facets  14 passed"
-    },
-    {
-     "id": "block:01a27262-0000-7000-8000-000000000014",
-     "name": "t4-implementer",
-     "state": "permission",
-     "last_line": "Do you want to proceed? Bash: pnpm add @tanstack/react-virtual"
-    }
-   ],
-   "attempts": [
-    {
-     "n": 2,
-     "decision": "rejected",
-     "feedback": "Counts must update without a page reload. AC-6 was read too narrowly.",
+     "feedback": "Retries are not idempotent across tabs.\nStore the key before calling the provider.",
+     "summary": "Failed card payments are retried up to three times with backoff. Two criteria fail: a retry from a second tab charges twice.",
+     "mtime": "2026-12-14T02:44:02Z",
+     "risks": {
+      "high": 1,
+      "medium": 0,
+      "low": 0,
+      "other": 0
+     },
+     "look_first": [
+      {
+       "location": "api/src/payments/idempotency.ts:18",
+       "why": "the key is written after the provider call"
+      }
+     ],
+     "not_verified": [],
      "ac_total": 10,
      "ac_pass": 8,
      "ac_fail": 2,
-     "ac_unverified": 0,
-     "summary": "Facets come from the API, but counts are fetched once per page load.",
-     "mtime": "2026-12-14T13:12:00Z"
-    },
-    {
-     "n": 1,
-     "decision": "rejected",
-     "feedback": "Facets are computed in the browser. They must come from the API.",
-     "ac_total": 10,
-     "ac_pass": 6,
-     "ac_fail": 4,
-     "ac_unverified": 0,
-     "summary": "Facet UI works on client-side data only.",
-     "mtime": "2026-12-14T11:58:00Z"
+     "ac_unverified": 0
     }
    ],
    "log": [
     {
-     "time": "2026-12-14T13:58:00Z",
-     "phase": "build",
-     "event": "t2 started in pane t2-test-writer"
+     "time": "2026-12-14T13:20:05Z",
+     "phase": "awaiting-human",
+     "event": "attempt 2 report written"
     },
     {
-     "time": "2026-12-14T13:56:00Z",
-     "phase": "build",
-     "event": "t4 started in pane t4-implementer"
+     "time": "2026-12-14T13:12:09Z",
+     "phase": "verify",
+     "event": "verifier: 9 of 10 AC pass, 1 unverified"
     },
     {
-     "time": "2026-12-14T13:55:00Z",
-     "phase": "build",
-     "event": "t3 retried, model raised to opus"
+     "time": "2026-12-14T12:41:30Z",
+     "phase": "simplify",
+     "event": "simplifier: 538 -> 471 lines"
     },
     {
-     "time": "2026-12-14T13:49:00Z",
+     "time": "2026-12-14T11:05:00Z",
      "phase": "build",
-     "event": "t1 merged into factory/search-facets"
+     "event": "fix-round 1: t2 reopened"
     },
     {
-     "time": "2026-12-14T13:40:00Z",
+     "time": "2026-12-14T11:02:18Z",
+     "phase": "awaiting-human",
+     "event": "attempt 1 rejected: retries are not idempotent across tabs"
+    },
+    {
+     "time": "2026-12-14T10:10:00Z",
+     "phase": "awaiting-human",
+     "event": "attempt 1 report written"
+    },
+    {
+     "time": "2026-12-14T10:05:44Z",
+     "phase": "verify",
+     "event": "verifier: 8 of 10 AC pass"
+    },
+    {
+     "time": "2026-12-14T09:40:51Z",
+     "phase": "build",
+     "event": "t2, t3, t4 done, merged"
+    },
+    {
+     "time": "2026-12-14T09:02:35Z",
+     "phase": "build",
+     "event": "t4 started in pane t4-test-writer"
+    },
+    {
+     "time": "2026-12-14T09:02:30Z",
+     "phase": "build",
+     "event": "t3 started in pane t3-implementer"
+    },
+    {
+     "time": "2026-12-14T09:01:13Z",
+     "phase": "build",
+     "event": "t2 started in pane t2-implementer"
+    },
+    {
+     "time": "2026-12-14T08:58:40Z",
+     "phase": "build",
+     "event": "t1 done, merged"
+    },
+    {
+     "time": "2026-12-14T08:15:02Z",
+     "phase": "build",
+     "event": "t1 started in pane t1-implementer"
+    },
+    {
+     "time": "2026-12-14T08:14:21Z",
      "phase": "plan",
-     "event": "attempt 3 opened · planner: 6 tasks"
+     "event": "planner wrote 4 tasks"
     },
     {
-     "time": "2026-12-14T13:12:00Z",
-     "phase": "report",
-     "event": "attempt 2 rejected → spec v3"
-    }
-   ]
-  },
-  {
-   "name": "admin-audit-log",
-   "phase": "interview",
-   "scale": null,
-   "attempt": 1,
-   "max_attempts": 5,
-   "fix_round": 0,
-   "max_fix_rounds": 2,
-   "next": "interview question 3 of 7",
-   "updated": "2026-12-14T13:30:00Z",
-   "repos": [],
-   "tasks": [],
-   "panes": [],
-   "attempts": [],
-   "log": [
-    {
-     "time": "2026-12-14T13:30:00Z",
-     "phase": "interview",
-     "event": "spec-critic: 7 questions"
-    },
-    {
-     "time": "2026-12-14T13:20:00Z",
+     "time": "2026-12-14T08:10:00Z",
      "phase": "spec",
-     "event": "spec drafted"
+     "event": "spec confirmed with 4 requirements"
+    }
+   ],
+   "goal": "A shopper whose card payment fails can retry from the checkout page without being charged twice. The retry keeps the cart and the chosen delivery slot.",
+   "goal_line": "A shopper whose card payment fails can retry from the checkout page without being charged twice.",
+   "non_goals": [
+    "New payment methods.",
+    "Retrying on the order history page.",
+    "Changing the payment provider's timeout."
+   ],
+   "spec_status": "confirmed",
+   "stage": "report",
+   "progress": {
+    "total": 4,
+    "done": 4,
+    "running": 0,
+    "blocked": 0,
+    "todo": 0
+   },
+   "timeline": [
+    {
+     "time": "2026-12-14T13:20:05Z",
+     "phase": "awaiting-human",
+     "kind": "report",
+     "text": "attempt 2 report written",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T13:12:09Z",
+     "phase": "verify",
+     "kind": "result",
+     "text": "verifier: 9 of 10 AC pass, 1 unverified",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T12:41:30Z",
+     "phase": "simplify",
+     "kind": "note",
+     "text": "simplifier: 538 -> 471 lines",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T11:05:00Z",
+     "phase": "build",
+     "kind": "fix",
+     "text": "fix-round 1: t2 reopened",
+     "tasks": [
+      "t2"
+     ]
+    },
+    {
+     "time": "2026-12-14T11:02:18Z",
+     "phase": "awaiting-human",
+     "kind": "you",
+     "text": "attempt 1 rejected: retries are not idempotent across tabs",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T10:10:00Z",
+     "phase": "awaiting-human",
+     "kind": "report",
+     "text": "attempt 1 report written",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T10:05:44Z",
+     "phase": "verify",
+     "kind": "result",
+     "text": "verifier: 8 of 10 AC pass",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T08:15:02Z",
+     "phase": "build",
+     "kind": "progress",
+     "started": [
+      "t1",
+      "t2",
+      "t3",
+      "t4"
+     ],
+     "done": [
+      "t1",
+      "t2",
+      "t3",
+      "t4"
+     ],
+     "merged": [
+      "t1",
+      "t2",
+      "t3",
+      "t4"
+     ],
+     "end": "2026-12-14T09:40:51Z"
+    },
+    {
+     "time": "2026-12-14T08:14:21Z",
+     "phase": "plan",
+     "kind": "note",
+     "text": "planner wrote 4 tasks",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T08:10:00Z",
+     "phase": "spec",
+     "kind": "note",
+     "text": "spec confirmed with 4 requirements",
+     "tasks": []
+    }
+   ],
+   "waiting": [
+    {
+     "kind": "decision",
+     "topic": "checkout-retry",
+     "attempt": 2,
+     "title": "checkout-retry: attempt 2 report is ready",
+     "detail": "9 of 10 AC pass, 1 not verified",
+     "action": "Read the report, then type approve or your feedback in the orchestrator session.",
+     "check_failed": 3
     }
    ]
   },
@@ -455,7 +589,7 @@
    "max_attempts": 5,
    "fix_round": 0,
    "max_fix_rounds": 2,
-   "next": "-",
+   "next": "none; shipped as a pull request",
    "updated": "2026-12-13T17:00:00Z",
    "repos": [
     {
@@ -465,30 +599,906 @@
      "approved_tree": "9b1c0de4f1a2"
     }
    ],
-   "tasks": [],
+   "tasks": [
+    {
+     "id": "t1",
+     "repo": "api",
+     "reqs": "R1-AC1, R1-AC2",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "high",
+     "owns": "api/src/limits/window.ts",
+     "after": null,
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t1-implementer.md",
+     "started_at": "2026-12-13T14:12:00Z",
+     "pane": null,
+     "title": "Sliding-window counter per API key",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Replace the fixed-minute counter with a sliding window.",
+     "brief": "Goal: Replace the fixed-minute counter with a sliding window.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R1",
+       "title": "Sliding window",
+       "acs": [
+        {
+         "id": "R1-AC1",
+         "text": "100 requests in any 60 seconds pass, the 101st answers 429"
+        },
+        {
+         "id": "R1-AC2",
+         "text": "the window slides per API key"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [],
+     "level": 0
+    },
+    {
+     "id": "t2",
+     "repo": "api",
+     "reqs": "R1-AC3, R2-AC1",
+     "agent": "test-writer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "api/test/limits/**",
+     "after": "t1",
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t2-test-writer.md",
+     "started_at": "2026-12-13T14:52:00Z",
+     "pane": null,
+     "title": "Limit tests from the spec",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Write the limit and header tests from the spec.",
+     "brief": "Goal: Write the limit and header tests from the spec.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R1",
+       "title": "Sliding window",
+       "acs": [
+        {
+         "id": "R1-AC3",
+         "text": "a burst across a minute boundary is limited"
+        }
+       ]
+      },
+      {
+       "id": "R2",
+       "title": "Headers",
+       "acs": [
+        {
+         "id": "R2-AC1",
+         "text": "a 429 answer carries `Retry-After`"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
+    },
+    {
+     "id": "t3",
+     "repo": "api",
+     "reqs": "R2-AC1",
+     "agent": "implementer",
+     "model": "haiku",
+     "effort": "low",
+     "owns": "api/src/limits/headers.ts",
+     "after": "t1",
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t3-implementer.md",
+     "started_at": "2026-12-13T15:20:00Z",
+     "pane": null,
+     "title": "Retry-After header is missing on the 429 answer",
+     "is_fix": true,
+     "fix_for": "t2",
+     "summary": "R2 Headers",
+     "brief": null,
+     "brief_source": null,
+     "requirements": [
+      {
+       "id": "R2",
+       "title": "Headers",
+       "acs": [
+        {
+         "id": "R2-AC1",
+         "text": "a 429 answer carries `Retry-After`"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
+    }
+   ],
    "panes": [],
    "attempts": [
     {
      "n": 1,
      "decision": "approved",
      "feedback": null,
-     "ac_total": 5,
-     "ac_pass": 5,
+     "summary": "Sliding-window limits per API key. All 4 criteria pass.",
+     "mtime": "2026-12-19T12:38:52Z",
+     "risks": {
+      "high": 0,
+      "medium": 0,
+      "low": 1,
+      "other": 0
+     },
+     "look_first": [
+      {
+       "location": "api/src/limits/window.ts:18-44",
+       "why": "the sliding-window arithmetic."
+      }
+     ],
+     "not_verified": [],
+     "ac_total": 4,
+     "ac_pass": 4,
      "ac_fail": 0,
-     "ac_unverified": 0,
-     "summary": "Sliding-window limits per API key.",
-     "mtime": "2026-12-13T16:10:00Z"
+     "ac_unverified": 0
     }
    ],
    "log": [
     {
      "time": "2026-12-13T17:00:00Z",
      "phase": "shipped",
-     "event": "pushed factory/rate-limit-v2"
+     "event": "pushed factory/rate-limit-v2, pull request opened"
+    },
+    {
+     "time": "2026-12-13T16:40:00Z",
+     "phase": "awaiting-human",
+     "event": "attempt 1 approved"
+    },
+    {
+     "time": "2026-12-13T16:10:00Z",
+     "phase": "report",
+     "event": "attempts/1.md written"
+    },
+    {
+     "time": "2026-12-13T15:58:00Z",
+     "phase": "verify",
+     "event": "verifier DONE: 5 PASS, 0 FAIL, 0 UNVERIFIED"
+    },
+    {
+     "time": "2026-12-13T15:35:00Z",
+     "phase": "build",
+     "event": "t3 done, merged"
+    },
+    {
+     "time": "2026-12-13T15:21:00Z",
+     "phase": "build",
+     "event": "t3 started"
+    },
+    {
+     "time": "2026-12-13T15:20:00Z",
+     "phase": "build",
+     "event": "t2 PARTIAL->done: 1 header test fails; added fix task t3: Retry-After header is missing on the 429 answer"
+    },
+    {
+     "time": "2026-12-13T14:52:00Z",
+     "phase": "build",
+     "event": "t2 started"
+    },
+    {
+     "time": "2026-12-13T14:50:00Z",
+     "phase": "build",
+     "event": "t1 done, merged"
+    },
+    {
+     "time": "2026-12-13T14:12:00Z",
+     "phase": "build",
+     "event": "t1 started"
+    },
+    {
+     "time": "2026-12-13T14:10:00Z",
+     "phase": "plan",
+     "event": "planner wrote 2 tasks"
+    },
+    {
+     "time": "2026-12-13T14:02:00Z",
+     "phase": "spec",
+     "event": "spec confirmed with 2 requirements"
     }
    ],
-   "errors": [
-    "LOG.md line 14: no timestamp"
+   "goal": "API keys are limited by a sliding window instead of a fixed minute, so a burst at the minute boundary no longer doubles the allowance.",
+   "goal_line": "API keys are limited by a sliding window instead of a fixed minute, so a burst at the minute boundary no longer doubles the allowance.",
+   "non_goals": [
+    "Per-endpoint limits."
+   ],
+   "spec_status": "confirmed",
+   "stage": "ship",
+   "progress": {
+    "total": 3,
+    "done": 3,
+    "running": 0,
+    "blocked": 0,
+    "todo": 0
+   },
+   "timeline": [
+    {
+     "time": "2026-12-13T17:00:00Z",
+     "phase": "shipped",
+     "kind": "note",
+     "text": "pushed factory/rate-limit-v2, pull request opened",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-13T16:40:00Z",
+     "phase": "awaiting-human",
+     "kind": "you",
+     "text": "attempt 1 approved",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-13T16:10:00Z",
+     "phase": "report",
+     "kind": "report",
+     "text": "attempts/1.md written",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-13T15:58:00Z",
+     "phase": "verify",
+     "kind": "result",
+     "text": "verifier DONE: 5 PASS, 0 FAIL, 0 UNVERIFIED",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-13T15:21:00Z",
+     "phase": "build",
+     "kind": "progress",
+     "started": [
+      "t3"
+     ],
+     "done": [
+      "t3"
+     ],
+     "merged": [
+      "t3"
+     ],
+     "end": "2026-12-13T15:35:00Z"
+    },
+    {
+     "time": "2026-12-13T15:20:00Z",
+     "phase": "build",
+     "kind": "fix",
+     "text": "t2 PARTIAL->done: 1 header test fails; added fix task t3: Retry-After header is missing on the 429 answer",
+     "tasks": [
+      "t2",
+      "t3"
+     ]
+    },
+    {
+     "time": "2026-12-13T14:12:00Z",
+     "phase": "build",
+     "kind": "progress",
+     "started": [
+      "t1",
+      "t2"
+     ],
+     "done": [
+      "t1"
+     ],
+     "merged": [
+      "t1"
+     ],
+     "end": "2026-12-13T14:52:00Z"
+    },
+    {
+     "time": "2026-12-13T14:10:00Z",
+     "phase": "plan",
+     "kind": "note",
+     "text": "planner wrote 2 tasks",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-13T14:02:00Z",
+     "phase": "spec",
+     "kind": "note",
+     "text": "spec confirmed with 2 requirements",
+     "tasks": []
+    }
+   ],
+   "waiting": []
+  },
+  {
+   "name": "search-facets",
+   "phase": "build",
+   "scale": "M",
+   "attempt": 3,
+   "max_attempts": 5,
+   "fix_round": 0,
+   "max_fix_rounds": 2,
+   "next": "wait for t3, t4 and t5, then merge them into factory/search-facets",
+   "updated": "2026-12-14T13:58:40Z",
+   "repos": [
+    {
+     "repo": "api",
+     "branch": "factory/search-facets",
+     "base": "main",
+     "approved_tree": null
+    },
+    {
+     "repo": "web",
+     "branch": "factory/search-facets",
+     "base": "main",
+     "approved_tree": null
+    }
+   ],
+   "tasks": [
+    {
+     "id": "t1",
+     "repo": "api",
+     "reqs": "R1-AC1, R1-AC2",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "high",
+     "owns": "api/src/search/facets.ts",
+     "after": null,
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t1-implementer.md",
+     "started_at": "2026-12-14T09:06:02Z",
+     "pane": null,
+     "title": "Add per-brand, per-price-band and per-rating counts to the search response.",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Add per-brand, per-price-band and per-rating counts to the search response.",
+     "brief": "Goal: Add per-brand, per-price-band and per-rating counts to the search response.\nOut of scope: the index rebuild (t2) and caching (t6).\nDone when: R1-AC1 and R1-AC2 pass; `pnpm test facets`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R1",
+       "title": "Facet counts in the search API",
+       "acs": [
+        {
+         "id": "R1-AC1",
+         "text": "`GET /search?q=shoe` returns a `facets` object with a count per brand"
+        },
+        {
+         "id": "R1-AC2",
+         "text": "a facet with zero matches is omitted"
+        }
+       ]
+      }
+     ],
+     "result": {
+      "status": "DONE",
+      "per_ac": [
+       "R1-AC1: done — api/src/search/facets.ts:41",
+       "R1-AC2: done — api/src/search/facets.ts:58"
+      ],
+      "root_cause": null,
+      "not_done": null
+     },
+     "deps": [],
+     "level": 0
+    },
+    {
+     "id": "t2",
+     "repo": "api",
+     "reqs": "R2-AC1",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "api/src/search/index.ts",
+     "after": "t1",
+     "parallel": "no",
+     "status": "done",
+     "merged": "yes",
+     "work": "work/t2-implementer.md",
+     "started_at": "2026-12-14T13:41:12Z",
+     "pane": null,
+     "title": "Rebuild the facet index when a product's brand changes.",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Rebuild the facet index when a product's brand changes.",
+     "brief": "Goal: Rebuild the facet index when a product's brand changes.\nOut of scope: counts in the response.\nDone when: R2-AC1 passes; `pnpm test index`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R2",
+       "title": "Facet index",
+       "acs": [
+        {
+         "id": "R2-AC1",
+         "text": "the index is rebuilt when a product changes brand"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
+    },
+    {
+     "id": "t3",
+     "repo": "web",
+     "reqs": "R3-AC1, R3-AC2",
+     "agent": "implementer",
+     "model": "opus",
+     "effort": "high",
+     "owns": "web/src/search/*",
+     "after": "t1",
+     "parallel": "yes",
+     "status": "running",
+     "merged": "no",
+     "work": "work/t3-implementer.md",
+     "started_at": "2026-12-14T13:46:00Z",
+     "pane": {
+      "id": "block:01a2f000-0000-7000-8000-000000000003",
+      "name": "t3-implementer",
+      "state": "working"
+     },
+     "title": "Facet panel on the search page",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Build the facet panel on the search page and keep the URL in step with the chosen facets.",
+     "brief": "Goal: Build the facet panel on the search page and keep the URL in step with the chosen facets.\nOut of scope: the chip row above the results (t4).\nDone when: R3-AC1 and R3-AC2 pass; `pnpm test Facets a11y`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R3",
+       "title": "Facet panel in the web search page",
+       "acs": [
+        {
+         "id": "R3-AC1",
+         "text": "choosing a facet updates the result list and the URL"
+        },
+        {
+         "id": "R3-AC2",
+         "text": "the panel is usable with the keyboard alone"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
+    },
+    {
+     "id": "t4",
+     "repo": "web",
+     "reqs": "R4-AC1",
+     "agent": "implementer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "web/src/components/FacetChip.tsx",
+     "after": "t1",
+     "parallel": "yes",
+     "status": "running",
+     "merged": "no",
+     "work": "work/t4-implementer.md",
+     "started_at": "2026-12-14T13:46:05Z",
+     "pane": {
+      "id": "block:01a2f000-0000-7000-8000-000000000004",
+      "name": "t4-implementer",
+      "state": "permission"
+     },
+     "title": "Chips for the active facets",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Show each active facet as a chip that removes it when pressed.",
+     "brief": "Goal: Show each active facet as a chip that removes it when pressed.\nOut of scope: the panel itself.\nDone when: R4-AC1 passes; `pnpm test FacetChip`.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R4",
+       "title": "Active facet chips",
+       "acs": [
+        {
+         "id": "R4-AC1",
+         "text": "each active facet shows as a removable chip above the results"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
+    },
+    {
+     "id": "t5",
+     "repo": "web",
+     "reqs": "R3-AC1, R4-AC1",
+     "agent": "test-writer",
+     "model": "sonnet",
+     "effort": "medium",
+     "owns": "web/src/search/*.test.ts",
+     "after": "t1",
+     "parallel": "yes",
+     "status": "running",
+     "merged": "no",
+     "work": "work/t5-test-writer.md",
+     "started_at": "2026-12-14T13:46:09Z",
+     "pane": {
+      "id": "block:01a2f000-0000-7000-8000-000000000005",
+      "name": "t5-test-writer",
+      "state": "gone"
+     },
+     "title": "Write tests for the panel and the chips from the spec, not from the components.",
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "Write tests for the panel and the chips from the spec, not from the components.",
+     "brief": "Write tests for the panel and the chips from the spec, not from the components.\nDone when: the tests fail before t3 and t4 merge and pass after.",
+     "brief_source": "planner",
+     "requirements": [
+      {
+       "id": "R3",
+       "title": "Facet panel in the web search page",
+       "acs": [
+        {
+         "id": "R3-AC1",
+         "text": "choosing a facet updates the result list and the URL"
+        }
+       ]
+      },
+      {
+       "id": "R4",
+       "title": "Active facet chips",
+       "acs": [
+        {
+         "id": "R4-AC1",
+         "text": "each active facet shows as a removable chip above the results"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t1"
+     ],
+     "level": 1
+    },
+    {
+     "id": "t6",
+     "repo": "api",
+     "reqs": "R2-AC2",
+     "agent": "implementer",
+     "model": "haiku",
+     "effort": "low",
+     "owns": "api/src/search/cache.ts",
+     "after": "t2",
+     "parallel": "no",
+     "status": "todo",
+     "merged": "no",
+     "work": null,
+     "started_at": null,
+     "pane": null,
+     "title": null,
+     "is_fix": false,
+     "fix_for": null,
+     "summary": "R2 Facet index",
+     "brief": null,
+     "brief_source": null,
+     "requirements": [
+      {
+       "id": "R2",
+       "title": "Facet index",
+       "acs": [
+        {
+         "id": "R2-AC2",
+         "text": "facet counts are cached for 60 seconds"
+        }
+       ]
+      }
+     ],
+     "result": null,
+     "deps": [
+      "t2"
+     ],
+     "level": 2
+    }
+   ],
+   "panes": [
+    {
+     "id": "block:01a2f000-0000-7000-8000-000000000003",
+     "name": "t3-implementer",
+     "state": "working",
+     "last_line": "✻ Thinking… (esc to interrupt)"
+    },
+    {
+     "id": "block:01a2f000-0000-7000-8000-000000000004",
+     "name": "t4-implementer",
+     "state": "permission",
+     "last_line": "╰──────────────────────────────────────────────╯",
+     "prompt": "Do you want to proceed?"
+    },
+    {
+     "id": "block:01a2f000-0000-7000-8000-000000000005",
+     "name": "t5-test-writer",
+     "state": "gone",
+     "last_line": null
+    }
+   ],
+   "attempts": [
+    {
+     "n": 2,
+     "decision": "rejected",
+     "feedback": "Chips overflow on mobile.\nEmpty facets are still shown when a filter removes every result.",
+     "summary": "Facet filters for search are built in api and web. Two web criteria fail.",
+     "mtime": "2026-12-14T02:44:02Z",
+     "risks": {
+      "high": 0,
+      "medium": 0,
+      "low": 1,
+      "other": 0
+     },
+     "look_first": [
+      {
+       "location": "api/src/search/facets.ts:31",
+       "why": "the aggregation that builds the counts"
+      }
+     ],
+     "not_verified": [],
+     "ac_total": 10,
+     "ac_pass": 8,
+     "ac_fail": 2,
+     "ac_unverified": 0
+    },
+    {
+     "n": 1,
+     "decision": "rejected",
+     "feedback": "Facet counts ignore the active filters.",
+     "summary": "Facet filters for search are built in api and web. Counts are wrong when a filter is active.",
+     "mtime": "2026-12-14T02:44:02Z",
+     "risks": {
+      "high": 0,
+      "medium": 0,
+      "low": 1,
+      "other": 0
+     },
+     "look_first": [
+      {
+       "location": "api/src/search/facets.ts:31",
+       "why": "the aggregation that builds the counts"
+      }
+     ],
+     "not_verified": [],
+     "ac_total": 9,
+     "ac_pass": 7,
+     "ac_fail": 2,
+     "ac_unverified": 0
+    }
+   ],
+   "log": [
+    {
+     "time": "2026-12-14T13:46:09Z",
+     "phase": "build",
+     "event": "t5 started in pane t5-test-writer"
+    },
+    {
+     "time": "2026-12-14T13:46:05Z",
+     "phase": "build",
+     "event": "t4 started in pane t4-implementer"
+    },
+    {
+     "time": "2026-12-14T13:46:00Z",
+     "phase": "build",
+     "event": "t3 started in pane t3-implementer"
+    },
+    {
+     "time": "2026-12-14T13:41:12Z",
+     "phase": "build",
+     "event": "t2 done, merged"
+    },
+    {
+     "time": "2026-12-14T13:40:00Z",
+     "phase": "plan",
+     "event": "planner wrote 6 tasks"
+    },
+    {
+     "time": "2026-12-14T12:20:14Z",
+     "phase": "awaiting-human",
+     "event": "attempt 2 rejected: chips overflow on mobile, empty facets shown"
+    },
+    {
+     "time": "2026-12-14T11:55:00Z",
+     "phase": "awaiting-human",
+     "event": "attempt 2 report written"
+    },
+    {
+     "time": "2026-12-14T11:52:31Z",
+     "phase": "verify",
+     "event": "verifier: 8 of 10 AC pass"
+    },
+    {
+     "time": "2026-12-14T10:45:10Z",
+     "phase": "build",
+     "event": "t1 reopened for filter-aware counts"
+    },
+    {
+     "time": "2026-12-14T10:40:22Z",
+     "phase": "awaiting-human",
+     "event": "attempt 1 rejected: facet counts ignore active filters"
+    },
+    {
+     "time": "2026-12-14T10:15:00Z",
+     "phase": "awaiting-human",
+     "event": "attempt 1 report written"
+    },
+    {
+     "time": "2026-12-14T10:12:09Z",
+     "phase": "verify",
+     "event": "verifier: 7 of 9 AC pass"
+    },
+    {
+     "time": "2026-12-14T09:31:47Z",
+     "phase": "build",
+     "event": "t1 done, merged"
+    },
+    {
+     "time": "2026-12-14T09:06:02Z",
+     "phase": "build",
+     "event": "t1 started in pane t1-implementer"
+    },
+    {
+     "time": "2026-12-14T09:05:30Z",
+     "phase": "plan",
+     "event": "planner wrote 5 tasks"
+    },
+    {
+     "time": "2026-12-14T09:02:11Z",
+     "phase": "spec",
+     "event": "spec confirmed with 4 requirements"
+    }
+   ],
+   "goal": "Shoppers narrow search results by brand, price band and rating without a full page reload.",
+   "goal_line": "Shoppers narrow search results by brand, price band and rating without a full page reload.",
+   "non_goals": [
+    "Facets on the category pages.",
+    "Saving a facet selection per shopper."
+   ],
+   "spec_status": null,
+   "stage": "build",
+   "progress": {
+    "total": 6,
+    "done": 2,
+    "running": 3,
+    "blocked": 0,
+    "todo": 1
+   },
+   "timeline": [
+    {
+     "time": "2026-12-14T13:41:12Z",
+     "phase": "build",
+     "kind": "progress",
+     "started": [
+      "t3",
+      "t4",
+      "t5"
+     ],
+     "done": [
+      "t2"
+     ],
+     "merged": [
+      "t2"
+     ],
+     "end": "2026-12-14T13:46:09Z"
+    },
+    {
+     "time": "2026-12-14T13:40:00Z",
+     "phase": "plan",
+     "kind": "note",
+     "text": "planner wrote 6 tasks",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T12:20:14Z",
+     "phase": "awaiting-human",
+     "kind": "you",
+     "text": "attempt 2 rejected: chips overflow on mobile, empty facets shown",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T11:55:00Z",
+     "phase": "awaiting-human",
+     "kind": "report",
+     "text": "attempt 2 report written",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T11:52:31Z",
+     "phase": "verify",
+     "kind": "result",
+     "text": "verifier: 8 of 10 AC pass",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T10:45:10Z",
+     "phase": "build",
+     "kind": "note",
+     "text": "t1 reopened for filter-aware counts",
+     "tasks": [
+      "t1"
+     ]
+    },
+    {
+     "time": "2026-12-14T10:40:22Z",
+     "phase": "awaiting-human",
+     "kind": "you",
+     "text": "attempt 1 rejected: facet counts ignore active filters",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T10:15:00Z",
+     "phase": "awaiting-human",
+     "kind": "report",
+     "text": "attempt 1 report written",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T10:12:09Z",
+     "phase": "verify",
+     "kind": "result",
+     "text": "verifier: 7 of 9 AC pass",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T09:06:02Z",
+     "phase": "build",
+     "kind": "progress",
+     "started": [
+      "t1"
+     ],
+     "done": [
+      "t1"
+     ],
+     "merged": [
+      "t1"
+     ],
+     "end": "2026-12-14T09:31:47Z"
+    },
+    {
+     "time": "2026-12-14T09:05:30Z",
+     "phase": "plan",
+     "kind": "note",
+     "text": "planner wrote 5 tasks",
+     "tasks": []
+    },
+    {
+     "time": "2026-12-14T09:02:11Z",
+     "phase": "spec",
+     "kind": "note",
+     "text": "spec confirmed with 4 requirements",
+     "tasks": []
+    }
+   ],
+   "waiting": [
+    {
+     "kind": "permission",
+     "topic": "search-facets",
+     "pane_id": "block:01a2f000-0000-7000-8000-000000000004",
+     "title": "t4-implementer asks for permission",
+     "detail": "Do you want to proceed?",
+     "action": "Answer the prompt in its pane."
+    }
    ]
   }
  ]

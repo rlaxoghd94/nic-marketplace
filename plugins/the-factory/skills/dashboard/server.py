@@ -26,9 +26,15 @@ except Exception:  # a copy of the dashboard without the plugin's scripts still 
 SKIP_DIRS = {"wiki", "work"}
 TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 LOG_LIMIT = 50
+TIMELINE_LIMIT = 80
 TEXT_LIMIT = 4000               # a brief or a root cause longer than this is cut; the file has the rest
 RESULT_LINES = 30
 PANE_QUIET_S = 10 * 60          # a pane whose screen has not changed for this long is shown as quiet
+# The six steps a person follows, and the STATE.md phases that belong to each.
+STAGES = (("spec", ("spec", "interview")), ("plan", ("plan",)), ("build", ("build", "simplify")),
+          ("verify", ("verify",)), ("report", ("report", "awaiting-human")), ("ship", ("approved", "shipped")))
+TASK_COLS = ("id", "repo", "reqs", "agent", "model/effort", "owns", "after", "parallel", "status", "merged", "work")
+TASK_STATUS = {"todo", "running", "done", "blocked", "retired"}
 ACTIVE_PHASES = {"plan", "build", "simplify", "verify", "report"}  # phases where the orchestrator should be moving
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -101,6 +107,7 @@ KO = {
     "저장소": "repos", "요약": "summary", "인수 기준": "acceptance criteria", "검증하지 못한 항목": "not verified",
     "위험": "risks", "먼저 보실 곳": "where to look first", "가정과 spec과의 차이": "assumptions and deviations",
     "간결화": "simplification", "결정": "decision", "근거": "evidence", "검토 메모": "review notes",
+    "목표": "goal", "범위 밖": "non-goals",
 }
 HUMAN_CHECKS = ("checks only you", "사람만 할 수 있는 확인")
 
@@ -157,6 +164,43 @@ def parse_panes(value):
     return out
 
 
+def task_row(r):
+    """One row of a Tasks table, by column name -> task dict."""
+    model, effort = None, None
+    me = none_if_blank(r.get("model/effort"))
+    if me:
+        a, _, b = me.partition("/")
+        model, effort = none_if_blank(a), none_if_blank(b)
+    return {
+        "id": none_if_blank(r.get("id")), "repo": none_if_blank(r.get("repo")),
+        "reqs": none_if_blank(r.get("reqs")), "agent": none_if_blank(r.get("agent")),
+        "model": model, "effort": effort, "owns": none_if_blank(r.get("owns")),
+        "after": none_if_blank(r.get("after")), "parallel": none_if_blank(r.get("parallel")),
+        "status": none_if_blank(r.get("status")), "merged": none_if_blank(r.get("merged")),
+        "work": none_if_blank(r.get("work")),
+    }
+
+
+def log_task_rows(text):
+    """Task rows the orchestrator moved from STATE.md to LOG.md to keep STATE.md short: table rows with the
+    Tasks columns, one per line. A later row for the same ID wins."""
+    out = {}
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = split_row(line)
+        if len(cells) == len(TASK_COLS) and cells[8].lower() in TASK_STATUS:
+            t = task_row(dict(zip(TASK_COLS, cells)))
+            if t["id"]:
+                out[t["id"]] = t
+    return list(out.values())
+
+
+def norm_time(t):
+    """`+0900` -> `+09:00`: browsers read only the second form."""
+    return re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", t)
+
+
 def parse_state(text):
     """STATE.md -> (dict, errors). Never raises on bad content."""
     text = strip_comments(text)
@@ -171,21 +215,7 @@ def parse_state(text):
     repos = [{"repo": none_if_blank(r.get("repo")), "branch": none_if_blank(r.get("branch")),
               "base": none_if_blank(r.get("base")), "approved_tree": none_if_blank(r.get("approved-tree"))}
              for r in parse_table(sec.get("repos", []))]
-    tasks = []
-    for r in parse_table(sec.get("tasks", [])):
-        model, effort = None, None
-        me = none_if_blank(r.get("model/effort"))
-        if me:
-            a, _, b = me.partition("/")
-            model, effort = none_if_blank(a), none_if_blank(b)
-        tasks.append({
-            "id": none_if_blank(r.get("id")), "repo": none_if_blank(r.get("repo")),
-            "reqs": none_if_blank(r.get("reqs")), "agent": none_if_blank(r.get("agent")),
-            "model": model, "effort": effort, "owns": none_if_blank(r.get("owns")),
-            "after": none_if_blank(r.get("after")), "parallel": none_if_blank(r.get("parallel")),
-            "status": none_if_blank(r.get("status")), "merged": none_if_blank(r.get("merged")),
-            "work": none_if_blank(r.get("work")),
-        })
+    tasks = [task_row(r) for r in parse_table(sec.get("tasks", []))]
     return {
         "phase": none_if_blank(kv.get("phase")), "scale": none_if_blank(kv.get("scale")),
         "attempt": to_int(kv.get("attempt")), "fix_round": to_int(kv.get("fix-round")),
@@ -198,8 +228,8 @@ def parse_log(text):
     out = []
     for line in text.splitlines():
         parts = line.strip().split(None, 2)
-        if len(parts) >= 2:
-            out.append({"time": parts[0], "phase": parts[1], "event": parts[2] if len(parts) > 2 else ""})
+        if len(parts) >= 2 and not parts[0].startswith(("|", "#", "<")):
+            out.append({"time": norm_time(parts[0]), "phase": parts[1], "event": parts[2] if len(parts) > 2 else ""})
     return out
 
 
@@ -225,14 +255,30 @@ def parse_briefs(text, ids):
     wanted = {i.lower(): i for i in ids if i}
     out, cur = {}, None
     for line in strip_comments(text).splitlines():
-        m = re.match(r"^#{2,3}\s+(.*?)\s*$", line)
-        if m:
-            cur = wanted.get(m.group(1).lower()) if line.startswith("###") else None
+        if re.match(r"^#{2,3}\s", line):
+            cur = brief_heading(line, wanted)[0]
             if cur:
                 out[cur] = []
         elif cur:
             out[cur].append(line)
     return {k: clip("\n".join(v)) for k, v in out.items() if "\n".join(v).strip()}
+
+
+def brief_heading(line, wanted):
+    """`### T1` or `### T1 <what the task makes, in plain words>` -> (task id, title or None); (None, None) for
+    any other heading. `### T1 <-> T2` is a contract."""
+    m = re.match(r"^###\s+(\S+?)[:.]?(?:\s+(.*?))?\s*$", line)
+    tid = wanted.get(m.group(1).lower()) if m else None
+    if not tid or re.match(r"(<-+>?|-+>|↔|⇄|<=>)", m.group(2) or ""):
+        return None, None
+    return tid, none_if_blank(m.group(2))
+
+
+def brief_titles(text, ids):
+    """A planner work file -> {task id: the one line its brief heading carries after the ID}."""
+    wanted = {i.lower(): i for i in ids if i}
+    found = (brief_heading(l, wanted) for l in strip_comments(text).splitlines() if l.startswith("###"))
+    return {tid: clip(title, 200) for tid, title in found if tid and title}
 
 
 def brief_goal(text):
@@ -246,6 +292,23 @@ def brief_goal(text):
 
 def first_line(text):
     return next((l.strip() for l in text.splitlines() if l.strip()), None)
+
+
+def sentences(text, n=1, limit=200):
+    """The first `n` sentences of a paragraph on one line."""
+    flat = " ".join(text.split())
+    out = " ".join(re.split(r"(?<=[.!?。])\s+", flat)[:n])
+    return out if len(out) <= limit else out[:limit].rstrip() + " …"
+
+
+def parse_spec_intro(text):
+    """spec.md -> what the topic makes: its status, the Goal paragraph, one line of it, and the non-goals."""
+    sec = sections(strip_comments(text))
+    goal = "\n".join(l for l in sec.get("goal", []) if not re.match(r"^\s*<.*>\s*$", l)).strip()
+    return {"status": none_if_blank(parse_kv("\n".join(sec.get("", []))).get("status")),
+            "goal": clip(goal, 1500) if goal else None, "goal_line": sentences(goal) if goal else None,
+            "non_goals": [clip(b, 400) for b in bullets(sec.get("non-goals", []))
+                          if none_if_blank(b) and not re.fullmatch(r"(none|없음)\.?", b, re.I)][:30]}
 
 
 def parse_spec(text):
@@ -288,7 +351,120 @@ def parse_result(text):
     cause = paragraph(sec.get("root cause", []))
     if cause and cause.startswith("<") and cause.endswith(">"):
         cause = None
-    return {"status": m.group(1) if m else None, "per_ac": per_ac, "root_cause": clip(cause) if cause else None}
+    left = paragraph(sec.get("not done / blocked", []))
+    if left and (re.fullmatch(r"[-*\s]*(none|없음)\.?", left, re.I) or (left.startswith("<") and left.endswith(">"))):
+        left = None
+    return {"status": m.group(1) if m else None, "per_ac": per_ac, "root_cause": clip(cause) if cause else None,
+            "not_done": clip(left, 800) if left else None}
+
+
+def stage_of(phase):
+    return next((name for name, phases in STAGES if phase in phases), None)
+
+
+def task_progress(tasks):
+    """How many tasks are in each status; a retired task is no longer part of the plan."""
+    live = [t["status"] for t in tasks if t["status"] != "retired"]
+    return {"total": len(live), "done": live.count("done"), "running": live.count("running"),
+            "blocked": live.count("blocked"), "todo": live.count("todo")}
+
+
+def order_tasks(tasks):
+    """Give each task `deps` (the tasks its `after` cell names) and `level`: 0 when it waits for nothing, else one
+    more than the deepest task it waits for. Tasks of one level do not wait for each other."""
+    by_id = {t["id"]: t for t in tasks if t["id"]}
+    for t in tasks:
+        t["deps"] = [d for d in re.split(r"[,\s]+", t["after"] or "") if d in by_id and d != t["id"]]
+
+    def level(t, seen):
+        if "level" not in t:
+            if t["id"] in seen:  # a cycle in `after`: stop here, the plan gate reports it
+                return 0
+            t["level"] = 1 + max((level(by_id[d], seen | {t["id"]}) for d in t["deps"]), default=-1)
+        return t["level"]
+    for t in tasks:
+        level(t, frozenset())
+    return tasks
+
+
+def id_pattern(ids):
+    ids = sorted((re.escape(i) for i in ids if i), key=len, reverse=True)
+    return re.compile(r"(?<![\w-])(" + "|".join(ids) + r")(?![\w])") if ids else None
+
+
+def fix_notes(log, ids):
+    """{fix task id: {"for": the task it repairs or None, "why": one line}} from LOG lines that say
+    `fix task <id>`. `fix task <id>: <text>` gives the line; without it, the rest of the event stands in."""
+    pat, out = id_pattern(ids), {}
+    if not pat:
+        return out
+    for e in log:
+        ev = e["event"]
+        for m in re.finditer(r"fix tasks?\s+(\S+?)(?=[\s:：,;.)]|$)(?:\s*[:：]\s*(.+))?", ev, re.I):
+            tid = next((i for i in ids if i and i.lower() == m.group(1).lower()), None)
+            if not tid or tid in out:
+                continue
+            head = re.sub(r"[;,\s]*(?:added|adds?|opened|created|->|→|=>)?\s*$", "", ev[:m.start()], flags=re.I)
+            head = re.sub(r"^\S+\s+[A-Z]+(?:->\w+)?(?:\s*\([^)]*\))?\s*:\s*", "", head)
+            source = next((x for x in pat.findall(ev[:m.start()]) if x != tid), None)
+            why = (m.group(2) or head).strip()
+            out[tid] = {"for": source, "why": clip(why, 240) if why else None}
+    return out
+
+
+EVENT_KINDS = (
+    ("you", re.compile(r"^human\b|\bhuman:|^attempt\s+\d+\s+(approved|rejected)\b|^(approved|rejected)\b", re.I)),
+    ("fix", re.compile(r"\bfix tasks?\b|\bfix-round\s+\d", re.I)),
+    ("result", re.compile(r"\b\d+\s+(PASS|FAIL|UNVERIFIED|HIGH|MEDIUM|LOW)\b|\bof\s+\d+\s+AC\b")),
+    ("issue", re.compile(r"\b(PARTIAL|BLOCKED|SPEC-GAP|INCOMPLETE|FAIL(ED)?|blocked|failed|conflict|timed out)\b")),
+    ("report", re.compile(r"attempts/\d+\.md|\breport written\b", re.I)),
+)
+
+
+def timeline(log, ids):
+    """LOG lines (oldest first) -> the events a person follows, newest first. A line that decides, fails, repairs
+    or reports is one event with its text. Lines that only say a task started, finished or was merged are
+    counted together into one `progress` event until the next such line."""
+    pat = id_pattern(ids)
+    out, run = [], None
+    for e in log:
+        ev = e["event"]
+        tasks = list(dict.fromkeys(pat.findall(ev))) if pat else []
+        kind = next((k for k, rx in EVENT_KINDS if rx.search(ev)), None)
+        step = None
+        if kind is None:
+            if re.search(r"\bmerged\b", ev, re.I) and tasks and not re.search(r"\bstarted\b", ev, re.I):
+                step = "merged" if not re.search(r"\bdone\b", ev, re.I) else "done"
+            elif re.search(r"\bstarted\b", ev, re.I):
+                step = "started"
+            elif re.search(r"\bdone\b", ev, re.I) and tasks:
+                step = "done"
+        if step is None:
+            run = None
+            out.append({"time": e["time"], "phase": e["phase"], "kind": kind or "note", "text": ev, "tasks": tasks})
+            continue
+        names = tasks or re.findall(r"(?<![\w/.-])[a-z]\d+-[a-z][a-z-]*(?![\w.])", ev)
+        if run is None or run["phase"] != e["phase"]:
+            run = {"time": e["time"], "phase": e["phase"], "kind": "progress",
+                   "started": [], "done": [], "merged": []}
+            out.append(run)
+        run["end"] = e["time"]
+        for n in names:
+            if n not in run[step]:
+                run[step].append(n)
+            if step == "done" and re.search(r"\bmerged\b", ev, re.I) and n not in run["merged"]:
+                run["merged"].append(n)
+    return [e for e in reversed(out) if e["kind"] != "progress" or e["started"] or e["done"] or e["merged"]]
+
+
+def risk_counts(risks):
+    """Risk lines -> how many of each severity; a line that names none counts as `other`."""
+    names = {"high": "high", "높음": "high", "medium": "medium", "중간": "medium", "low": "low", "낮음": "low"}
+    out = {"high": 0, "medium": 0, "low": 0, "other": 0}
+    for r in risks:
+        m = re.match(r"^[\s*`\[]*(high|medium|low|높음|중간|낮음)", r, re.I)
+        out[names[m.group(1).lower()] if m else "other"] += 1
+    return out
 
 
 def split_dash(item):
@@ -515,24 +691,27 @@ def planner_briefs(tdir, ids):
         files = sorted((e.path for e in os.scandir(os.path.join(tdir, "work"))
                         if e.name.endswith("-planner.md") and e.is_file()), key=os.path.getmtime)
     except OSError:
-        return {}
-    out = {}
+        return {}, {}
+    out, titles = {}, {}
     for path in files:
         try:
-            out.update(parse_briefs(read(path), ids))
+            text = read(path)
         except OSError:
-            pass
-    return out
+            continue
+        out.update(parse_briefs(text, ids))
+        titles.update(brief_titles(text, ids))
+    return out, titles
 
 
-def describe_tasks(tdir, tasks):
+def describe_tasks(tdir, tasks, log=()):
     """Say what each task is, from what the run already wrote: the planner's brief, else the brief file a pane
     agent was started with, and the spec's text for the requirements the task covers. Reads only."""
     try:
         spec = parse_spec(read(os.path.join(tdir, "spec.md")))
     except OSError:
         spec = {}
-    briefs = planner_briefs(tdir, [t["id"] for t in tasks])
+    ids = [t["id"] for t in tasks]
+    (briefs, titles), fixes = planner_briefs(tdir, ids), fix_notes(log, ids)
     for t in tasks:
         tid, own = t["id"], f"work/{t['id']}-{t['agent']}" if t["id"] and t["agent"] else None
         brief, source = briefs.get(tid), "planner"
@@ -540,12 +719,17 @@ def describe_tasks(tdir, tasks):
             text = work_file(tdir, own + ".brief.md")
             brief, source = (clip(text), "brief file") if text and text.strip() else (None, None)
         reqs = task_requirements(t["reqs"], spec)
-        titles = "; ".join(f"{r['id']} {r['title']}" for r in reqs if r["title"])
+        req_titles = "; ".join(f"{r['id']} {r['title']}" for r in reqs if r["title"])
         summary = brief_goal(brief) if brief else None
         if not summary and brief and source == "planner":
             summary = first_line(brief)
         result = work_file(tdir, t["work"] or (own + ".md" if own else None)) if t["status"] != "todo" else None
-        t.update(summary=summary or titles or None, brief=brief, brief_source=source if brief else None,
+        fix = fixes.get(tid) or {}
+        # The line a person reads first: what the planner called the task, else what its brief says it is for,
+        # else why the orchestrator opened it as a fix. Requirement titles are the last resort.
+        t.update(title=titles.get(tid) or summary or fix.get("why") or None,
+                 is_fix=tid in fixes, fix_for=fix.get("for"),
+                 summary=summary or req_titles or None, brief=brief, brief_source=source if brief else None,
                  requirements=reqs, result=parse_result(result) if result else None)
     return tasks
 
@@ -606,9 +790,12 @@ def build_topic(factory, name, project, blocks, rex, now=None):
     except OSError as e:
         st, _ = parse_state("")
         errors.append(f"STATE.md unreadable: {e}")
-    log = []
+    log, moved = [], []
     try:
-        log = parse_log(read(os.path.join(tdir, "LOG.md")))
+        log_text = read(os.path.join(tdir, "LOG.md"))
+        log = parse_log(log_text)
+        here = {t["id"] for t in st["tasks"]}
+        moved = [t for t in log_task_rows(log_text) if t["id"] not in here]
     except OSError:
         pass
     panes = []
@@ -627,13 +814,18 @@ def build_topic(factory, name, project, blocks, rex, now=None):
                 pane["prompt"] = ask
         panes.append(pane)
     tasks = []
-    for t in st["tasks"]:
+    for t in moved + st["tasks"]:
         t = dict(t, started_at=started_at(t["id"], log), pane=None)
         for p in panes:
             if t["id"] and p["name"] and (p["name"] == t["id"] or p["name"].startswith(t["id"] + "-")):
                 t["pane"] = {"id": p["id"], "name": p["name"], "state": p["state"]}
         tasks.append(t)
-    describe_tasks(tdir, tasks)
+    describe_tasks(tdir, tasks, log)
+    order_tasks(tasks)
+    try:
+        intro = parse_spec_intro(read(os.path.join(tdir, "spec.md")))
+    except OSError:
+        intro = parse_spec_intro("")
     attempts = []
     for n, path in attempt_files(tdir):
         try:
@@ -643,13 +835,20 @@ def build_topic(factory, name, project, blocks, rex, now=None):
             errors.append(f"attempts/{n}.md unreadable: {e}")
             continue
         attempts.append(dict({"n": n, "decision": rep["decision"], "feedback": rep["feedback"],
-                              "summary": rep["summary"], "mtime": mtime}, **ac_counts(rep["acs"])))
+                              "summary": rep["summary"], "mtime": mtime, "risks": risk_counts(rep["risks"]),
+                              "look_first": rep["look_first"][:5],
+                              "not_verified": [x for x in rep["not_verified"]
+                                               if not re.fullmatch(r"(none|없음)\.?", x.strip(), re.I)][:10]},
+                             **ac_counts(rep["acs"])))
     topic = {
         "name": name, "phase": st["phase"], "scale": st["scale"],
         "attempt": st["attempt"], "max_attempts": project.get("max_attempts"),
         "fix_round": st["fix_round"], "max_fix_rounds": project.get("max_fix_rounds"),
         "next": st["next"], "updated": st["updated"], "repos": st["repos"], "tasks": tasks,
         "panes": panes, "attempts": attempts, "log": list(reversed(log))[:LOG_LIMIT],
+        "goal": intro["goal"], "goal_line": intro["goal_line"], "non_goals": intro["non_goals"],
+        "spec_status": intro["status"], "stage": stage_of(st["phase"]), "progress": task_progress(tasks),
+        "timeline": timeline(log, [t["id"] for t in tasks])[:TIMELINE_LIMIT],
     }
     if st["phase"] == "verify":
         progress = verify_progress(tdir)
@@ -672,24 +871,29 @@ def build_topic(factory, name, project, blocks, rex, now=None):
 
 
 def waiting_items(topics):
-    perm, dec, spec, stalled = [], [], [], []
+    """What waits on the human, most urgent first. Each item says what happened (`title`, `detail`) and what to do
+    about it (`action`, and `command` when there is a line to type)."""
+    perm, dec, blocked, spec, ship, stalled = [], [], [], [], [], []
     for t in topics:
+        name = t["name"]
         if t.get("stalled_since"):
-            stalled.append({"kind": "stalled", "topic": t["name"], "since": t["stalled_since"],
-                            "title": f"{t['name']}: no recorded progress in phase {t['phase']}",
+            stalled.append({"kind": "stalled", "topic": name, "since": t["stalled_since"],
+                            "title": f"{name}: no recorded progress in phase {t['phase']}",
                             "detail": "STATE.md, LOG.md and work/ have not changed. If the orchestrator session "
                                       "ended, resume it.",
-                            "command": f"/the-factory:run {t['name']}"})
+                            "action": "Resume the run in a Claude session in this home.",
+                            "command": f"/the-factory:run {name}"})
         for p in t["panes"]:
             if p["state"] == "quiet":
-                stalled.append({"kind": "stalled", "topic": t["name"], "pane_id": p["id"],
+                stalled.append({"kind": "stalled", "topic": name, "pane_id": p["id"],
                                 "since": p["quiet_since"],
                                 "title": f"{p['name'] or p['id']} shows no new output",
-                                "detail": p.get("last_line")})
+                                "detail": p.get("last_line"), "action": "Look at the pane."})
             if p["state"] == "permission":
-                perm.append({"kind": "permission", "topic": t["name"], "pane_id": p["id"],
+                perm.append({"kind": "permission", "topic": name, "pane_id": p["id"],
                              "title": f"{p['name'] or p['id']} asks for permission",
-                             "detail": p.get("prompt") or p.get("last_line")})
+                             "detail": p.get("prompt") or p.get("last_line"),
+                             "action": "Answer the prompt in its pane."})
         if t["phase"] == "awaiting-human" and t["attempts"] and t["attempts"][0]["decision"] == "pending":
             a = t["attempts"][0]
             detail = f"{a['ac_pass']} of {a['ac_total']} AC pass"
@@ -697,15 +901,31 @@ def waiting_items(topics):
                 detail += f", {a['ac_fail']} fail"
             if a["ac_unverified"]:
                 detail += f", {a['ac_unverified']} not verified"
-            item = {"kind": "decision", "topic": t["name"], "attempt": a["n"],
-                    "title": f"{t['name']}: attempt {a['n']} report is ready", "detail": detail}
+            item = {"kind": "decision", "topic": name, "attempt": a["n"],
+                    "title": f"{name}: attempt {a['n']} report is ready", "detail": detail,
+                    "action": "Read the report, then type approve or your feedback in the orchestrator session."}
             if t.get("check") and not t["check"]["ok"]:
                 item["check_failed"] = len(t["check"]["problems"])
             dec.append(item)
+        for k in t["tasks"]:
+            if k["status"] == "blocked":
+                why = (k.get("result") or {}).get("not_done")
+                blocked.append({"kind": "blocked", "topic": name, "task": k["id"],
+                                "title": f"{name}: {k['id']} is blocked" + (f" ({k['title']})" if k.get("title") else ""),
+                                "detail": why, "work": k["work"],
+                                "action": "Read why it stopped" + (f" in {k['work']}" if k["work"] else "")
+                                          + ", then tell the orchestrator session how to go on."})
         if t["phase"] == "interview":
-            spec.append({"kind": "spec", "topic": t["name"], "title": f"{t['name']}: spec interview",
-                         "detail": t["next"]})
-    return perm + dec + spec + stalled
+            spec.append({"kind": "spec", "topic": name, "title": f"{name}: spec interview",
+                         "detail": t["next"],
+                         "action": "Answer the questions in the session running the spec command.",
+                         "command": f"/the-factory:spec {name}"})
+        if t["phase"] == "approved":
+            ship.append({"kind": "ship", "topic": name, "title": f"{name}: approved, not shipped yet",
+                         "detail": "Nothing is pushed until you run the ship command.",
+                         "action": "Ship it from a Claude session in this home.",
+                         "command": f"/the-factory:ship {name}"})
+    return perm + dec + blocked + spec + ship + stalled
 
 
 def build_state(home, rex, now=None):
@@ -721,12 +941,15 @@ def build_state(home, rex, now=None):
             topics.append(build_topic(factory, name, project, blocks, rex, now))
         except Exception as e:  # one bad topic must not take the page down
             topics.append({"name": name, "phase": None, "tasks": [], "panes": [], "attempts": [], "log": [],
-                           "repos": [], "errors": [f"could not read topic: {e}"]})
+                           "repos": [], "timeline": [], "non_goals": [], "errors": [f"could not read topic: {e}"]})
+    waiting = waiting_items(topics)
+    for t in topics:
+        t["waiting"] = [w for w in waiting if w["topic"] == t["name"]]
     return {
         "home": os.path.abspath(home), "mode": project["mode"], "language": project["language"],
         "panes_mode": project["panes_mode"], "repos": project["repos"], "generated_at": now_iso(),
         "rex": {"available": blocks is not None, "blocks": blocks or []},
-        "waiting": waiting_items(topics), "topics": topics,
+        "waiting": waiting, "topics": topics,
     }
 
 

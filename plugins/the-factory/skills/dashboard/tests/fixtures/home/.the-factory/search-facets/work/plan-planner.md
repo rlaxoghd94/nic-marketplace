@@ -13,11 +13,11 @@ Done when: R1-AC1 and R1-AC2 pass; `pnpm test facets`.
 Goal: Rebuild the facet index when a product's brand changes.
 Out of scope: counts in the response.
 Done when: R2-AC1 passes; `pnpm test index`.
-### t3
+### t3 Facet panel on the search page
 Goal: Build the facet panel on the search page and keep the URL in step with the chosen facets.
 Out of scope: the chip row above the results (t4).
 Done when: R3-AC1 and R3-AC2 pass; `pnpm test Facets a11y`.
-### t4
+### t4: Chips for the active facets
 Goal: Show each active facet as a chip that removes it when pressed.
 Out of scope: the panel itself.
 Done when: R4-AC1 passes; `pnpm test FacetChip`.

@@ -4,6 +4,11 @@
 
 Shoppers narrow search results by brand, price band and rating without a full page reload.
 
+## Non-goals
+
+- Facets on the category pages.
+- Saving a facet selection per shopper.
+
 ## Requirements
 
 ### R1 Facet counts in the search API
