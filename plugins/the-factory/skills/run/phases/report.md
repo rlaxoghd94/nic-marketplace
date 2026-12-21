@@ -13,6 +13,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/attempt.md` to `<topic>/attempt
 - Where to look first: at most five locations, ordered by how much damage a mistake there would do. Draw on the risk findings, the verifier's `Consider:` notes, the implementers' Assumptions, the simplifier's Suspected bugs, and any FAIL that was fixed in a fix round.
 - Assumptions and deviations: from the implementers' and test-writers' work files.
 - Review notes: the verifier's `Notes`, copied without edits, or "none". They are what it saw by reading, not verdicts: you open no fix task for one and you do not drop one.
+- Time and cost: run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/usage.py" orchestrator <H> <topic>`, then `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/usage.py" summary <H> <topic>`, and paste its lines as they are.
 - Summary: last, after everything above is filled. If anything failed or is unverified, the first sentence says so. If the lines added and deleted across all repositories exceed `large-change-lines` in PROJECT.md (1000 when the key is absent), the next sentence gives the total and says the change is larger than one review usually holds, so that the human can read it one repository or one task commit at a time.
 
 Then run the gate:

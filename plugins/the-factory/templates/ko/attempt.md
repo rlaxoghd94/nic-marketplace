@@ -46,6 +46,10 @@ change: <repo> <N> files +<added> -<deleted>; ...
 
 <방법, diff 크기 전 -> 후, 건너뛴 것. slot이 꺼져 있으면 "실행 안 함".>
 
+## 시간과 비용
+
+<`usage.py summary`의 출력을 그대로 옮깁니다. 비용은 목록 가격 기준 추정치이며 청구액이 아닙니다.>
+
 ## 결정
 
 decision: pending
