@@ -24,6 +24,17 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: not remembered */ } },
 };
+// Time and money of agent runs (usage.jsonl): `~` marks an estimate, `≥` one that left some replies unpriced.
+const money = (v) => (v == null ? '–' : v >= 0.995 || v === 0 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`);
+const costOf = (b) => (b && b.cost_usd != null ? `${b.unpriced_replies ? '≥ ' : '~'}${money(b.cost_usd)}` : '–');
+const tokSum = (t) => (t ? (t.input || 0) + (t.cache_write || 0) + (t.cache_read || 0) + (t.output || 0) : 0);
+const tok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n || 0));
+function dur(s) {
+  s = Math.round(s || 0);
+  const pad = (n) => String(n).padStart(2, '0');
+  if (s >= 3600) return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`;
+  return s >= 60 ? `${Math.floor(s / 60)}m ${pad(s % 60)}s` : `${s}s`;
+}
 function hhmm(iso) {
   const d = new Date(iso);
   return isNaN(d) ? '–' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -150,7 +161,8 @@ function sidebar(current) {
   const links = topics.map((t) => {
     const cur = t.name === current;
     const wait = waitingOf(t).length;
-    const where = [t.stage || t.phase, progressText(t)].filter(Boolean).map(esc).join(' · ');
+    const spent = t.usage && t.usage.total && t.usage.total.cost_usd != null ? costOf(t.usage.total) : null;
+    const where = [t.stage || t.phase, progressText(t), spent].filter(Boolean).map(esc).join(' · ');
     return `<a class="topic${t.phase === 'shipped' ? ' done' : ''}" href="${topicHref(t.name)}" data-k="nav-${esc(t.name)}"${cur ? ' aria-current="page"' : ''}>
       <span class="tp-top"><span class="tp-name">${esc(t.name)}</span>${wait ? '<span class="needs"><span class="dot s" style="background:var(--peach)"></span>needs you</span>' : ''}</span>
       ${t.goal_line ? `<span class="tp-goal">${esc(t.goal_line)}</span>` : ''}
@@ -276,7 +288,7 @@ function planCard(topic) {
   const mark = { done: 'g', running: 'b', blocked: 'r' };
   const line = (t) => {
     const waits = (t.deps || []).map((d) => byId.get(d)).filter((d) => d && d.status !== 'done');
-    const note = t.status === 'done' ? '' : t.status === 'running' ? 'running' : t.status === 'blocked' ? 'blocked'
+    const note = t.status === 'done' ? (t.usage ? `${dur(t.usage.seconds)} · ${costOf(t.usage)}` : '') : t.status === 'running' ? 'running' : t.status === 'blocked' ? 'blocked'
       : waits.length ? `waits for ${waits.map((d) => `${esc(d.id)}${d.status === 'running' ? ' (running)' : ''}`).join(', ')}` : 'ready to start';
     return `<li class="pl-task ${t.status === 'done' ? 'is-done' : ''}"><span class="dot ${mark[t.status] || ''}" aria-hidden="true"></span>
       <span class="pl-name wrap">${fixTag(t)}${esc(taskName(t))}</span>
@@ -298,6 +310,30 @@ function planCard(topic) {
       <ol class="steps">${closed.join('')}</ol></details>` : '';
   return `<section class="card pad" aria-labelledby="plan-h"><h2 id="plan-h">${open.length ? 'What is left' : 'The plan'} <span class="desc h-note">${open.length ? `${p.total - p.done} of ${p.total} tasks · ${open.length} step${open.length === 1 ? '' : 's'} to go` : `${levels.length} step${levels.length === 1 ? '' : 's'}`}</span></h2>
     ${open.length ? `<ol class="steps">${open.join('')}</ol>` : ''}${doneFold}</section>`;
+}
+
+// 8. What did it take? Time and the estimated price of every agent run, from usage.jsonl.
+function usageCard(topic) {
+  const u = topic.usage;
+  if (!u || !u.total || !u.total.runs) return '';
+  const t = u.total;
+  const stat = (n, label) => `<div class="stat"><span class="stat-n">${n}</span><span class="stat-l">${label}</span></div>`;
+  const roles = Object.entries(u.roles || {}).sort((a, b) => (b[1].cost_usd || 0) - (a[1].cost_usd || 0) || b[1].seconds - a[1].seconds);
+  const rows = roles.map(([r, b]) => `<tr><th scope="row">${esc(r)}</th><td>${b.runs}</td><td>${dur(b.seconds)}</td><td>${tok(tokSum(b.tokens))}</td>
+    <td>${costOf(b)}</td><td class="grow"><span class="ubar" style="width:${pct(b.cost_usd || 0, t.cost_usd || 0)}%" title="${pct(b.cost_usd || 0, t.cost_usd || 0)}% of the cost"></span></td></tr>`).join('');
+  const models = Object.entries(u.models || {}).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${esc(m.replace(/^claude-/, ''))} ${n}`).join(' · ');
+  const exact = (u.sources || []).includes('claude-code');
+  const running = (u.running || []).map((r) => `${esc(r.task)} ${esc(r.role)}`).join(', ');
+  const k = `${topic.name}/usage-roles`;
+  return `<section class="card pad" aria-labelledby="use-h"><h2 id="use-h">Time and cost <span class="desc h-note">${t.runs} recorded run${t.runs === 1 ? '' : 's'}</span></h2>
+    <div class="stats">${stat(costOf(t), 'estimated cost')}${stat(dur(t.seconds), 'agent time')}${u.wall ? stat(dur(u.wall.seconds), 'first run to last') : ''}${stat(tok(tokSum(t.tokens)), 'tokens')}</div>
+    <details class="fold" data-k="${esc(k)}"${openDetails.get(k) === false ? '' : ' open'}><summary>${ICON.chev}<span>By role · ${roles.length}</span></summary>
+      <div class="tbl-wrap" tabindex="0" role="region" aria-label="Cost by role"><table class="t fit">
+      <thead><tr><th scope="col">Role</th><th scope="col">Runs</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th><th scope="col" class="grow"><span>Share</span></th></tr></thead>
+      <tbody>${rows}</tbody></table></div></details>
+    ${models ? `<div class="desc">Replies by model: ${models}</div>` : ''}
+    ${running ? `<div class="desc">Still running, not counted yet: ${running}</div>` : ''}
+    <div class="desc">Cost is ${exact ? 'Claude Code\'s own total for a finished pane session, else ' : ''}an estimate from list prices checked ${dash(u.prices_checked)}, not a bill. Agent time adds up runs that ran side by side, so it can be longer than the time from the first run to the last.${t.unpriced_replies ? ` ${t.unpriced_replies} replies used a model with no known price and add no cost.` : ''}</div></section>`;
 }
 
 function decisionPill(a) {
@@ -412,7 +448,7 @@ function taskAbout(topic, t) {
   if (!line && !parts.length) return '';
   const k = `${topic.name}/task-${t.id}`;
   const isOpen = openDetails.has(k) ? openDetails.get(k) : false;
-  return `<tr class="task-about"><td colspan="7"><details data-k="${esc(k)}"${isOpen ? ' open' : ''}>
+  return `<tr class="task-about"><td colspan="8"><details data-k="${esc(k)}"${isOpen ? ' open' : ''}>
     <summary>${ICON.chev}<span class="task-line">${esc(line || 'Details')}</span></summary>
     <div class="task-detail">${parts.join('') || '<p class="desc">Nothing more is written down for this task.</p>'}</div></details></td></tr>`;
 }
@@ -426,10 +462,11 @@ function taskTable(topic) {
     <td>${taskStatus(t)}</td>
     <td class="mono sub grow">${workDir(topic, t)}</td>
     <td>${t.status === 'running' && t.started_at ? `<span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : '–'}</td>
+    <td class="nowrap">${t.usage ? `${dur(t.usage.seconds)} · ${costOf(t.usage)}${t.usage.runs > 1 ? ` <span class="sub">· ${t.usage.runs} runs</span>` : ''}` : '–'}</td>
     ${paneCell(t)}</tr>${about}`; }).join('');
-  return `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Tasks, scrolls sideways"><table class="t fit" style="min-width:680px">
+  return `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Tasks, scrolls sideways"><table class="t fit" style="min-width:780px">
     <thead><tr><th scope="col">Task</th><th scope="col">Agent</th><th scope="col">Model / effort</th>
-    <th scope="col">Status</th><th scope="col" class="grow"><span>Working dir · branch</span></th><th scope="col">Elapsed</th><th scope="col">Pane</th></tr></thead>
+    <th scope="col">Status</th><th scope="col" class="grow"><span>Working dir · branch</span></th><th scope="col">Elapsed</th><th scope="col">Time · cost</th><th scope="col">Pane</th></tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 }
 
@@ -506,7 +543,7 @@ function dashboardView(name) {
   // The newest report leads when it is about the attempt in hand; while a later attempt is being built, the plan does.
   const current = (topic.attempts || []).length && topic.attempts[0].n === topic.attempt;
   // Before there is a plan or a report the events are all there is, so they take the whole width.
-  const body = nowCard(topic) + (current ? resultCard(topic) + planCard(topic) : planCard(topic) + resultCard(topic));
+  const body = nowCard(topic) + (current ? resultCard(topic) + planCard(topic) : planCard(topic) + resultCard(topic)) + usageCard(topic);
   return `<main class="main" id="main">
     <header class="head"><div class="head-l"><h1>${esc(topic.name)}</h1></div>${themeButton()}</header>
     ${errorsCard(topic)}${needCard(topic)}
@@ -516,7 +553,7 @@ function dashboardView(name) {
       <aside class="col-side" aria-label="What happened">${timelineCard(topic)}</aside>
     </div>` : timelineCard(topic)}
     ${detailsCard(topic)}
-    <footer class="desc">Reads .the-factory/*/spec.md, STATE.md, LOG.md, attempts/*.md, work/ and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
+    <footer class="desc">Reads .the-factory/*/spec.md, STATE.md, LOG.md, usage.jsonl, attempts/*.md, work/ and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
   </main>`;
 }
 

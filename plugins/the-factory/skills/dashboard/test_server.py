@@ -365,6 +365,31 @@ class HumanViewTests(unittest.TestCase):
         ship = self.topic("rate-limit-v2", tmp)["waiting"]
         self.assertEqual([(w["kind"], w["command"]) for w in ship], [("ship", "/the-factory:ship rate-limit-v2")])
 
+    def test_time_and_cost_come_from_usage_jsonl(self):
+        t = self.topic("search-facets")
+        u = t["usage"]
+        self.assertEqual((u["total"]["runs"], u["total"]["seconds"]), (9, 24456))
+        self.assertAlmostEqual(u["total"]["cost_usd"], 7.328)
+        self.assertEqual(u["wall"]["seconds"], 19118)  # 08:40:02 to 13:58:40, less than the agent time added up
+        self.assertEqual([r["task"] for r in u["running"]], ["t3", "t4", "t5"])
+        self.assertEqual(u["roles"]["implementer"]["runs"], 3)
+        self.assertEqual(u["sources"], ["claude-code", "estimate"])
+        tasks = {k["id"]: k for k in t["tasks"]}
+        self.assertEqual((tasks["t2"]["usage"]["runs"], tasks["t2"]["usage"]["seconds"]), (2, 1825))
+        self.assertAlmostEqual(tasks["t2"]["usage"]["cost_usd"], 1.425)
+        self.assertIsNone(tasks["t6"]["usage"])
+        self.assertNotIn("usage", self.topic("admin-audit-log"))
+
+    def test_a_new_usage_line_changes_the_watch_signature(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(tmp, ".the-factory"))
+        before = server.watch_signature(tmp)
+        with open(os.path.join(tmp, ".the-factory", "search-facets", "usage.jsonl"), "a") as f:
+            f.write("not json\n")
+        self.assertNotEqual(server.watch_signature(tmp), before)
+        self.assertEqual(self.topic("search-facets", tmp)["usage"]["total"]["runs"], 9)  # a bad line is skipped
+
     def test_old_topic_without_the_new_files_still_opens(self):
         t = self.topic("admin-audit-log")
         self.assertEqual((t["tasks"], t["progress"]["total"], t["stage"]), ([], 0, "spec"))
