@@ -31,7 +31,7 @@ Building follows acceptance test-driven development (ATDD). Before any productio
 
 ### The flow when nothing goes wrong
 
-One topic from request to pull request, with no failed check and no feedback round. Circles are agents or the main session, hexagons with a tick are checks run by code (`scripts/check.py`, `hooks/gate.py`), and orange squares are you. Two parallel lanes are shown: in the upper one a test-writer's acceptance tests pass the task gate and are merged before the implementer of the same criteria starts; in the lower one an implementer with no test-writer writes its acceptance tests first, then the code. A plan may have more lanes or only one. When a check fails or you reject a report, the flow goes back as steps 7 and 8 above describe.
+One topic from request to pull request, with no failed check and no feedback round. Circles are agents or the main session, hexagons with a tick are checks run by code (`scripts/check.py`, `hooks/gate.py`), and orange squares are you. The build runs in waves, and each box is one task. In wave 1, T1 (a test-writer) writes the acceptance tests for R1 while T3 (an implementer with no test-writer) builds R2 from its own acceptance tests to its detail tests. Both are merged at the end of the wave; only then does T2 build R1 against T1's tests. Detail tests are part of the implementer's task and are merged with its code. A plan may have more tasks and waves, or only one. When a check fails or you reject a report, the flow goes back as steps 7 and 8 above describe.
 
 <img src="docs/flow.en.svg" alt="the-factory flow from request to pull request: spec, run and ship, with agent steps, code gates and human decisions on a left-to-right graph" width="100%">
 
