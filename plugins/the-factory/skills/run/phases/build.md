@@ -6,7 +6,7 @@ Goal of these phases: the spec implemented on one local topic branch per reposit
 
 ## 1. Plan (`phase: plan`)
 
-- **Scale S**: write one row yourself: `T1`, the repository, all requirement IDs, `implementer`, `sonnet/high`, owns = the files the explorer identified and the test paths that go with them (the task gate rejects a change outside `owns`), `parallel: no`.
+- **Scale S**: write one row yourself: `T1`, the repository, all requirement IDs, `implementer`, `sonnet/high`, owns = the files the explorer identified and the test paths that go with them (the task gate rejects a change outside `owns`), `parallel: no`. Its brief names, per AC, the entry point an acceptance test drives (a command, endpoint, page or public function, usually the one in the AC's `verify`) and what it observes there; the implementer writes those tests before the code.
 - **Scale M or L**: dispatch the planner (at scale L with `model: fable` and `effort: high`; at M its own default). Copy its Tasks table into `STATE.md` unchanged.
 - `SPEC-GAP` from the planner: set `phase: interview`, list the gaps in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>` to settle them, and stop.
 - **Re-plan** (after feedback, a spec change or a merge conflict): give the planner the current table and the cause. Merged tasks keep their IDs and stay `done`; replaced tasks become `retired`.
@@ -17,7 +17,7 @@ Then, at every scale and after every re-plan, run the gate:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> plan
 ```
 
-It exits 0 when every AC of the spec is covered by a task that is not retired, every task names one registered repository and the files it owns, `after` points at tasks that exist, and no two `parallel: yes` tasks of one repository may own the same file. Each printed line names one defect. Send the lines to the planner once (at scale S, fix your own row); if the gate still fails, stop and put them to the human. You do not start a task on a plan that fails it.
+It exits 0 when every AC of the spec is covered by a task that is not retired, every task names one registered repository and the files it owns, `after` points at tasks that exist, no two `parallel: yes` tasks of one repository may own the same file, and an implementer that shares an AC with a test-writer of its repository comes after it and owns none of its test paths: acceptance tests are written first. Each printed line names one defect. Send the lines to the planner once (at scale S, fix your own row); if the gate still fails, stop and put them to the human. You do not start a task on a plan that fails it.
 
 Note the planner's `risk-review` answer in `LOG.md`.
 

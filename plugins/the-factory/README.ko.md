@@ -11,7 +11,7 @@ English: [README.md](README.md)
 | 1 | 검증 가능한 인수 기준을 갖춘 spec 초안 작성 | spec 작성자(`/the-factory:spec`), explorer |
 | 2 | spec의 허점을 찾고 사람에게 반문 인터뷰 | spec-critic, spec 작성자 |
 | 3 | 작업 분할과 에이전트·모델·추론 수준 배정 | planner |
-| 4 | 구현. 계획이 허용하면 worktree에서 병렬 실행 | implementer, test-writer |
+| 4 | 구현. AC마다 인수 테스트를 먼저 쓰고, 그 테스트를 통과하는 코드를 작성. 계획이 허용하면 worktree에서 병렬 실행 | test-writer, implementer |
 | 5 | 병합된 변경을 간결화한 뒤 spec 기준으로 검증 | simplifier, verifier, risk-reviewer |
 | 6 | 근거와 함께 보고하고 승인 요청 | 오케스트레이터 |
 | 7 | 지적 사항을 spec 변경과 구현 결함으로 분류 | 오케스트레이터 |
@@ -20,9 +20,18 @@ English: [README.md](README.md)
 
 spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 세션이어도 됩니다. 상태가 모두 디스크에 있으므로 한 터미널에서 가장 좋은 모델로 spec을 쓰고 다른 터미널에서 구현할 수 있습니다. 둘 다 제품 코드를 쓰지 않고, 사람과 대화하는 것은 이 둘뿐입니다. 오케스트레이터는 spec을 고치지 않으며, 요구사항을 바꾸는 지적은 `/the-factory:spec`으로 돌아갑니다.
 
+### 인수 테스트 먼저
+
+구현은 인수 테스트 주도 개발(ATDD)을 따릅니다. 제품 코드를 쓰기 전에 인수 기준마다 테스트를 하나씩 만듭니다. 이 테스트는 planner가 정한 바깥 입구(명령, 엔드포인트, 화면, 공개 함수)로 동작을 확인하고, 기능이 아직 없어서 실패해야 합니다. 그다음 그 테스트가 통과할 때까지 코드를 씁니다. 그래서 task의 완료 기준은 시작부터 실행 가능한 형태로 있고, spec을 잘못 읽은 부분은 검증 단계가 아니라 구현 중에 빨간불로 드러납니다.
+
+- 계획에 그 AC의 test-writer가 있으면, test-writer가 spec만 보고 인수 테스트를 씁니다. 같은 AC의 implementer는 그 뒤에 시작하고, 그 테스트를 목표로 삼으며 고칠 수 없습니다. 둘이 동시에 돌거나 순서가 거꾸로인 계획은 plan gate가 거부합니다.
+- test-writer가 없으면 implementer가 인수 테스트를 직접 쓰고, 실패를 확인해 커밋한 뒤에 구현합니다.
+- 내부 함수의 단위 테스트는 구현 뒤에, 인수 테스트로 경우의 수를 하나하나 덮기 어려운 곳(경계값, 파싱, 계산)에만 씁니다. 동작을 먼저 테스트하므로 내부 구조는 자유롭게 바꿀 수 있고, simplifier도 이 점에 기댑니다.
+- verifier는 지금처럼 구현 과정을 모르는 상태에서 AC마다 따로 판정합니다.
+
 ### 문제가 없을 때의 흐름
 
-요청에서 PR까지 주제 하나가 지나가는 길입니다. 검사 실패도 피드백 회차도 없는 경우입니다. 원은 에이전트나 메인 세션, 체크 표시가 있는 육각형은 코드가 실행하는 검사(`scripts/check.py`, `hooks/gate.py`), 주황색 네모는 당신입니다. 병렬 task는 두 개만 그렸고, 계획에 따라 더 많거나 없을 수 있습니다. 검사가 실패하거나 보고서를 반려하면 위 표의 7, 8단계대로 되돌아갑니다.
+요청에서 PR까지 주제 하나가 지나가는 길입니다. 검사 실패도 피드백 회차도 없는 경우입니다. 원은 에이전트나 메인 세션, 체크 표시가 있는 육각형은 코드가 실행하는 검사(`scripts/check.py`, `hooks/gate.py`), 주황색 네모는 당신입니다. 병렬 레인은 두 개를 그렸습니다. 위 레인은 test-writer의 인수 테스트가 task gate를 통과해 병합된 뒤에 같은 기준의 implementer가 시작하는 경우이고, 아래 레인은 test-writer 없이 implementer가 인수 테스트를 먼저 쓰고 코드를 쓰는 경우입니다. 계획에 따라 레인은 더 많거나 하나뿐일 수 있습니다. 검사가 실패하거나 보고서를 반려하면 위 표의 7, 8단계대로 되돌아갑니다.
 
 <img src="docs/flow.ko.svg" alt="요청부터 PR까지의 the-factory 흐름: spec, run, ship 구간에 에이전트 단계, 코드 게이트, 사람의 결정을 왼쪽에서 오른쪽으로 그린 그래프" width="100%">
 
@@ -106,8 +115,8 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | librarian | 위키 조회와 기록 | 작업 파일, 위키 | haiku / low |
 | spec-critic | spec의 구멍과 검증 불가능한 기준, 요구사항 때문에 낡게 되는 문서 지적 | 작업 파일 | fable / high |
 | planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | opus / medium, scale L은 fable / high |
-| implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현 | 소유 파일 | sonnet / high |
-| test-writer | 코드가 아니라 spec에서 테스트 작성 | 소유 테스트 경로 | sonnet / medium |
+| implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현. test-writer가 없으면 인수 테스트부터, 구현 뒤 세부 테스트 | 소유 파일 | sonnet / high |
+| test-writer | 코드가 생기기 전에 spec에서 인수 테스트 작성 | 소유 테스트 경로 | sonnet / medium |
 | simplifier | 동작은 그대로 두고 diff 축소 | 주제 diff | sonnet / medium |
 | verifier | 인수 기준을 실행해 항목별 판정. 읽어서 본 것은 라벨을 붙인 검토 메모 최대 다섯 개로 남기며 판정을 바꾸지 않음 | 작업 파일 | opus / high |
 | risk-reviewer | 보안·데이터·배포·의존성 위험 검토 | 작업 파일 | opus / high |
@@ -127,7 +136,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 위키는 librarian만 쓰고, librarian은 위키 외에 쓰지 못함 | hook이 `wiki:` 폴더 아래 쓰기만 허용하고 나머지는 거부 |
 | 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함. 워크스페이스에서는 `git -C <repo>`나 명령 앞의 `cd <repo>`로 저장소를 찾고, push나 PR이 어느 저장소에서 실행되는지 알 수 없으면 거부함 |
 | 작업 브랜치는 push 불가, 토픽 브랜치는 강제 push 불가 | hook이 `deny` 반환 |
-| 빌드 전에 계획이 spec을 빠짐없이 덮음 | 계획과 재계획 뒤에 `scripts/check.py <home> <topic> plan`이 0으로 끝나야 함: 모든 AC를 task가 담당, 각 task에 등록된 저장소 하나와 소유 파일, 같은 저장소의 병렬 task끼리 소유 파일이 겹치지 않음 |
+| 빌드 전에 계획이 spec을 빠짐없이 덮음 | 계획과 재계획 뒤에 `scripts/check.py <home> <topic> plan`이 0으로 끝나야 함: 모든 AC를 task가 담당, 각 task에 등록된 저장소 하나와 소유 파일, 같은 저장소의 병렬 task끼리 소유 파일이 겹치지 않음, test-writer와 AC를 공유하는 implementer는 그 뒤에 실행되고 그 테스트 파일을 소유하지 않음 |
 | task는 자기 소유 파일만 변경 | task를 완료로 보고 병합하기 전에 `scripts/check.py <home> <topic> task <id> --since <commit>`이 0으로 끝나야 함: 작업 파일이 `DONE`, 커밋이 있음, 소유 파일에 미커밋 변경 없음, 바뀐 파일이 모두 `owns`에 해당. 수정 task는 원인도 적어야 함 |
 | 판정은 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 verifier 결과로 움직이기 전에 `scripts/check.py <home> <topic> verify`가 0으로 끝나야 함: spec의 모든 AC에 판정이 정확히 하나, 모든 `PASS`와 `FAIL`에 근거, `STATUS`가 표와 일치, 판정한 head가 각 저장소 토픽 브랜치의 현재 끝 커밋(브랜치 이름으로 읽으므로 다른 worktree에 체크아웃되어 있어도 따로 등록할 필요 없음) |
 | 보고서는 verifier가 말한 그대로, 지금 코드 기준 | 보고서를 쓴 뒤와 승인을 기록하기 전에 `scripts/check.py <home> <topic> report`가 0으로 끝나야 함: AC 표가 verifier 표와 같고 `head`와 `tree`가 현재 값 |

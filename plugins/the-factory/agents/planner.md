@@ -13,8 +13,9 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 
 1. **Tasks**: each is one agent's job in exactly one repository, small enough to finish in one context (roughly ten files or fewer). A requirement that spans repositories becomes one task per repository. Give each a stable ID (`T1`, `T2`, ...). On a re-plan, keep the IDs of tasks that survive and never reuse a retired ID.
 2. **The assignment table**, in exactly the column order of `STATE.md`.
-3. **A brief per task**: a title, goal, requirement and AC IDs, owned files, out of scope, done-when. The title is the rest of the brief's heading line after the ID: one line saying what the task makes, in words a person who has not read the plan understands, with no ID or file path. The dashboard shows it as the task's name.
+3. **A brief per task**: a title, goal, requirement and AC IDs, entry points, owned files, out of scope, done-when. The title is the rest of the brief's heading line after the ID: one line saying what the task makes, in words a person who has not read the plan understands, with no ID or file path. The dashboard shows it as the task's name.
 4. **Contracts**: for every seam between two tasks, the interface both sides code against (signatures, schemas, file formats, error behaviour). Parallel implementers cannot talk to each other; the contract is all they share.
+5. **Entry points**: for every AC, the outside door an acceptance test drives and what it observes there: a command and its output or exit code, an endpoint and its response, a page and what it shows, or a public function of a library and its result. Take it from the spec; if the spec names none, choose the one a user of the change would use and say so. Acceptance tests are written against it before the code exists, so name the door, not the internals behind it.
 
 ## Rules
 
@@ -28,9 +29,9 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 | --- | --- | --- |
 | Implementation | implementer | sonnet / high |
 | Implementation that is subtle (concurrency, migrations, cross-module invariants, security-sensitive) | implementer | opus / medium |
-| Tests for ACs that existing tests do not cover, when independence matters | test-writer | sonnet / medium |
+| Acceptance tests for ACs that existing tests do not cover, when independence matters | test-writer | sonnet / medium |
 
-- Use a test-writer when there are no existing tests for the area or an AC cannot be checked by a single command. Otherwise the implementer writes its own tests. A test-writer task shares its requirement IDs with the implementer task, owns only test paths, and runs before or alongside it.
+- Acceptance tests come before the code they judge. Use a test-writer when there are no existing tests for the area or an AC cannot be checked by a single command; otherwise the implementer writes the acceptance tests itself before building. A test-writer task shares its requirement IDs with the implementer task and owns only its acceptance test paths; the implementer task lists it in `after` and owns separate test paths for its detail tests. The plan gate refuses an implementer that runs alongside or before its test-writer, or that owns the test-writer's files.
 - Set `risk-review: yes` when any task touches authentication or authorization, secrets, handling of external input, schemas or migrations, deployment or network configuration, or adds a dependency.
 - Do not plan simplification or verification tasks; the orchestrator always runs those after integration.
 - If the spec cannot be planned as written (an AC nobody can own, a contradiction, a missing decision), do not patch it. List it under `SPEC-GAP`; the orchestrator takes it back to the human.
@@ -56,6 +57,7 @@ risk-review: yes | no — <reason>
 ## Briefs
 ### T1 <one line: what this task makes>
 Goal: ...
+Entry points: R1-AC1 -> <command, endpoint, page or public function>; observes <output, response, what is shown>
 Out of scope: ...
 Done when: <AC ids pass; commands>
 ## Contracts
