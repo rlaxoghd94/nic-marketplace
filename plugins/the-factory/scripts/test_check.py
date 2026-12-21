@@ -455,6 +455,43 @@ class PlanGate(Planned):
         self.tasks(self.row("T1", "R1, R2", "src/**"))
         self.assertEqual(self.problems("plan"), [])
 
+    def test_tests_first(self):
+        self.tasks(self.row("T1", "R1", "tests/accept/**", agent="test-writer"),
+                   self.row("T2", "R1, R2", "src/**, tests/unit/**", after="T1"))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_tests_first_through_a_chain(self):
+        self.tasks(self.row("T1", "R1-AC1", "tests/accept/**", agent="test-writer"),
+                   self.row("T2", "R2", "docs/**", after="T1"),
+                   self.row("T3", "R1", "src/**", after="T2"))
+        self.assertEqual(self.problems("plan"), [])
+
+    def test_implementer_alongside_its_test_writer(self):
+        self.tasks(self.row("T1", "R1-AC1", "tests/accept/**", agent="test-writer", parallel="yes"),
+                   self.row("T2", "R1, R2", "src/**", parallel="yes"))
+        self.one("plan", "tasks T1 and T2", "R1-AC1", "must come after it")
+
+    def test_implementer_before_its_test_writer(self):
+        self.tasks(self.row("T1", "R1, R2", "src/**"),
+                   self.row("T2", "R1", "tests/accept/**", agent="test-writer", after="T1"))
+        self.one("plan", "tasks T2 and T1", "must come after it")
+
+    def test_implementer_owns_the_acceptance_tests(self):
+        self.tasks(self.row("T1", "R1", "tests/**", agent="test-writer"),
+                   self.row("T2", "R1, R2", "src/**, tests/unit/**", after="T1"))
+        self.one("plan", "tasks T1 and T2", "may own test-writer T1's tests", "tests/unit/**")
+
+    def test_tests_first_only_where_they_meet(self):
+        # T1 is done before a later test fix (T3); T2 tests R2, which only T4 builds, in another repository.
+        self.put(os.path.join(self.home, ".the-factory", "PROJECT.md"),
+                 PROJECT[self.LANG].replace("| api | api |", "| web | web | main | - | - | - | - | - |\n| api | api |", 1))
+        self.tasks(self.row("T1", "R1", "src/**, tests/unit/**", status="done"),
+                   self.row("T2", "R2", "tests/**", agent="test-writer"),
+                   self.row("T3", "R1", "tests/accept/**", agent="test-writer", after="T1"),
+                   self.row("T4", "R2", "web/**", repo="web"))
+        out = self.problems("plan")
+        self.assertEqual(out, [], out)
+
     def test_cli(self):
         self.tasks(self.row("T1", "R1", "src/**"))
         code, out = self.cli(self.home, TOPIC, "plan")
