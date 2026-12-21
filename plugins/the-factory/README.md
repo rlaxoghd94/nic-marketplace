@@ -75,6 +75,14 @@ Where the wiki lives is the `wiki:` line of `PROJECT.md`: `.the-factory/wiki` by
 
 A topic's page answers, in this order: is anything waiting on you and what to do about it (the command to type, or the report to read), what the topic makes (the spec's goal and non-goals), where it is in spec → plan → build → verify → report → ship and how many tasks are done, what is being done right now in plain words, what is left as steps (tasks of one step run side by side, a later step waits for an earlier one), what happened so far as events, and how the newest report turned out (pass, fail and not-verified counts, risks by severity, where to look first). The topic list shows for each topic whether it waits on you, its goal in one line and its progress. Task IDs, agents, models, effort, branches, panes and the raw log are folded at the end of the page, and each attempt's report opens as its own page. All of it is read from files the run already writes (`spec.md`, `STATE.md`, `LOG.md`, the planner's work file, each task's work file, `attempts/`); nothing is summarised by a model, and a field a file does not have is left empty. It updates on its own as the files change. It reads `.the-factory/` and `rex` and nothing else: no hook, and it writes no factory file. Approve and Reject on a report only copy the reply and focus the orchestrator's pane, because a decision still has to be typed there by you. It is `skills/dashboard/server.py`, Python standard library only, on 127.0.0.1. While the verifier runs it shows how many criteria are judged so far. A report waiting for your decision is run through the same `report` gate the orchestrator uses, and the page says so when it no longer matches the verifier's result or the current code. A pane whose screen has not changed for ten minutes, and a topic in a working phase with no recorded progress for `pane-timeout-minutes`, appear under "Waiting on you", as do a blocked task, an open spec interview and an approved topic that is not shipped yet.
 
+#### Time and cost
+
+Every agent run is recorded in `<topic>/usage.jsonl`: which task and role, how long it ran, its tokens (input, cache write, cache read, output) and its cost. `scripts/usage.py` reads them from Claude Code's own session transcripts after each return, so nothing is asked of the agent. A pane agent is started with a session id the orchestrator chose (`claude --session-id`); an in-process agent is found among the session's subagents by its role and the work file its brief names. The orchestrator's own session is counted too, from one phase change to the next, so the topic total includes spec, planning, merging and the report.
+
+Cost is an estimate at the list prices in `usage.py` (with the date they were checked), counted once per reply. For a pane session that has ended, Claude Code's own total is used instead: it also counts side calls such as titles and web page summaries, which leave no usage in the transcript and make the estimate run 0 to 5 percent low. Either way it is not a bill; on a subscription it is what the same tokens would cost on the API. A model without a known price adds its tokens and no cost, and the page says so.
+
+The dashboard shows the topic's estimated cost, agent time, the time from the first run to the last, tokens, a breakdown by role and model, and the time and cost of each task (a retried task adds its runs up). Agent time adds up runs that ran side by side, so it is longer than the wall clock when tasks run in parallel; the page shows both. The report gets the same totals in its `Time and cost` section, and the topic list shows each topic's total. `usage.jsonl` survives `/the-factory:ship`.
+
 The planner, implementer, test-writer and explorer have no command of their own: without a plan, a task and owned files they do nothing the main session would not do.
 
 ## Single repository or workspace
@@ -139,11 +147,12 @@ The gate is active under a factory home and inside every repository `init` regis
     STATE.md            phase, attempt, repositories touched, task table, next action
     LOG.md              append-only event log
     attempts/<N>.md     report for attempt N and your decision
+    usage.jsonl         time, tokens and estimated cost of every agent run and orchestrator window
     work/               agent outputs for the current attempt; emptied when it closes
     wt/<task>/          git worktree of a task running in parallel; removed after its merge
 ```
 
-In single mode `init` keeps this folder out of git through `.git/info/exclude` unless you choose to track it. In every registered repository it also writes `.git/info/the-factory-home`, which is how the gate and the commands find the home. After shipping, a topic keeps only `spec.md`, its final report and a short `STATE.md`.
+In single mode `init` keeps this folder out of git through `.git/info/exclude` unless you choose to track it. In every registered repository it also writes `.git/info/the-factory-home`, which is how the gate and the commands find the home. After shipping, a topic keeps only `spec.md`, its final report, `usage.jsonl` and a short `STATE.md`.
 
 ## Integrations
 

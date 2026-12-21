@@ -639,7 +639,8 @@
      ],
      "result": null,
      "deps": [],
-     "level": 0
+     "level": 0,
+     "usage": null
     },
     {
      "id": "t2",
@@ -688,7 +689,8 @@
      "deps": [
       "t1"
      ],
-     "level": 1
+     "level": 1,
+     "usage": null
     },
     {
      "id": "t3",
@@ -727,7 +729,20 @@
      "deps": [
       "t1"
      ],
-     "level": 1
+     "level": 1,
+     "usage": {
+      "runs": 1,
+      "seconds": 570.0,
+      "cost_usd": 0.061,
+      "unpriced_replies": 0,
+      "replies": 33,
+      "tokens": {
+       "input": 1320,
+       "cache_write": 66000,
+       "cache_read": 990000,
+       "output": 4100
+      }
+     }
     }
    ],
    "panes": [],
@@ -737,7 +752,7 @@
      "decision": "approved",
      "feedback": null,
      "summary": "Sliding-window limits per API key. All 4 criteria pass.",
-     "mtime": "2026-12-19T12:38:52Z",
+     "mtime": "2026-12-19T12:48:30Z",
      "risks": {
       "high": 0,
       "medium": 0,
@@ -918,6 +933,105 @@
      "tasks": []
     }
    ],
+   "usage": {
+    "total": {
+     "runs": 3,
+     "seconds": 4420.0,
+     "cost_usd": 1.457,
+     "unpriced_replies": 0,
+     "replies": 109,
+     "tokens": {
+      "input": 4360,
+      "cache_write": 218000,
+      "cache_read": 3270000,
+      "output": 21100
+     }
+    },
+    "wall": {
+     "start": "2026-12-12T09:40:00.000Z",
+     "end": "2026-12-12T10:30:00.000Z",
+     "seconds": 3000.0
+    },
+    "tasks": {
+     "t3": {
+      "runs": 1,
+      "seconds": 570.0,
+      "cost_usd": 0.061,
+      "unpriced_replies": 0,
+      "replies": 33,
+      "tokens": {
+       "input": 1320,
+       "cache_write": 66000,
+       "cache_read": 990000,
+       "output": 4100
+      }
+     },
+     "v1": {
+      "runs": 1,
+      "seconds": 850.0,
+      "cost_usd": 0.874,
+      "unpriced_replies": 0,
+      "replies": 41,
+      "tokens": {
+       "input": 1640,
+       "cache_write": 82000,
+       "cache_read": 1230000,
+       "output": 9900
+      }
+     }
+    },
+    "roles": {
+     "implementer": {
+      "runs": 1,
+      "seconds": 570.0,
+      "cost_usd": 0.061,
+      "unpriced_replies": 0,
+      "replies": 33,
+      "tokens": {
+       "input": 1320,
+       "cache_write": 66000,
+       "cache_read": 990000,
+       "output": 4100
+      }
+     },
+     "verifier": {
+      "runs": 1,
+      "seconds": 850.0,
+      "cost_usd": 0.874,
+      "unpriced_replies": 0,
+      "replies": 41,
+      "tokens": {
+       "input": 1640,
+       "cache_write": 82000,
+       "cache_read": 1230000,
+       "output": 9900
+      }
+     },
+     "orchestrator": {
+      "runs": 1,
+      "seconds": 3000.0,
+      "cost_usd": 0.522,
+      "unpriced_replies": 0,
+      "replies": 35,
+      "tokens": {
+       "input": 1400,
+       "cache_write": 70000,
+       "cache_read": 1050000,
+       "output": 7100
+      }
+     }
+    },
+    "models": {
+     "claude-haiku-5-5": 33,
+     "claude-opus-5-5": 76
+    },
+    "running": [],
+    "prices_checked": "2026-12-21",
+    "sources": [
+     "claude-code",
+     "estimate"
+    ]
+   },
    "waiting": []
   },
   {
@@ -992,7 +1106,20 @@
       "not_done": null
      },
      "deps": [],
-     "level": 0
+     "level": 0,
+     "usage": {
+      "runs": 1,
+      "seconds": 1538.0,
+      "cost_usd": 1.276,
+      "unpriced_replies": 0,
+      "replies": 96,
+      "tokens": {
+       "input": 3840,
+       "cache_write": 192000,
+       "cache_read": 2880000,
+       "output": 21400
+      }
+     }
     },
     {
      "id": "t2",
@@ -1031,7 +1158,20 @@
      "deps": [
       "t1"
      ],
-     "level": 1
+     "level": 1,
+     "usage": {
+      "runs": 2,
+      "seconds": 1825.0,
+      "cost_usd": 1.425,
+      "unpriced_replies": 0,
+      "replies": 111,
+      "tokens": {
+       "input": 4440,
+       "cache_write": 222000,
+       "cache_read": 3330000,
+       "output": 24600
+      }
+     }
     },
     {
      "id": "t3",
@@ -1078,7 +1218,8 @@
      "deps": [
       "t1"
      ],
-     "level": 1
+     "level": 1,
+     "usage": null
     },
     {
      "id": "t4",
@@ -1121,7 +1262,8 @@
      "deps": [
       "t1"
      ],
-     "level": 1
+     "level": 1,
+     "usage": null
     },
     {
      "id": "t5",
@@ -1174,7 +1316,8 @@
      "deps": [
       "t1"
      ],
-     "level": 1
+     "level": 1,
+     "usage": null
     },
     {
      "id": "t6",
@@ -1213,7 +1356,8 @@
      "deps": [
       "t2"
      ],
-     "level": 2
+     "level": 2,
+     "usage": null
     }
    ],
    "panes": [
@@ -1490,6 +1634,214 @@
      "tasks": []
     }
    ],
+   "usage": {
+    "total": {
+     "runs": 9,
+     "seconds": 24456.0,
+     "cost_usd": 7.328,
+     "unpriced_replies": 0,
+     "replies": 472,
+     "tokens": {
+      "input": 18880,
+      "cache_write": 944000,
+      "cache_read": 14160000,
+      "output": 108500
+     }
+    },
+    "wall": {
+     "start": "2026-12-14T08:40:02.000Z",
+     "end": "2026-12-14T13:58:40.000Z",
+     "seconds": 19118.0
+    },
+    "tasks": {
+     "e1": {
+      "runs": 1,
+      "seconds": 205.0,
+      "cost_usd": 0.038,
+      "unpriced_replies": 0,
+      "replies": 18,
+      "tokens": {
+       "input": 720,
+       "cache_write": 36000,
+       "cache_read": 540000,
+       "output": 2900
+      }
+     },
+     "c1": {
+      "runs": 1,
+      "seconds": 400.0,
+      "cost_usd": 0.981,
+      "unpriced_replies": 0,
+      "replies": 22,
+      "tokens": {
+       "input": 880,
+       "cache_write": 44000,
+       "cache_read": 660000,
+       "output": 9400
+      }
+     },
+     "p1": {
+      "runs": 1,
+      "seconds": 170.0,
+      "cost_usd": 0.344,
+      "unpriced_replies": 0,
+      "replies": 14,
+      "tokens": {
+       "input": 560,
+       "cache_write": 28000,
+       "cache_read": 420000,
+       "output": 7200
+      }
+     },
+     "t1": {
+      "runs": 1,
+      "seconds": 1538.0,
+      "cost_usd": 1.276,
+      "unpriced_replies": 0,
+      "replies": 96,
+      "tokens": {
+       "input": 3840,
+       "cache_write": 192000,
+       "cache_read": 2880000,
+       "output": 21400
+      }
+     },
+     "t2": {
+      "runs": 2,
+      "seconds": 1825.0,
+      "cost_usd": 1.425,
+      "unpriced_replies": 0,
+      "replies": 111,
+      "tokens": {
+       "input": 4440,
+       "cache_write": 222000,
+       "cache_read": 3330000,
+       "output": 24600
+      }
+     },
+     "v1": {
+      "runs": 1,
+      "seconds": 1200.0,
+      "cost_usd": 1.118,
+      "unpriced_replies": 0,
+      "replies": 58,
+      "tokens": {
+       "input": 2320,
+       "cache_write": 116000,
+       "cache_read": 1740000,
+       "output": 12100
+      }
+     }
+    },
+    "roles": {
+     "orchestrator": {
+      "runs": 2,
+      "seconds": 19118.0,
+      "cost_usd": 2.146,
+      "unpriced_replies": 0,
+      "replies": 153,
+      "tokens": {
+       "input": 6120,
+       "cache_write": 306000,
+       "cache_read": 4590000,
+       "output": 30900
+      }
+     },
+     "explorer": {
+      "runs": 1,
+      "seconds": 205.0,
+      "cost_usd": 0.038,
+      "unpriced_replies": 0,
+      "replies": 18,
+      "tokens": {
+       "input": 720,
+       "cache_write": 36000,
+       "cache_read": 540000,
+       "output": 2900
+      }
+     },
+     "spec-critic": {
+      "runs": 1,
+      "seconds": 400.0,
+      "cost_usd": 0.981,
+      "unpriced_replies": 0,
+      "replies": 22,
+      "tokens": {
+       "input": 880,
+       "cache_write": 44000,
+       "cache_read": 660000,
+       "output": 9400
+      }
+     },
+     "planner": {
+      "runs": 1,
+      "seconds": 170.0,
+      "cost_usd": 0.344,
+      "unpriced_replies": 0,
+      "replies": 14,
+      "tokens": {
+       "input": 560,
+       "cache_write": 28000,
+       "cache_read": 420000,
+       "output": 7200
+      }
+     },
+     "implementer": {
+      "runs": 3,
+      "seconds": 3363.0,
+      "cost_usd": 2.701,
+      "unpriced_replies": 0,
+      "replies": 207,
+      "tokens": {
+       "input": 8280,
+       "cache_write": 414000,
+       "cache_read": 6210000,
+       "output": 46000
+      }
+     },
+     "verifier": {
+      "runs": 1,
+      "seconds": 1200.0,
+      "cost_usd": 1.118,
+      "unpriced_replies": 0,
+      "replies": 58,
+      "tokens": {
+       "input": 2320,
+       "cache_write": 116000,
+       "cache_read": 1740000,
+       "output": 12100
+      }
+     }
+    },
+    "models": {
+     "claude-opus-5-5": 225,
+     "claude-haiku-5-5": 18,
+     "claude-fable-5-2": 22,
+     "claude-sonnet-5-5": 207
+    },
+    "running": [
+     {
+      "task": "t3",
+      "role": "implementer",
+      "since": "2026-12-14T13:40:02.000Z"
+     },
+     {
+      "task": "t4",
+      "role": "implementer",
+      "since": "2026-12-14T13:40:05.000Z"
+     },
+     {
+      "task": "t5",
+      "role": "test-writer",
+      "since": "2026-12-14T13:40:09.000Z"
+     }
+    ],
+    "prices_checked": "2026-12-21",
+    "sources": [
+     "claude-code",
+     "estimate"
+    ]
+   },
    "waiting": [
     {
      "kind": "permission",

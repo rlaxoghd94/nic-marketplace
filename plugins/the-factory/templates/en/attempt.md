@@ -46,6 +46,10 @@ Checks only you can do:
 
 <Method, diff size before -> after, anything skipped. "not run" if the slot is off.>
 
+## Time and cost
+
+<The output of `usage.py summary`, as it is. Cost is an estimate at list prices, not a bill.>
+
 ## Decision
 
 decision: pending

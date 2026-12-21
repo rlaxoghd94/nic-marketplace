@@ -71,6 +71,14 @@ An agent's reply is a pointer, not the result. For each return:
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> task <id> --since <HEAD before dispatch>
    ```
 
+   Record the run's time and cost, for every agent and every return, `DONE` or not:
+
+   ```sh
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/usage.py" record <H> <topic> --task <id> --role <role> --work <work file>
+   ```
+
+   It reads the agent's Claude Code transcript (a pane's, from the session id noted at its start; else this session's subagent that was given that work file) and appends one line to `<topic>/usage.jsonl`. It exits 1 when it finds no transcript: put its message in `LOG.md` and go on. Time and cost never decide anything about a task.
+
    Add `--fix` for a fix task. It exits 0 when the work file says `DONE` (and, with `--fix`, names a root cause), the task committed something since that commit, left nothing it owns uncommitted, and changed only files its `owns` matches. Any other exit: record `PARTIAL` and treat it as such; the printed lines are the reason. A file outside `owns` goes back to the same agent once, to take that change out or report `BLOCKED`; you do not widen `owns` yourself.
    A simplifier has no task row: it is `DONE` only if `git -C <Work dir> log --oneline <HEAD before dispatch>..HEAD` shows a commit and `git -C <Work dir> status --porcelain` is empty, or it found nothing to change.
 2. Read the work file only as far as your next decision needs.

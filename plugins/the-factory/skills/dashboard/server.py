@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """the-factory dashboard: a local, read-only view of a factory home.
 
-Reads <home>/.the-factory/ and the rex CLI. Writes no factory file. The only side
+Reads <home>/.the-factory/ (usage.jsonl included: it never opens a transcript) and the rex CLI. Writes no factory file. The only side
 effect is `rex focus <block>` on POST /api/focus.
 """
 import argparse
@@ -23,6 +23,10 @@ try:  # the same validator the orchestrator runs before it changes phase; the da
     import check as factory_check
 except Exception:  # a copy of the dashboard without the plugin's scripts still serves the page
     factory_check = None
+try:  # totals of usage.jsonl, summed the way the report's summary line sums them
+    import usage as factory_usage
+except Exception:
+    factory_usage = None
 SKIP_DIRS = {"wiki", "work"}
 TOPIC_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 LOG_LIMIT = 50
@@ -734,6 +738,21 @@ def describe_tasks(tdir, tasks, log=()):
     return tasks
 
 
+def topic_usage(tdir, tasks):
+    """Time and estimated cost from usage.jsonl, which the orchestrator writes through scripts/usage.py after every
+    agent run. Totals per topic, task, role and model; each task row gets its own. None when nothing is recorded."""
+    if factory_usage is None:
+        return None
+    rows = factory_usage.read_rows(os.path.join(tdir, "usage.jsonl"))
+    if not rows:
+        return None
+    s = factory_usage.summarize(rows)
+    for t in tasks:
+        t["usage"] = s["tasks"].get(t["id"])
+    s["sources"] = sorted({r.get("cost_source") or "estimate" for r in rows if r.get("kind") == "run"})
+    return s
+
+
 def verify_progress(tdir):
     """How far the newest verifier work file has got, or None when there is none or it cannot be read."""
     if factory_check is None:
@@ -850,6 +869,9 @@ def build_topic(factory, name, project, blocks, rex, now=None):
         "spec_status": intro["status"], "stage": stage_of(st["phase"]), "progress": task_progress(tasks),
         "timeline": timeline(log, [t["id"] for t in tasks])[:TIMELINE_LIMIT],
     }
+    used = topic_usage(tdir, tasks)
+    if used:
+        topic["usage"] = used
     if st["phase"] == "verify":
         progress = verify_progress(tdir)
         if progress:
@@ -959,7 +981,7 @@ def watch_signature(home):
     paths = [os.path.join(factory, "PROJECT.md")]
     for name in topic_names(factory):
         tdir = os.path.join(factory, name)
-        paths += [os.path.join(tdir, "STATE.md"), os.path.join(tdir, "LOG.md")]
+        paths += [os.path.join(tdir, "STATE.md"), os.path.join(tdir, "LOG.md"), os.path.join(tdir, "usage.jsonl")]
         paths += [p for _, p in attempt_files(tdir)]
     sig = []
     for p in paths:
