@@ -10,8 +10,9 @@ Exit 0 and `ok` when the gate holds. Exit 1 with one line per problem otherwise.
 error or a missing topic.
 
 plan:   every AC of the spec is covered by a task that is not retired, every task names a registered
-        repository and files it owns, `after` points at tasks that exist, and no two parallel tasks
-        of one repository own the same ground.
+        repository and files it owns, `after` points at tasks that exist, no two parallel tasks
+        of one repository own the same ground, and an implementer that shares an AC with a
+        test-writer of its repository comes after it and owns none of its test paths.
 task:   the task's work file says DONE (with a root cause when --fix), it committed something since
         <commit>, left nothing it owns uncommitted, and every file it changed is one it owns.
 verify: the verifier's work file is finished, accounts for every AC of the spec exactly once with a
@@ -399,6 +400,42 @@ class Topic:
                     self.add("tasks %s and %s" % (a["id"], b["id"]),
                              "both parallel in %s and both may own the same file (%s and %s); order them with `after` or merge them"
                              % (a["repo"], hit[0], hit[1]))
+        self.tests_first(tasks, live, wanted)
+
+    def tests_first(self, tasks, live, wanted):
+        """The acceptance tests come first: an implementer that is not done yet and shares an AC with a
+        test-writer of its repository must come after it, directly or not, and own none of its files."""
+        def acs(t):
+            reqs = items(t["reqs"])
+            return {ac for ac in wanted if ac in reqs or ac.split("-AC")[0] in reqs}
+
+        by_id = {t["id"]: t for t in tasks}
+
+        def before(t):
+            seen, todo = set(), items(t["after"])
+            while todo:
+                dep = todo.pop()
+                if dep not in seen and dep in by_id:
+                    seen.add(dep)
+                    todo.extend(items(by_id[dep]["after"]))
+            return seen
+
+        writers = [t for t in live if t["agent"].strip().lower() == "test-writer"]
+        for imp in live:
+            if imp["agent"].strip().lower() != "implementer" or imp["status"].lower() == "done":
+                continue
+            for tw in writers:
+                shared = sorted(acs(imp) & acs(tw))
+                if tw["repo"] != imp["repo"] or not shared:
+                    continue
+                where = "tasks %s and %s" % (tw["id"], imp["id"])
+                if tw["id"] not in before(imp):
+                    self.add(where, "test-writer %s writes the acceptance tests for %s, so implementer %s must come after it (`after`)"
+                             % (tw["id"], ", ".join(shared), imp["id"]))
+                hit = next(((x, y) for x in items(tw["owns"]) for y in items(imp["owns"]) if may_overlap(x, y)), None)
+                if hit:
+                    self.add(where, "implementer %s may own test-writer %s's tests (%s and %s); give the implementer its own test paths"
+                             % (imp["id"], tw["id"], hit[0], hit[1]))
 
     # ---- gate: task ----
 

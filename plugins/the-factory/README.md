@@ -11,7 +11,7 @@ A Claude Code plugin that takes a request from spec to a verified change, and st
 | 1 | Draft a spec with testable acceptance criteria | spec author (`/the-factory:spec`), explorer |
 | 2 | Attack the spec, then interview the human | spec-critic, spec author |
 | 3 | Split the work and assign agents, models and effort | planner |
-| 4 | Build, in parallel worktrees where the plan allows | implementer, test-writer |
+| 4 | Build: acceptance tests for each AC first, then the code that passes them, in parallel worktrees where the plan allows | test-writer, implementer |
 | 5 | Reduce the merged change, then verify it against the spec | simplifier, verifier, risk-reviewer |
 | 6 | Report with evidence and ask for approval | orchestrator |
 | 7 | Classify feedback as a spec change or an implementation defect | orchestrator |
@@ -20,9 +20,18 @@ A Claude Code plugin that takes a request from spec to a verified change, and st
 
 The spec author and the orchestrator are main sessions, and they may be different sessions: the spec can be written in one terminal on the strongest model and built in another, because all state is on disk. Neither writes product code, and only they talk to you. The orchestrator never edits the spec; feedback that changes requirements goes back to `/the-factory:spec`.
 
+### Acceptance tests first
+
+Building follows acceptance test-driven development (ATDD). Before any production code is written, each acceptance criterion becomes a test that drives the change from outside, through the entry point the planner names for it (a command, an endpoint, a page or a public function), and fails because the behaviour is missing. The code is then written until those tests pass, so a task's finish line is executable from its first minute and a misread spec turns red during the build rather than at verification.
+
+- When the plan has a test-writer for an AC, it writes those tests from the spec alone, and the implementer of that AC starts after it, with the tests as its target and no right to edit them. The plan gate refuses a plan where the two run together or the wrong way round.
+- Otherwise the implementer writes the acceptance tests itself, sees them fail, commits them, and only then builds.
+- Unit tests of internal functions come after the code, and only where the acceptance tests cannot cover the cases one by one: boundaries, parsing, calculations. Testing behaviour first leaves the internal structure free to change, which is also what the simplifier relies on.
+- The verifier still judges every AC on its own, without the builders' account.
+
 ### The flow when nothing goes wrong
 
-One topic from request to pull request, with no failed check and no feedback round. Circles are agents or the main session, hexagons with a tick are checks run by code (`scripts/check.py`, `hooks/gate.py`), and orange squares are you. Two parallel tasks are shown; a plan may have more or none. When a check fails or you reject a report, the flow goes back as steps 7 and 8 above describe.
+One topic from request to pull request, with no failed check and no feedback round. Circles are agents or the main session, hexagons with a tick are checks run by code (`scripts/check.py`, `hooks/gate.py`), and orange squares are you. Two parallel lanes are shown: in the upper one a test-writer's acceptance tests pass the task gate and are merged before the implementer of the same criteria starts; in the lower one an implementer with no test-writer writes its acceptance tests first, then the code. A plan may have more lanes or only one. When a check fails or you reject a report, the flow goes back as steps 7 and 8 above describe.
 
 <img src="docs/flow.en.svg" alt="the-factory flow from request to pull request: spec, run and ship, with agent steps, code gates and human decisions on a left-to-right graph" width="100%">
 
@@ -106,8 +115,8 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | librarian | Recall from and file into the wiki | work file, wiki | haiku / low |
 | spec-critic | Gaps and unverifiable criteria in the spec, including documentation a requirement leaves stale | work file | fable / high |
 | planner | Tasks, file ownership, agent and model assignment | work file | opus / medium; fable / high at scale L |
-| implementer | One task in one repository, inside the files it owns | owned files | sonnet / high |
-| test-writer | Tests from the spec, not from the code | owned test paths | sonnet / medium |
+| implementer | One task in one repository, inside the files it owns: acceptance tests first when no test-writer wrote them, the code, then detail tests | owned files | sonnet / high |
+| test-writer | Acceptance tests from the spec, before the code exists | owned test paths | sonnet / medium |
 | simplifier | Smaller diff, same behaviour | topic diff | sonnet / medium |
 | verifier | Verdict per acceptance criterion, by execution; up to five labelled review notes from reading, which change no verdict | work file | opus / high |
 | risk-reviewer | Security, data, deployment and dependency risk | work file | opus / high |
@@ -127,7 +136,7 @@ None of them can spawn other agents, talk to the human, or reach the remote.
 | Only the librarian writes the wiki, and it writes nothing else | the hook allows its writes under the `wiki:` folder and denies the rest |
 | Only the approved content ships | the hook denies a push or pull request from a topic branch unless the topic is `approved` and the branch's tree hash is the one recorded at approval; `ship` checks the same before it starts. In a workspace the hook finds the repository from `git -C <repo>` or a leading `cd <repo>`; when it cannot tell which repository a push or pull request runs in, it denies |
 | Task branches are never pushed, topic branches never force-pushed | the hook returns `deny` |
-| The plan covers the spec before anything is built | `scripts/check.py <home> <topic> plan` must exit 0 after planning and every re-plan: every AC is covered by a task, every task names one registered repository and the files it owns, and no two parallel tasks of a repository may own the same file |
+| The plan covers the spec before anything is built | `scripts/check.py <home> <topic> plan` must exit 0 after planning and every re-plan: every AC is covered by a task, every task names one registered repository and the files it owns, no two parallel tasks of a repository may own the same file, and an implementer that shares an AC with a test-writer comes after it and owns none of its tests |
 | A task changes only the files it owns | `scripts/check.py <home> <topic> task <id> --since <commit>` must exit 0 before a task counts as done and is merged: the work file says `DONE`, there is a commit, nothing owned is left uncommitted, and every changed file matches the task's `owns`. A fix task must also name its root cause |
 | A verdict is acted on only when it is complete and current | `scripts/check.py <home> <topic> verify` must exit 0 before the orchestrator acts on a verifier's result: every AC of the spec has exactly one verdict, every `PASS` and `FAIL` carries evidence, `STATUS` agrees with the rows, and each repository's judged head is the current tip of its topic branch, read by name so a branch checked out in another worktree needs no extra registration |
 | The report says what the verifier said, about the code as it is | `scripts/check.py <home> <topic> report` must exit 0 after the report is written and again before an approval is recorded: the AC table equals the verifier's, and `head` and `tree` are current |
