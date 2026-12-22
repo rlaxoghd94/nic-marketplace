@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "usage.py")
@@ -46,7 +47,98 @@ def write_jsonl(path, items):
             f.write(json.dumps(d) + "\n")
 
 
-class Pricing(unittest.TestCase):
+PAGE = """# Pricing
+
+| Model | Input | Output |
+| :---- | :---- | :---- |
+| Claude Opus 7 | $90 / MTok | $90 / MTok |
+
+%s
+| :---- | :---- | :---- | :---- | :---- | :---- |
+| Claude Opus 7 | $6 / MTok | $7.50 / MTok | $12 / MTok | $0.30 / MTok<sup>2</sup> | $30 / MTok |
+| Claude Fable 6.1 ([limited (x)](https://example.com/a)) | $8 / MTok | $10 / MTok | $16 / MTok | $0.20 / MTok | $40 / MTok |
+| Claude Haiku 7 (for prompts up to 100,000 tokens) | $1 / MTok | $1 / MTok | $1 / MTok | $1 / MTok | $1 / MTok |
+| Claude Haiku 7 (for prompts over 100,000 tokens) | $2 / MTok | $2 / MTok | $2 / MTok | $2 / MTok | $2 / MTok |
+| Claude Sonnet 7 | contact us | $1 / MTok | $1 / MTok | $1 / MTok | $1 / MTok |
+
+| Claude Opus 8 | $1 / MTok | $1 / MTok | $1 / MTok | $1 / MTok | $1 / MTok |
+""" % usage.PRICES_HEADER
+
+
+class NoNetwork(unittest.TestCase):
+    """An empty price cache, and a pricing page that cannot be reached until a test sets `self.fetch`."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = tmp.name
+        for p in (mock.patch.dict(os.environ, XDG_CACHE_HOME=self.cache), mock.patch.object(usage, "_looked_up", None)):
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(usage, "fetch_prices", side_effect=OSError("offline"))
+        self.fetch = p.start()
+        self.addCleanup(p.stop)
+
+
+class Lookup(NoNetwork):
+    def test_page_gives_one_price_models_only(self):
+        self.assertEqual(usage.parse_prices(PAGE), {"claude-opus-7": [6, 7.5, 12, 0.3, 30],
+                                                    "claude-fable-6-1": [8, 10, 16, 0.2, 40]})
+
+    def test_page_with_other_columns_gives_nothing(self):
+        self.assertEqual(usage.parse_prices(PAGE.replace("5m cache writes | 1h", "1h cache writes | 5m")), {})
+
+    def test_new_model_is_priced_from_the_page_once_and_then_from_the_cache(self):
+        self.fetch.side_effect = lambda: usage.parse_prices(PAGE)
+        u = reply(0, "a", i=1_000_000)["message"]["usage"]
+        self.assertAlmostEqual(usage.reply_cost("claude-opus-7-20270101", u), 6)
+        usage._looked_up = None  # a later process
+        with mock.patch.object(usage.time, "time", return_value=time.time() + 10 * usage.LOOKUP_RETRY):
+            self.assertAlmostEqual(usage.reply_cost("claude-opus-7", u), 6)
+        self.assertEqual(self.fetch.call_count, 1)
+
+    def test_failed_lookup_leaves_no_price_and_waits_before_the_next(self):
+        self.assertIsNone(usage.price_of("claude-opus-7"))
+        usage._looked_up = None
+        self.assertIsNone(usage.price_of("claude-opus-7"))
+        self.assertEqual(self.fetch.call_count, 1)
+        self.fetch.side_effect = lambda: usage.parse_prices(PAGE)
+        with mock.patch.object(usage.time, "time", return_value=time.time() + usage.LOOKUP_RETRY + 1):
+            self.assertEqual(usage.price_of("claude-opus-7")[0], 6)
+
+    def test_known_and_foreign_models_never_reach_the_page(self):
+        self.assertEqual(usage.price_of("claude-opus-5-6"), usage.PRICES["claude-opus-5-6"])
+        self.assertIsNone(usage.price_of("my-private-model"))
+        self.fetch.assert_not_called()
+
+    def test_broken_cache_is_read_as_empty(self):
+        os.makedirs(os.path.dirname(usage.cache_path()))
+        for text in ("{", "[]", '{"tried": 0, "models": {"claude-opus-7": ["x", 1, 1, 1, 1]}}'):
+            with open(usage.cache_path(), "w") as f:
+                f.write(text)
+            usage._looked_up = None
+            self.assertIsNone(usage.price_of("claude-opus-7"))
+
+    def test_unwritable_cache_does_not_stop_the_lookup(self):
+        self.fetch.side_effect = lambda: usage.parse_prices(PAGE)
+        with mock.patch.dict(os.environ, XDG_CACHE_HOME=os.path.abspath(__file__)):
+            self.assertEqual(usage.price_of("claude-opus-7")[0], 6)
+
+    def test_fast_replies_of_a_looked_up_model_stay_unpriced(self):
+        self.fetch.side_effect = lambda: usage.parse_prices(PAGE)
+        self.assertIsNone(usage.reply_cost("claude-opus-7", reply(0, "a", i=1, speed="fast")["message"]["usage"]))
+
+    def test_run_names_the_models_priced_from_the_page(self):
+        self.fetch.side_effect = lambda: usage.parse_prices(PAGE)
+        path = os.path.join(self.cache, "s.jsonl")
+        write_jsonl(path, [reply(1, "a", model="claude-opus-7", o=1_000_000), reply(2, "b", o=1_000_000)])
+        m = usage.measure(path)
+        self.assertAlmostEqual(m["cost_usd"], 50)
+        self.assertEqual(m["fetched_prices"], {"claude-opus-7": [6, 7.5, 12, 0.3, 30]})
+        self.assertEqual(usage.summarize([dict(m, kind="run")])["fetched_prices"], ["claude-opus-7"])
+
+
+class Pricing(NoNetwork):
     def test_every_token_kind_has_its_own_price(self):
         # Opus 5.5: $4 in, $5 5m write, $8 1h write, $0.20 read, $20 out per million.
         u = reply(0, "a", i=1000, w5=2000, w1=3000, r=10000, o=500)["message"]["usage"]
