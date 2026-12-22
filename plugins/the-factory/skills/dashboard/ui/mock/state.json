@@ -1026,7 +1026,8 @@
      "claude-opus-5-5": 76
     },
     "running": [],
-    "prices_checked": "2026-12-21",
+    "prices_checked": "2026-12-22",
+    "fetched_prices": [],
     "sources": [
      "claude-code",
      "estimate"
@@ -1836,7 +1837,8 @@
       "since": "2026-12-14T13:40:09.000Z"
      }
     ],
-    "prices_checked": "2026-12-21",
+    "prices_checked": "2026-12-22",
+    "fetched_prices": [],
     "sources": [
      "claude-code",
      "estimate"

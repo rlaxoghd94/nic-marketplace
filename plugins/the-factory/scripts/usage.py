@@ -14,8 +14,10 @@ session (`$CLAUDE_CODE_SESSION_ID`) whose type is `the-factory:<role>` and whose
 its first call for a session only opens that window. `summary` prints the totals for the report.
 
 Each reply is counted once (a transcript repeats a reply on one line per content block). The cost is an estimate
-from list prices (PRICES), not a bill: a reply whose model or speed has no known price adds its tokens but no cost,
-and the run says how many replies were left unpriced. Standard library only. Exits 1 when it could not record.
+from list prices, not a bill: the PRICES table, and for a Claude model it does not know, the public pricing page
+(cached; a failed lookup only leaves the price unknown). A reply whose model or speed has no known price adds its
+tokens but no cost, and the run says how many replies were left unpriced. Standard library only. Exits 1 when it
+could not record.
 """
 import argparse
 import glob
@@ -25,12 +27,13 @@ import re
 import sys
 import tempfile
 import time
+import urllib.request
 from datetime import datetime, timezone
 
 # USD per million tokens: [input, 5-minute cache write, 1-hour cache write, cache read, output].
-# Source: https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-21. A model missing here gets
-# no estimate: an empty cost beats a guessed one.
-PRICES_CHECKED = "2026-12-21"
+# Source: https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-22. A model missing here is
+# looked up on that page (`price_of`); one missing there too gets no estimate: an empty cost beats a guessed one.
+PRICES_CHECKED = "2026-12-22"
 _OPUS4 = [5, 6.25, 10, 0.5, 25]
 _SONNET4 = [3, 3.75, 6, 0.3, 15]
 PRICES = {
@@ -40,12 +43,14 @@ PRICES = {
     "claude-mythos-5-1": [10, 12.5, 20, 0.25, 50],
     "claude-fable-5": [10, 12.5, 20, 1, 50],
     "claude-mythos-5": [10, 12.5, 20, 1, 50],
+    "claude-opus-5-6": [4, 5, 8, 0.2, 20],
     "claude-opus-5-5": [4, 5, 8, 0.2, 20],
     "claude-opus-5": _OPUS4,
     "claude-opus-4-8": _OPUS4,
     "claude-opus-4-7": _OPUS4,
     "claude-opus-4-6": _OPUS4,
     "claude-opus-4-5": _OPUS4,
+    "claude-sonnet-5-6": [2, 2.5, 4, 0.1, 10],
     "claude-sonnet-5-5": [2, 2.5, 4, 0.1, 10],
     "claude-sonnet-5": [2, 2.5, 4, 0.2, 10],
     "claude-sonnet-4-6": _SONNET4,
@@ -56,14 +61,78 @@ PRICES = {
 # Haiku 5.5 bills a request whose prompt (input, cache writes and reads) is over 100,000 tokens at these prices.
 HAIKU_55_LONG = [0.5, 0.625, 1, 0.05, 2.5]
 # Fast mode doubles every price of the models that offer it (caching multipliers apply on top).
-FAST = {"claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-5", "claude-opus-5"}
+FAST = {"claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5"}
 WEB_SEARCH_USD = 10 / 1000
+
+PRICES_URL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
+PRICES_HEADER = "| Model | Base input tokens | 5m cache writes | 1h cache writes | Cache hits and refreshes | Output tokens |"
+# A model row of that table. A link in parentheses after the name (availability) is fine. Any other note, such as
+# "(for prompts over 100,000 tokens)", means the model has more than one price, so the row does not match.
+PRICES_ROW = re.compile(r"\| Claude ([A-Z][a-z]+) (\d+(?:\.\d+)?)(?: \(\[[^|]*\))? \|"
+                        + r" \$(\d+(?:\.\d+)?) / MTok(?:<sup>\d+</sup>)? \|" * 5 + r"\s*$")
+LOOKUP_RETRY = 3600  # seconds before the page is read again for a model it did not give a price for
 
 TOKEN_KEYS = ("input", "cache_write", "cache_read", "output")
 
 
 def model_id(model):
     return re.sub(r"-\d{8}$", "", re.sub(r"\[.*\]$", "", model or ""))
+
+
+def parse_prices(text):
+    """The pricing page's table as {model id: prices}. Empty when its columns are not the ones PRICES has."""
+    found, lines = {}, iter(text.splitlines())
+    if not any(row.strip() == PRICES_HEADER for row in lines):
+        return found
+    for row in lines:  # goes on after the header
+        if not row.startswith("|"):
+            break
+        m = PRICES_ROW.match(row)
+        if m:
+            found["claude-%s-%s" % (m.group(1).lower(), m.group(2).replace(".", "-"))] = [float(x) for x in m.groups()[2:]]
+    return found
+
+
+def fetch_prices():
+    # The site answers 403 to urllib's default client name, so the request says which tool it is, and nothing else.
+    req = urllib.request.Request(PRICES_URL, headers={"User-Agent": "the-factory-usage"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return parse_prices(r.read(2_000_000).decode("utf-8", "replace"))
+
+
+def cache_path():
+    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "the-factory", "prices.json")
+
+
+_looked_up = None  # the cache file's content, read once per process
+
+
+def price_of(mid):
+    """Prices of a model id: the table's, else the pricing page's, else None. The page is read only for a Claude
+    model the table and the cache do not have, and at most once per LOOKUP_RETRY, whatever came of it."""
+    global _looked_up
+    if mid in PRICES or not mid.startswith("claude-"):
+        return PRICES.get(mid)
+    if _looked_up is None:
+        try:
+            with open(cache_path(), encoding="utf-8") as f:
+                d = json.load(f)
+            _looked_up = {"tried": float(d["tried"]), "models": {
+                k: [float(x) for x in v] for k, v in d["models"].items() if len(v) == 5}}
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            _looked_up = {"tried": 0.0, "models": {}}
+    if mid not in _looked_up["models"] and abs(time.time() - _looked_up["tried"]) > LOOKUP_RETRY:
+        _looked_up["tried"] = time.time()
+        try:
+            _looked_up["models"].update(fetch_prices())
+        except Exception:  # offline, timeout, bad certificate, bad reply: recording a run must not fail over a price
+            pass
+        try:
+            os.makedirs(os.path.dirname(cache_path()), exist_ok=True)
+            write_rows(cache_path(), [_looked_up])
+        except OSError:
+            pass
+    return _looked_up["models"].get(mid)
 
 
 def reply_tokens(u):
@@ -81,7 +150,7 @@ def reply_tokens(u):
 def reply_cost(model, u):
     """USD for one reply, or None when its price is not known."""
     mid = model_id(model)
-    p = PRICES.get(mid)
+    p = price_of(mid)
     if not p:
         return None
     t = reply_tokens(u)
@@ -147,7 +216,7 @@ def measure(path, since=None):
             continue
         first = ts if first is None else min(first, ts)
         last = ts if last is None else max(last, ts)
-    tokens, models, cost, unpriced = dict.fromkeys(TOKEN_KEYS, 0), {}, 0.0, 0
+    tokens, models, cost, unpriced, fetched = dict.fromkeys(TOKEN_KEYS, 0), {}, 0.0, 0, {}
     for model, u in replies.values():
         t = reply_tokens(u)
         for k, v in (("input", t["input"]), ("cache_write", t["w5"] + t["w1"]),
@@ -160,10 +229,12 @@ def measure(path, since=None):
             unpriced += 1
         else:
             cost += c
+            if mid not in PRICES:
+                fetched[mid] = price_of(mid)
     return {"start": iso(first) if first else None, "end": iso(last) if last else None,
             "seconds": round(last - first, 1) if first is not None else 0, "replies": len(replies),
             "models": models, "tokens": tokens, "cost_usd": round(cost, 6) if replies and unpriced < len(replies)
-            else None, "unpriced_replies": unpriced,
+            else None, "unpriced_replies": unpriced, "fetched_prices": fetched,
             "reported_cost_usd": round(reported, 6) if isinstance(reported, (int, float)) else None,
             "last_reply": iso(max(began[r] for r in replies)) if replies else None}
 
@@ -286,7 +357,7 @@ def cmd_record(a):
     # the side calls (titles, web page summaries) that leave no usage in the transcript. Otherwise: the estimate.
     m.update(cost_source="estimate", estimate_usd=m["cost_usd"])
     if source == "pane" and m["reported_cost_usd"] is not None:
-        m.update(cost_usd=m["reported_cost_usd"], cost_source="claude-code")
+        m.update(cost_usd=m["reported_cost_usd"], cost_source="claude-code", fetched_prices={})
     rows = [r for r in rows if not (source == "pane" and r.get("kind") == "open" and r.get("session") == session)]
     rows.append(run_row(a.home, a.topic, a.task, a.role, source, session, transcript, m))
     write_rows(path, rows)
@@ -345,7 +416,7 @@ def summarize(rows):
             b["cost_usd"] = round((b["cost_usd"] or 0) + r["cost_usd"], 6)
         add_tokens(b["tokens"], r.get("tokens"))
 
-    total, tasks, roles, models = bucket(), {}, {}, {}
+    total, tasks, roles, models, fetched = bucket(), {}, {}, {}, set()
     starts, ends = [], []
     for r in runs:
         add(total, r)
@@ -354,6 +425,7 @@ def summarize(rows):
         add(roles.setdefault(r.get("role") or "-", bucket()), r)
         for mid, n in (r.get("models") or {}).items():
             models[mid] = models.get(mid, 0) + n
+        fetched.update(r.get("fetched_prices") or {})
         if r.get("start"):
             starts.append(r["start"])
         if r.get("end"):
@@ -366,7 +438,7 @@ def summarize(rows):
     running = [{"task": r.get("task"), "role": r.get("role"), "since": r.get("start")}
                for r in rows if r.get("kind") == "open" and r.get("source") == "pane"]
     return {"total": total, "wall": wall, "tasks": tasks, "roles": roles, "models": models,
-            "running": running, "prices_checked": PRICES_CHECKED}
+            "running": running, "prices_checked": PRICES_CHECKED, "fetched_prices": sorted(fetched)}
 
 
 def money(v):
@@ -398,8 +470,9 @@ def cmd_summary(a):
     if not t["runs"]:
         print("no runs recorded")
         return
-    print("estimated cost %s over %d runs (list prices checked %s; not a bill)%s" % (
+    print("estimated cost %s over %d runs (list prices checked %s%s; not a bill)%s" % (
         money(t["cost_usd"]), t["runs"], PRICES_CHECKED,
+        ", %s looked up on the pricing page" % ", ".join(s["fetched_prices"]) if s["fetched_prices"] else "",
         ", %d replies unpriced" % t["unpriced_replies"] if t["unpriced_replies"] else ""))
     print("agent time %s (parallel runs add up)%s" % (
         duration(t["seconds"]), ", wall clock %s" % duration(s["wall"]["seconds"]) if s["wall"] else ""))

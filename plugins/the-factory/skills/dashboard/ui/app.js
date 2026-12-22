@@ -333,7 +333,7 @@ function usageCard(topic) {
       <tbody>${rows}</tbody></table></div></details>
     ${models ? `<div class="desc">Replies by model: ${models}</div>` : ''}
     ${running ? `<div class="desc">Still running, not counted yet: ${running}</div>` : ''}
-    <div class="desc">Cost is ${exact ? 'Claude Code\'s own total for a finished pane session, else ' : ''}an estimate from list prices checked ${dash(u.prices_checked)}, not a bill. Agent time adds up runs that ran side by side, so it can be longer than the time from the first run to the last.${t.unpriced_replies ? ` ${t.unpriced_replies} replies used a model with no known price and add no cost.` : ''}</div></section>`;
+    <div class="desc">Cost is ${exact ? 'Claude Code\'s own total for a finished pane session, else ' : ''}an estimate from list prices checked ${dash(u.prices_checked)}${(u.fetched_prices || []).length ? ` (${esc(u.fetched_prices.join(', '))} looked up on the pricing page)` : ''}, not a bill. Agent time adds up runs that ran side by side, so it can be longer than the time from the first run to the last.${t.unpriced_replies ? ` ${t.unpriced_replies} replies used a model with no known price and add no cost.` : ''}</div></section>`;
 }
 
 function decisionPill(a) {
