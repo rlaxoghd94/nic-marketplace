@@ -40,7 +40,7 @@ TAIL_LINES = 8                  # lines of a pane's screen shown under its task
 PANE_QUIET_S = 10 * 60          # a pane whose screen has not changed for this long is shown as quiet
 # The six steps a person follows, and the STATE.md phases that belong to each.
 STAGES = (("spec", ("spec", "interview")), ("plan", ("plan",)), ("build", ("build", "simplify")),
-          ("verify", ("verify",)), ("report", ("report", "awaiting-human")), ("ship", ("approved", "shipped")))
+          ("verify", ("verify",)), ("report", ("report", "awaiting-human")), ("ship", ("approved", "shipped")))  # `dropped` belongs to no step
 TASK_COLS = ("id", "repo", "reqs", "agent", "model/effort", "owns", "after", "parallel", "status", "merged", "work")
 TASK_STATUS = {"todo", "running", "done", "blocked", "retired"}
 ACTIVE_PHASES = {"plan", "build", "simplify", "verify", "report"}  # phases where the orchestrator should be moving
@@ -1152,6 +1152,8 @@ def waiting_items(topics):
     perm, dec, blocked, spec, ship, stalled = [], [], [], [], [], []
     for t in topics:
         name = t["name"]
+        if t["phase"] == "dropped":  # the human gave it up: whatever its table and panes still say, nothing waits
+            continue
         if t.get("stalled_since"):
             stalled.append({"kind": "stalled", "topic": name, "since": t["stalled_since"],
                             "title": f"{name}: no recorded progress in phase {t['phase']}",

@@ -78,6 +78,7 @@ ul.plain{list-style:none;padding:0}
 .g.w{border-color:var(--peach);background:var(--peach);box-shadow:0 0 0 3px var(--peach-bg)}
 .g.r{border-color:var(--blue);background:linear-gradient(90deg,var(--blue) 50%,transparent 50%)}
 .g.k{border-color:var(--green);background:var(--green)}
+.g.x{border-color:var(--s1);background:var(--s1)}
 
 /* Controls. Clickable things answer the pointer; the primary action is mauve and there is one per place. */
 .btn{min-height:36px;padding:0 13px;border:1px solid var(--s0);border-radius:7px;background:var(--main);color:var(--strong);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px;text-decoration:none;white-space:nowrap;transition:background-color .15s}
@@ -102,6 +103,7 @@ ul.plain{list-style:none;padding:0}
 .kv.tight{grid-template-columns:max-content minmax(0,1fr);gap:4px 12px}
 .kv ul{padding-inline-start:18px;margin-top:2px}
 .alert{background:var(--red-bg);color:var(--strong);padding:10px 22px;border-bottom:1px solid var(--s0)}
+.alert.quiet{background:var(--inset)}
 .alert .list{margin-top:6px}
 .alert.small,.ra .alert{padding:10px 16px;font-size:13px}
 
@@ -197,6 +199,13 @@ ul.plain{list-style:none;padding:0}
 .ax{display:flex;justify-content:space-between;color:var(--sub);font-size:12px;margin-inline-start:116px;padding-bottom:2px}
 .key{display:flex;flex-wrap:wrap;gap:4px 16px;margin:10px 0 0 116px}
 .key i{display:inline-block;width:14px;height:9px;border-radius:2px;margin-inline-end:6px}
+.tt{display:flex;flex-wrap:wrap;align-items:center;gap:0 24px;padding:0 14px;border-bottom:1px solid var(--s0);flex:none}
+.ttabs{display:flex;gap:4px;overflow-x:auto}
+.ttabs a{display:flex;align-items:center;min-height:44px;padding:0 10px;border-bottom:2px solid transparent;color:var(--sub);font-weight:500;text-decoration:none;white-space:nowrap}
+.ttabs a:hover{color:var(--strong)}
+.ttabs a[aria-current]{color:var(--strong);border-color:var(--mauve);font-weight:600}
+.facts{display:flex;flex-wrap:wrap;gap:4px 26px;align-items:center;margin-inline-start:auto;padding:8px;font-size:13.5px}
+.rb{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:8px 22px;border-bottom:1px solid var(--s0);flex:none}
 .tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--s0);flex:none;overflow-x:auto}
 .tabs button{min-height:42px;padding:0 8px;border:0;border-bottom:2px solid transparent;background:none;color:var(--sub);font-weight:500;cursor:pointer;white-space:nowrap}
 .tabs button:hover{color:var(--strong)}

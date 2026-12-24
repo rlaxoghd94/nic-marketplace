@@ -138,6 +138,7 @@ function route() {
   if (parts[0] === 'cost') return { view: 'cost' };
   if (parts[0] === 'topic' && parts[1]) {
     if (parts[2] === 'attempt' && /^\d+$/.test(parts[3] || '')) return { view: 'review', topic: parts[1], n: +parts[3] };
+    if (parts[2] === 'cost') return { view: 'tcost', topic: parts[1] };
     if (parts[2] === 'changes') return { view: 'review', topic: parts[1], n: null, task: parts[3] || '' };
     return { view: 'topic', topic: parts[1] };
   }
@@ -146,6 +147,7 @@ function route() {
 const topicHref = (t) => `#/topic/${encodeURIComponent(t)}`;
 const reportHref = (t, n) => `#/topic/${encodeURIComponent(t)}/attempt/${n}`;
 const liveHref = (t, task) => `#/topic/${encodeURIComponent(t)}/changes${task ? `/${encodeURIComponent(task)}` : ''}`;
+const topicCostHref = (t) => `#/topic/${encodeURIComponent(t)}/cost`;
 const findTopic = (name) => (S && S.topics || []).find((t) => t.name === name) || null;
 const rexOn = () => !!(S && S.rex && S.rex.available);
 
@@ -175,7 +177,7 @@ const STAGE_NOTE = {
   spec: 'The spec is being written', interview: 'Waiting for your answers on the spec', plan: 'The planner is splitting the work into tasks',
   build: 'Tasks are being built', simplify: 'The change is being simplified', verify: 'The verifier is judging the change',
   report: 'The report is being written', 'awaiting-human': 'The report is waiting for your decision',
-  approved: 'Approved, ready to ship', shipped: 'Shipped',
+  approved: 'Approved, ready to ship', shipped: 'Shipped', dropped: 'Dropped',
 };
 const KINDS = { permission: 'Permission', decision: 'Decision', blocked: 'Blocked', spec: 'Spec', ship: 'Ship', stalled: 'Stalled' };
 const waitingOf = (t) => (t && t.waiting) || (S.waiting || []).filter((w) => w.topic === t.name);
@@ -189,6 +191,7 @@ function taskState(t) {
 }
 // A topic belongs to one sidebar group: the most urgent state among everything in it.
 function bucketOf(t) {
+  if (t.phase === 'dropped') return 'dropped';
   if (waitingOf(t).length) return 'waiting';
   return t.phase === 'shipped' ? 'shipped' : 'working';
 }
@@ -203,6 +206,7 @@ function topicLine(t) {
     return a ? `attempt ${a.n} ${a.decision || 'shipped'}` : 'shipped';
   }
   const p = t.progress || {};
+  if (t.phase === 'dropped') return p.total ? `dropped · ${p.done}/${p.total} done` : 'dropped';
   const wait = waitingOf(t).length;
   const working = (t.tasks || []).filter((k) => taskState(k) === 'working').length;
   const parts = [];
@@ -211,7 +215,7 @@ function topicLine(t) {
   parts.push(p.total ? `${p.done}/${p.total} done` : (t.stage ? `${t.stage}, no tasks yet` : 'no tasks yet'));
   return parts.join(' · ');
 }
-const DOT = { waiting: 'w', working: 'r', done: 'k', next: '', shipped: 'k' };
+const DOT = { waiting: 'w', working: 'r', done: 'k', next: '', shipped: 'k', dropped: 'x' };
 const dot = (state) => `<span class="g ${DOT[state] ?? ''}" aria-hidden="true"></span>`;
 
 // Attempts as bars: red rejected, green approved, blue the one in hand, grey the ones still allowed.
@@ -226,7 +230,8 @@ function pips(t, withRoom) {
 }
 function budget(t) {
   const cost = t.usage && t.usage.total ? t.usage.total.cost_usd : null;
-  if (!t.budget_usd || cost == null) return '';
+  if (cost == null) return '';
+  if (!t.budget_usd) return `<span>Cost <b>${money(cost)}</b></span>`;
   const share = cost / t.budget_usd;
   const state = share >= 1 ? ' over' : share >= 0.8 ? ' near' : '';
   return `<span>Budget <span class="mt${state}" role="img" aria-label="${pct(cost, t.budget_usd)}% of the topic budget"><i style="width:${Math.min(100, share * 100)}%"></i></span> <b>${money(cost)}</b> of ${money(t.budget_usd)}${share >= 1 ? ' <span class="bad">· over</span>' : share >= 0.8 ? ' <span class="wa">· near the limit</span>' : ''}</span>`;
@@ -235,7 +240,7 @@ function budget(t) {
 // ---------- sidebar: one line per topic ----------
 function sidebar(rt) {
   const topics = S.topics || [];
-  const groups = [['waiting', 'Waiting on you'], ['working', 'Working'], ['shipped', 'Shipped']];
+  const groups = [['waiting', 'Waiting on you'], ['working', 'Working'], ['shipped', 'Shipped'], ['dropped', 'Dropped']];
   const waitingCount = (S.waiting || []).length;
   const link = (t) => {
     const b = bucketOf(t);
@@ -248,6 +253,7 @@ function sidebar(rt) {
     const mine = topics.filter((t) => bucketOf(t) === key);
     // What waits longest on you comes first; the other groups keep the order of the home.
     if (key === 'waiting') mine.sort((a, b) => String(oldestWait(a) || '').localeCompare(String(oldestWait(b) || '')));
+    if (key === 'dropped' && !mine.length) return '';
     return `<div class="gl">${label} <span>${mine.length}</span></div>${mine.map(link).join('')}`;
   }).join('');
   const repos = (S.repos || []).length;
@@ -374,6 +380,7 @@ function taskRow(topic, t, state) {
   const waits = (t.deps || []).map((d) => taskOf(topic, d)).filter((d) => d && d.status !== 'done');
   const live = state === 'waiting' ? (t.status === 'blocked' ? 'Blocked' : p.prompt || p.activity)
     : state === 'working' ? (p.state === 'quiet' ? 'No new output' : p.state === 'gone' ? '' : p.activity)
+      : state === 'next' && topic.phase === 'dropped' ? (t.status === 'todo' ? 'Not started' : `Stopped while ${t.status}`)
       : state === 'next' ? (waits.length ? `Waits for ${waits.map((d) => d.id).join(', ')}` : 'Ready to start') : '';
   const fix = t.is_fix ? `<span class="pill sev">fix${t.fix_for ? ` for ${esc(t.fix_for)}` : ''}</span> ` : '';
   return `<button type="button" class="tk${state === 'waiting' ? ' hot' : ''}${isOpen ? ' op' : ''}" data-act="task" data-id="${esc(t.id)}" data-k="tk-${esc(t.id)}" aria-expanded="${isOpen}">
@@ -521,12 +528,9 @@ function checkNotice(topic) {
   return `<div class="alert" role="status"><b>This report does not pass the report check.</b> It no longer matches the verifier's result or the current code. Have the orchestrator verify again before you approve.
     <ul class="list">${c.problems.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></div>`;
 }
-function topicView(name) {
-  const topic = findTopic(name);
-  if (!topic) {
-    return `<main class="main" id="main"><header class="hd"><h1>Topic not found</h1></header>
-      <div class="sc"><div class="empty"><p class="d">There is no topic named <span class="mono">${esc(name)}</span> in this home.</p><p><a href="#/">Back to the inbox</a></p></div></div></main>`;
-  }
+// The head every screen of a topic shares: its name, its steps, then the tabs. A tab changes what is below, not the head.
+function topicHead(topic, tab) {
+  const name = topic.name;
   const i = STAGES.indexOf(topic.stage);
   const finished = topic.phase === 'shipped';
   const steps = STAGES.map((s, j) => `<li class="${finished || (i >= 0 && j < i) ? 'f' : j === i ? 'n' : ''}"${j === i && !finished ? ' aria-current="step"' : ''}>${s}</li>`).join('');
@@ -539,22 +543,45 @@ function topicView(name) {
     `<span class="d">${[p.total ? `${p.done} of ${p.total} tasks done` : 'No tasks yet', topic.fix_round ? `fix round ${topic.fix_round}${topic.max_fix_rounds ? ` of ${topic.max_fix_rounds}` : ''}` : null,
       v ? `${v.total - v.not_reached} of ${v.total} criteria judged` : null, started ? `started ${hhmm(started)}` : null].filter(Boolean).map(esc).join(' · ')}</span>`,
   ].join('');
+  const last = (topic.attempts || [])[0];
+  const tabs = [['topic', 'Tasks', topicHref(name)], ['review', 'Review', last ? reportHref(name, last.n) : liveHref(name)], ['tcost', 'Cost and history', topicCostHref(name)]];
+  return `<header class="hd"><h1>${esc(name)}</h1><ol class="stp sp" aria-label="Steps">${steps}</ol></header>
+    <div class="tt"><nav class="ttabs" aria-label="Screens of this topic">${tabs.map(([id, label, href]) => `<a href="${href}" data-k="tt-${id}"${tab === id ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav><div class="facts">${facts}</div></div>
+    ${topic.phase === 'dropped' ? `<div class="alert quiet" role="status"><b>This topic was dropped.</b> ${topic.next ? `${esc(topic.next.replace(/[.\s]+$/, ''))}. ` : ''}Nothing here waits on you. <span class="mono">/the-factory:spec ${esc(name)}</span> takes it up again.</div>` : ''}`;
+}
+function topicCostView(name) {
+  const topic = findTopic(name);
+  if (!topic) return topicView(name);
+  const u = topic.usage && topic.usage.total && topic.usage.total.runs ? topic.usage : null;
+  return `<main class="main" id="main">${topicHead(topic, 'tcost')}
+    <div class="sc" data-s="tcost-${esc(name)}">
+      <div class="gh">Attempts</div>${reportsTab(topic)}
+      <div class="gh">Cost by role${u ? ` <span>${costOf(u.total)} · ${dur(u.total.seconds)} of agent time${u.wall ? ` · ${dur(u.wall.seconds)} from the first run to the last` : ''}</span>` : ''}</div>
+      ${u ? `<div class="pad">${usageDetail(topic)}</div>` : '<p class="d pad">No runs are recorded for this topic. It was run before time and cost were recorded, or nothing has run yet.</p>'}
+      ${lanesCard(topic)}</div></main>`;
+}
+function topicView(name) {
+  const topic = findTopic(name);
+  if (!topic) {
+    return `<main class="main" id="main"><header class="hd"><h1>Topic not found</h1></header>
+      <div class="sc"><div class="empty"><p class="d">There is no topic named <span class="mono">${esc(name)}</span> in this home.</p><p><a href="#/">Back to the inbox</a></p></div></div></main>`;
+  }
   const groups = { waiting: [], working: [], next: [], done: [] };
-  (topic.tasks || []).filter((t) => t.status !== 'retired').forEach((t) => groups[taskState(t)].push(t));
-  const extra = waitingOf(topic).filter((w) => !['permission', 'blocked'].includes(w.kind) || !taskOf(topic, w.task));
+  const dropped = topic.phase === 'dropped';
+  // A dropped topic has nothing waiting and nothing working, whatever its last task table says.
+  (topic.tasks || []).filter((t) => t.status !== 'retired').forEach((t) => groups[dropped && t.status !== 'done' ? 'next' : taskState(t)].push(t));
+  const extra = dropped ? [] : waitingOf(topic).filter((w) => !['permission', 'blocked'].includes(w.kind) || !taskOf(topic, w.task));
   const group = (label, rows, n) => (rows ? `<div class="gh">${label} <span>${n}</span></div>${rows}` : '');
   const idle = !groups.working.length && STAGE_NOTE[topic.phase] && ['spec', 'plan', 'simplify', 'verify', 'report'].includes(topic.phase)
     ? `<div class="wr">${dot('working')}<div><b>${esc(STAGE_NOTE[topic.phase])}</b></div></div>` : '';
   const tab = ui.sideTab.get(name) || 'activity';
   const tabs = { activity: activityTab, spec: specTab, reports: reportsTab, details: detailsTab };
-  return `<main class="main" id="main">
-    <header class="hd"><h1>${esc(topic.name)}</h1><ol class="stp sp" aria-label="Steps">${steps}</ol></header>
-    <div class="sub">${facts}</div>
+  return `<main class="main" id="main">${topicHead(topic, 'topic')}
     ${(topic.errors || []).length ? `<div class="alert"><b>Some files could not be read.</b><ul class="list">${topic.errors.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></div>` : ''}
     <div class="tw"><div class="tl" data-s="topic-${esc(name)}">
       ${group('Waiting on you', extra.map(waitRow).join('') + groups.waiting.map((t) => taskRow(topic, t, 'waiting')).join(''), extra.length + groups.waiting.length)}
       ${group('Working', groups.working.map((t) => taskRow(topic, t, 'working')).join('') + idle, groups.working.length)}
-      ${group('Next', groups.next.map((t) => taskRow(topic, t, 'next')).join(''), groups.next.length)}
+      ${group(dropped ? 'Not finished' : 'Next', groups.next.map((t) => taskRow(topic, t, 'next')).join(''), groups.next.length)}
       ${group('Done', groups.done.map((t) => taskRow(topic, t, 'done')).join(''), groups.done.length)}
       ${!(topic.tasks || []).length && !extra.length && !idle ? '<p class="d pad">No tasks yet. The planner writes them in the plan step.</p>' : ''}
       ${lanesCard(topic)}</div>
@@ -750,9 +777,11 @@ function reviewView(name, n, routeTask) {
   const status = live ? '<span class="sp d">No verdict yet</span>'
     : !r || r.error ? '' : !pending ? `<span class="sp ${r.decision === 'approved' ? 'ok' : 'bad'}">${esc(r.decision)}</span>`
       : check && !check.ok ? '<span class="sp bad">Not ready to approve</span>' : '<span class="sp wa">Waiting for your decision</span>';
-  const head = `<header class="hd"><a class="btn" href="${topicHref(name)}" data-k="rv-back">Back to topic</a><h1>${esc(name)}</h1>
-    ${live ? `<span class="d">Attempt ${dash(topic.attempt)}, still being built · merged work only</span>` : `<nav class="seg" aria-label="Attempts">${seg}</nav>`}
-    <span class="d wrap">${esc([(topic.repos || []).map((x) => x.repo).filter(Boolean).join(', '), branches.join(', ')].filter(Boolean).join(' · '))}</span>${status}</header>`;
+  const building = topic.attempt != null && !['shipped', 'dropped'].includes(topic.phase) && !atts.some((x) => String(x.n) === String(topic.attempt));
+  const nowLink = live || building ? `<a href="${liveHref(name)}" data-k="seg-live"${live ? ' aria-current="page"' : ''}>#${dash(topic.attempt)} in progress</a>` : '';
+  const head = `${topicHead(topic, 'review')}<div class="rb">${seg || nowLink ? `<nav class="seg" aria-label="Attempts">${seg}${nowLink}</nav>` : ''}
+    ${live ? '<span class="d">merged work only</span>' : ''}
+    <span class="d wrap">${esc([(topic.repos || []).map((x) => x.repo).filter(Boolean).join(', '), branches.join(', ')].filter(Boolean).join(' · '))}</span>${status}</div>`;
   let left, center = '', cur = null;
   if (!c || c === 'loading') {
     left = '<p class="d pad">Reading the changes from git…</p>';
@@ -844,16 +873,16 @@ function costView() {
     return `<tr><th scope="row"><a href="${topicHref(t.name)}" data-k="ct-${esc(t.name)}">${esc(t.name)}</a><br><span class="d">${esc(STAGE_NOTE[t.phase] || t.phase || '')}</span></th>
       <td>${pips(t, false)}</td>
       <td class="n">${u ? costOf(u.total) : '<span class="d">not recorded</span>'}</td>
-      <td class="hm">${share != null ? `<span class="mt${share >= 1 ? ' over' : share >= 0.8 ? ' near' : ''}" role="img" aria-label="${Math.round(share * 100)}% of the budget"><i style="width:${Math.min(100, share * 100)}%"></i></span> ${Math.round(share * 100)}%` : none}</td>
+      ${!S.budget_usd ? '' : `<td class="hm">${share != null ? `<span class="mt${share >= 1 ? ' over' : share >= 0.8 ? ' near' : ''}" role="img" aria-label="${Math.round(share * 100)}% of the budget"><i style="width:${Math.min(100, share * 100)}%"></i></span> ${Math.round(share * 100)}%` : none}</td>`}
       <td class="hm">${u && u.wall ? dur(u.wall.seconds) : none}</td><td class="hm">${u ? dur(u.total.seconds) : none}</td>
       <td class="hm">${top ? `${esc(top[0])} ${costOf(top[1])}` : none}</td>
       <td>${u ? `<button type="button" class="btn" data-act="cost-open" data-topic="${esc(t.name)}" data-k="co-${esc(t.name)}" aria-expanded="${isOpen}">${isOpen ? 'Hide roles' : 'By role'}</button>` : ''}</td></tr>
-      ${u && isOpen ? `<tr class="sub-row"><td colspan="8">${usageDetail(t)}</td></tr>` : ''}`;
+      ${u && isOpen ? `<tr class="sub-row"><td colspan="${S.budget_usd ? 8 : 7}">${usageDetail(t)}</td></tr>` : ''}`;
   };
   return `<main class="main" id="main"><header class="hd"><h1>Cost and history</h1><span class="d">${plural(topics.length, 'topic')} · ${money(total)} recorded in ${recorded}</span></header>
-    <div class="sc" data-s="cost">${topics.length ? `<div class="scroll"><table class="ct"><thead><tr><th scope="col">Topic</th><th scope="col">Attempts</th><th scope="col">Cost</th><th scope="col" class="hm">Budget</th><th scope="col" class="hm">First run to last</th><th scope="col" class="hm">Agent time</th><th scope="col" class="hm">Most spent on</th><th scope="col"><span class="vh">Details</span></th></tr></thead>
+    <div class="sc" data-s="cost">${topics.length ? `<div class="scroll"><table class="ct"><thead><tr><th scope="col">Topic</th><th scope="col">Attempts</th><th scope="col">Cost</th>${S.budget_usd ? '<th scope="col" class="hm">Budget</th>' : ''}<th scope="col" class="hm">First run to last</th><th scope="col" class="hm">Agent time</th><th scope="col" class="hm">Most spent on</th><th scope="col"><span class="vh">Details</span></th></tr></thead>
       <tbody>${topics.map(row).join('')}</tbody></table></div>` : '<div class="empty"><p class="d">No topics yet.</p></div>'}
-      <p class="d pad">Attempts: red rejected, green approved, blue in hand. ${S.budget_usd ? `The budget is ${money(S.budget_usd)} per topic (<span class="mono">topic-budget-usd</span> in PROJECT.md). It warns at 80% and stops nothing.` : 'Set <span class="mono">topic-budget-usd</span> under Limits in PROJECT.md to see each topic against a budget. It warns and stops nothing.'} A topic without recorded runs was run before time and cost were recorded.</p></div></main>`;
+      <p class="d pad">Attempts: red rejected, green approved, blue in hand. ${S.budget_usd ? `The budget is ${money(S.budget_usd)} per topic (<span class="mono">topic-budget-usd</span> in PROJECT.md). It warns at 80% and stops nothing.` : ''} A topic without recorded runs was run before time and cost were recorded.</p></div></main>`;
 }
 
 // ---------- render ----------
@@ -868,7 +897,7 @@ function render() {
   const fk = focusK && app.contains(focusK) ? focusK.dataset.k : null;
   const ta = $('#note-ta');
   const draft = ta ? { text: ta.value, a: ta.selectionStart, b: ta.selectionEnd } : null;
-  const view = rt.view === 'topic' ? topicView(rt.topic) : rt.view === 'review' ? reviewView(rt.topic, rt.n, rt.task) : rt.view === 'cost' ? costView() : inboxView();
+  const view = rt.view === 'topic' ? topicView(rt.topic) : rt.view === 'review' ? reviewView(rt.topic, rt.n, rt.task) : rt.view === 'tcost' ? topicCostView(rt.topic) : rt.view === 'cost' ? costView() : inboxView();
   app.innerHTML = sidebar(rt) + view;
   app.querySelectorAll('[data-s]').forEach((el) => { if (tops.has(el.dataset.s)) el.scrollTop = tops.get(el.dataset.s); });
   const ta2 = $('#note-ta');
@@ -876,7 +905,7 @@ function render() {
   if (fk) { const el = app.querySelector(`[data-k="${CSS.escape(fk)}"]`); if (el) el.focus({ preventScroll: true }); }
   window.scrollTo(0, y);
   const n = (S.waiting || []).length;
-  const where = rt.view === 'review' ? `${rt.n == null ? 'Changes' : `Attempt ${rt.n}`} · ${rt.topic}` : rt.view === 'topic' ? rt.topic : rt.view === 'cost' ? 'Cost and history' : 'Inbox';
+  const where = rt.view === 'review' ? `${rt.n == null ? 'Changes' : `Attempt ${rt.n}`} · ${rt.topic}` : rt.view === 'topic' ? rt.topic : rt.view === 'tcost' ? `Cost · ${rt.topic}` : rt.view === 'cost' ? 'Cost and history' : 'Inbox';
   document.title = `${n ? `(${n}) ` : ''}${where} · the-factory`;
   need(rt);
 }

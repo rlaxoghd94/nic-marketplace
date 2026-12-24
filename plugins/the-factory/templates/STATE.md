@@ -22,7 +22,7 @@ Only repositories this topic changes. A row is added when the topic branch is cr
 
 <!--
 Written only by the main session. Keys and status words stay in English in every project language.
-phase:  spec | interview | plan | build | simplify | verify | report | awaiting-human | approved | shipped
+phase:  spec | interview | plan | build | simplify | verify | report | awaiting-human | approved | shipped | dropped
 scale:  S | M | L
 status: todo | running | done | blocked | retired
 panes:  rex panes this topic opened and has not closed yet, as <pane-id>=<agent-name>, comma-separated.

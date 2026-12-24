@@ -30,6 +30,7 @@ Usage: `/the-factory:spec <topic> [request]`. If the argument is `help`, show th
    - `interview` with a rejected report: the latest `attempts/<N>.md` holds the human's feedback and `STATE.md`'s `next` line names the items classified as spec changes. Those items are your agenda.
    - `plan` or later, and the human wants to change the spec: confirm with them that built work may be re-planned, then set `phase: interview`.
    - `shipped`: a change to shipped work is a new topic.
+   - `dropped`: ask the human whether to take the topic up again. On yes, set `phase: interview` when `spec.md` is `status: confirmed` or built work exists, otherwise `phase: spec`, log it, and continue from there; built work may be re-planned.
 
 Before the first agent dispatch, read `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md`.
 

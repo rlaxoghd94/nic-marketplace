@@ -24,6 +24,7 @@ Pipeline, in order:
 | `/the-factory:spec` | `<topic> [request]` | Write or revise the spec with you until you confirm it |
 | `/the-factory:run` | `<topic>` | Plan, build, simplify, verify, and report for your approval; resumes from saved state |
 | `/the-factory:ship` | `<topic> [pr]` | After your approval: commit, push, and with `pr` open pull requests |
+| `/the-factory:drop` | `<topic> [reason]` | Give a topic up: it stops counting as working or waiting; branches and files stay |
 
 On their own, in any repository, no `init` needed:
 
@@ -65,5 +66,6 @@ If there is a factory home, add:
 | `awaiting-human` | read the latest `attempts/<N>.md`, then answer in the session running `/the-factory:run <topic>` |
 | `approved` | `/the-factory:ship <topic>` |
 | `shipped` | nothing; a further change is a new topic |
+| `dropped` | nothing; `/the-factory:spec <topic>` takes it up again |
 
 If there is no home, say so in one line and mention `/the-factory:init`.
