@@ -75,6 +75,7 @@ Read only the file for the current phase, and read it again each time you enter 
 | `report`, `awaiting-human` | `${CLAUDE_SKILL_DIR}/phases/report.md` |
 | `approved` | Tell the human: `/the-factory:ship <topic>` (add `pr` for pull requests). Do nothing else. |
 | `shipped` | Say so. A new request on the same area is a new topic. |
+| `dropped` | Say so and do nothing. `/the-factory:spec <topic>` takes it up again. |
 
 Before the first agent dispatch in a session, read `${CLAUDE_SKILL_DIR}/reference/dispatch.md`: it defines what each agent may be given and how to brief it.
 

@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -710,6 +711,24 @@ class OverviewTests(unittest.TestCase):
         dec = next(w for w in self.state["waiting"] if w["kind"] == "decision")
         self.assertEqual((dec["since"], dec["not_verified"]), ("2026-12-14T13:20:05Z", 1))
         self.assertEqual(find(self.state, "checkout-retry")["attempts"][0]["human_checks"], 2)
+
+    def test_a_dropped_topic_waits_on_nobody(self):
+        """Its task table and panes still say blocked, running or asking; the human gave it up, so none of it counts."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(tmp, ".the-factory"))
+        waiting = {w["topic"] for w in self.state["waiting"]}
+        self.assertEqual(waiting, {"search-facets", "checkout-retry", "admin-audit-log"})
+        for name in waiting:
+            path = os.path.join(tmp, ".the-factory", name, "STATE.md")
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(re.sub(r"(?m)^phase: .*$", "phase: dropped", text, count=1))
+        state = server.build_state(tmp, server.Rex(runner=FakeRex()))
+        self.assertEqual(state["waiting"], [])
+        self.assertEqual({t["phase"] for t in state["topics"]}, {"dropped", "shipped"})
+        self.assertEqual([t.get("errors") for t in state["topics"]], [None] * 4)
 
     def test_budget_comes_from_the_project_limits(self):
         self.assertEqual((self.state["budget_usd"], find(self.state, "search-facets")["budget_usd"]), (10.0, 10.0))
