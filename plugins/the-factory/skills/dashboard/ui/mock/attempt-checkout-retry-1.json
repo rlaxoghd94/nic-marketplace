@@ -7,15 +7,15 @@
    "repo": "api",
    "branch": "factory/checkout-retry",
    "base": "main",
-   "head": "51c0d2e",
-   "tree": "7d03e9b2"
+   "head": "448fcca7548c",
+   "tree": "54c8e40715a5"
   },
   {
    "repo": "web",
    "branch": "factory/checkout-retry",
    "base": "main",
-   "head": "e4a61f0",
-   "tree": "0b3f12aa"
+   "head": "7334d541b00d",
+   "tree": "815ba062f7dc"
   }
  ],
  "summary": "Failed card payments are retried up to three times with backoff. Two criteria fail: a retry from a second tab charges twice.",
@@ -105,5 +105,5 @@
  "decision": "rejected",
  "approved_trees": null,
  "feedback": "Retries are not idempotent across tabs.\nStore the key before calling the provider.",
- "markdown": "# Attempt 1: checkout-retry\n\nscale: M\n\n| repo | branch | base | head | tree |\n| --- | --- | --- | --- | --- |\n| api | factory/checkout-retry | main | 51c0d2e | 7d03e9b2 |\n| web | factory/checkout-retry | main | e4a61f0 | 0b3f12aa |\n\n## Summary\n\nFailed card payments are retried up to three times with backoff. Two criteria fail: a retry from a second tab charges twice.\n\n## Acceptance criteria\n\n| AC | repo | verdict | evidence |\n| --- | --- | --- | --- |\n| R1-AC1 | api | PASS | `pnpm test retry` 9 passed |\n| R1-AC2 | api | PASS | backoff 1s, 2s, 4s in log |\n| R1-AC3 | api | PASS | gives up after 3 |\n| R2-AC1 | api | FAIL | two charges with the same key from two tabs |\n| R2-AC2 | api | FAIL | key not stored before the provider call |\n| R3-AC1 | web | PASS | spinner shows \"Retrying\" |\n| R3-AC2 | web | PASS | final error message shown |\n| R3-AC3 | web | PASS | button disabled while retrying |\n| R4-AC1 | api | PASS | 14 tests added |\n| R4-AC2 | api | PASS | coverage 91% |\n\n## Not verified\n\n- none\n\n## Risks\n\n- high api/src/payments/retry.ts — double charge when two tabs retry together (confidence: high)\n\nChecks only you can do:\n- none\n\n## Where to look first\n\n1. api/src/payments/idempotency.ts:18 — the key is written after the provider call\n\n## Assumptions and deviations\n\n- t2 — idempotency keys live 24 hours\n\n## Simplification\n\nnot run\n\n## Decision\n\ndecision: rejected\napproved-trees: -\nfeedback: Retries are not idempotent across tabs.\nStore the key before calling the provider.\n"
+ "markdown": "# Attempt 1: checkout-retry\n\nscale: M\n\n| repo | branch | base | head | tree |\n| --- | --- | --- | --- | --- |\n| api | factory/checkout-retry | main | 448fcca7548c | 54c8e40715a5 |\n| web | factory/checkout-retry | main | 7334d541b00d | 815ba062f7dc |\n\n## Summary\n\nFailed card payments are retried up to three times with backoff. Two criteria fail: a retry from a second tab charges twice.\n\n## Acceptance criteria\n\n| AC | repo | verdict | evidence |\n| --- | --- | --- | --- |\n| R1-AC1 | api | PASS | `pnpm test retry` 9 passed |\n| R1-AC2 | api | PASS | backoff 1s, 2s, 4s in log |\n| R1-AC3 | api | PASS | gives up after 3 |\n| R2-AC1 | api | FAIL | two charges with the same key from two tabs |\n| R2-AC2 | api | FAIL | key not stored before the provider call |\n| R3-AC1 | web | PASS | spinner shows \"Retrying\" |\n| R3-AC2 | web | PASS | final error message shown |\n| R3-AC3 | web | PASS | button disabled while retrying |\n| R4-AC1 | api | PASS | 14 tests added |\n| R4-AC2 | api | PASS | coverage 91% |\n\n## Not verified\n\n- none\n\n## Risks\n\n- high api/src/payments/retry.ts — double charge when two tabs retry together (confidence: high)\n\nChecks only you can do:\n- none\n\n## Where to look first\n\n1. api/src/payments/idempotency.ts:18 — the key is written after the provider call\n\n## Assumptions and deviations\n\n- t2 — idempotency keys live 24 hours\n\n## Simplification\n\nnot run\n\n## Decision\n\ndecision: rejected\napproved-trees: -\nfeedback: Retries are not idempotent across tabs.\nStore the key before calling the provider.\n"
 }

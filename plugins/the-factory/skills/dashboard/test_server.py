@@ -466,6 +466,16 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.req("GET", "/api/topics/checkout-retry/attempts/x")[0], 404)
         self.assertEqual(self.req("GET", "/api/topics/nope/attempts/1")[0], 404)
 
+    def test_the_logo_is_served_as_svg(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/ui/logo/icon-light.svg")
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "image/svg+xml"))
+        self.assertIn(b"<svg", body)
+        self.assertNotIn(b"<script", body)
+
     def test_traversal_refused(self):
         for path in ("/api/topics/../attempts/1", "/api/topics/%2e%2e/attempts/1",
                      "/api/topics/wiki/attempts/1", "/api/topics/..%2fcheckout-retry/attempts/1",
@@ -656,3 +666,166 @@ class CheckTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScreenTests(unittest.TestCase):
+    """What a pane's screen says, for the line under a running task."""
+
+    def lines(self, capture):
+        return [l.rstrip() for l in capture.splitlines() if l.strip()]
+
+    def test_activity_is_the_newest_tool_call_not_its_output_or_the_spinner(self):
+        self.assertEqual(server.activity_line(self.lines(WORKING_CAPTURE)), "Bash(pnpm test facets)")
+
+    def test_activity_without_a_tool_call_skips_borders_menu_options_and_the_status_bar(self):
+        self.assertEqual(server.activity_line(self.lines(QUESTION_CAPTURE)), "How long should audit entries be kept?")
+        self.assertIsNone(server.activity_line(["╭────╮", "│ ❯  │", "╰────╯", "  ? for shortcuts"]))
+
+    def test_tail_drops_the_box_and_keeps_the_last_lines(self):
+        tail = server.screen_tail(self.lines(PERMISSION_CAPTURE), 3)
+        self.assertEqual(tail[0], "❯ 1. Yes")
+        self.assertTrue(all("│" not in l and "╰" not in l for l in tail))
+
+    def test_a_pane_that_asks_shows_its_question_and_since_when(self):
+        rex = server.Rex(runner=FakeRex())
+        first = server.build_state(HOME, rex, now=1000.0)
+        later = server.build_state(HOME, rex, now=1300.0)
+        ask = next(w for w in later["waiting"] if w["kind"] == "permission")
+        self.assertEqual((ask["detail"], ask["task"]), ("Do you want to proceed?", "t4"))
+        self.assertEqual(ask["since"], next(w for w in first["waiting"] if w["kind"] == "permission")["since"])
+        self.assertIn("Do you want to proceed?", ask["tail"])
+        t4 = next(t for t in find(later, "search-facets")["tasks"] if t["id"] == "t4")
+        self.assertEqual((t4["pane"]["state"], t4["pane"]["activity"]), ("permission", "Do you want to proceed?"))
+
+
+def find(state, name):
+    return next(t for t in state["topics"] if t["name"] == name)
+
+
+class OverviewTests(unittest.TestCase):
+    def setUp(self):
+        self.state = server.build_state(HOME, server.Rex(runner=FakeRex()))
+
+    def test_a_decision_waits_since_its_report_was_written(self):
+        dec = next(w for w in self.state["waiting"] if w["kind"] == "decision")
+        self.assertEqual((dec["since"], dec["not_verified"]), ("2026-12-14T13:20:05Z", 1))
+        self.assertEqual(find(self.state, "checkout-retry")["attempts"][0]["human_checks"], 2)
+
+    def test_budget_comes_from_the_project_limits(self):
+        self.assertEqual((self.state["budget_usd"], find(self.state, "search-facets")["budget_usd"]), (10.0, 10.0))
+        self.assertIsNone(server.parse_project("topic-budget-usd: none\n")["topic_budget_usd"])
+        self.assertEqual(server.parse_project("topic-budget-usd: $7.50\n")["topic_budget_usd"], 7.5)
+
+    def test_lanes_are_the_recorded_runs_and_the_waits_between_report_and_decision(self):
+        lanes = find(self.state, "search-facets")["lanes"]
+        self.assertEqual(len(lanes["runs"]), 9)
+        self.assertEqual(lanes["waits"], [{"start": "2026-12-14T10:15:00Z", "end": "2026-12-14T10:40:22Z"},
+                                          {"start": "2026-12-14T11:55:00Z", "end": "2026-12-14T12:20:14Z"}])
+        self.assertNotIn("lanes", find(self.state, "admin-audit-log"))
+
+    def test_requirements_of_the_spec_are_listed(self):
+        self.assertEqual(find(self.state, "checkout-retry")["requirements"][0], {"id": "R1", "title": "Retry endpoint", "acs": 3})
+
+
+class ChangesTests(unittest.TestCase):
+    """The files a topic changed, read from scratch git repositories."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests"))
+        import repos
+        cls.tmp = tempfile.mkdtemp()
+        cls.home = os.path.join(cls.tmp, "home")
+        shutil.copytree(HOME, cls.home)
+        cls.heads = repos.build(cls.home)
+        cls.factory = os.path.join(cls.home, ".the-factory")
+        cls.git = staticmethod(repos.git)
+        cls.commit = staticmethod(repos.commit)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp)
+
+    def files(self, changes, repo):
+        return {f["path"]: f for f in next(r for r in changes["repos"] if r["repo"] == repo)["files"]}
+
+    def test_files_of_the_topic_branch_carry_their_counts_and_the_task_that_owns_them(self):
+        c = server.topic_changes(self.home, self.factory, "checkout-retry")
+        api = self.files(c, "api")
+        self.assertEqual(c["problems"], [])
+        self.assertEqual({p: f["task"] for p, f in api.items()}, {
+            "api/README.md": None, "api/src/payments/idempotency.ts": "t2",
+            "api/src/payments/retry.ts": "t1", "api/test/payments/retry.test.ts": "t4"})
+        self.assertEqual({f["task"] for f in self.files(c, "web").values()}, {"t3"})
+        self.assertGreater(api["api/src/payments/retry.ts"]["added"], 40)
+        self.assertEqual([t["id"] for t in c["tasks"]], ["t1", "t2", "t3", "t4"])
+
+    def test_an_attempt_is_read_at_the_commit_its_report_names_and_marks_where_to_look_first(self):
+        one = self.files(server.topic_changes(self.home, self.factory, "checkout-retry", 1), "api")
+        two = server.topic_changes(self.home, self.factory, "checkout-retry", 2)
+        self.assertNotIn("api/README.md", one)  # the README was changed after attempt 1
+        self.assertEqual(next(r for r in two["repos"] if r["repo"] == "api")["sha"], self.heads[("checkout-retry", 2)]["api"][:12])
+        marks = {p: f.get("look") for p, f in self.files(two, "api").items() if f.get("look")}
+        self.assertEqual(marks, {"api/src/payments/retry.ts": 42, "api/src/payments/idempotency.ts": 18})
+
+    def test_one_file_diff_is_what_git_prints(self):
+        text, cut = server.file_diff(self.home, self.factory, "search-facets", "api", "api/src/search/index.ts")
+        self.assertFalse(cut)
+        self.assertIn("+  await index.reindex([e.productId]);", text)
+        self.assertIn("-  await index.rebuild();", text)
+
+    def test_what_the_base_branch_did_meanwhile_is_not_part_of_the_change(self):
+        api = os.path.join(self.home, "api")
+        self.commit(api, "unrelated work on main", {"api/CHANGELOG.md": "later\n"})
+        try:
+            c = server.topic_changes(self.home, self.factory, "search-facets")
+            self.assertNotIn("api/CHANGELOG.md", self.files(c, "api"))
+        finally:
+            self.git(api, "reset", "-q", "--hard", "HEAD~1")
+
+    def test_a_path_that_is_an_option_or_leaves_the_repository_is_refused(self):
+        for bad in ("../web/x", "--output=/tmp/x", "/etc/passwd", "a/../../b", ""):
+            self.assertEqual(server.file_diff(self.home, self.factory, "search-facets", "api", bad)[0], None, bad)
+        self.assertIsNone(server.file_diff(self.home, self.factory, "search-facets", "nope", "x")[0])
+        for bad in ("--all", "a..b", "-x", "", "x y"):
+            self.assertFalse(server.is_rev(bad), bad)
+
+    def test_a_branch_git_does_not_have_is_a_problem_not_an_error(self):
+        c = server.topic_changes(self.home, self.factory, "rate-limit-v2", 1)
+        self.assertEqual(c["repos"], [])
+        self.assertIn("api: git does not know", c["problems"][0])
+
+    def test_numstat_reads_renames_and_binary_files(self):
+        rows = server.numstat("3\t1\tsrc/a.ts\n-\t-\timg/logo.png\n0\t0\tsrc/{old => new}/b.ts\n2\t2\told.md => new.md\n")
+        self.assertEqual(rows, [{"path": "src/a.ts", "added": 3, "deleted": 1}, {"path": "img/logo.png", "added": None, "deleted": None},
+                                {"path": "src/new/b.ts", "added": 0, "deleted": 0}, {"path": "new.md", "added": 2, "deleted": 2}])
+
+    def test_changes_and_diffs_are_served_and_bad_requests_are_404(self):
+        srv = server.make_server(self.home, 0, rex=server.Rex(runner=FakeRex()))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def get(path):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+                c.request("GET", path)
+                r = c.getresponse()
+                body = json.loads(r.read())
+                c.close()
+                return r.status, body
+            code, body = get("/api/topics/checkout-retry/changes?attempt=2")
+            self.assertEqual((code, len(body["repos"]), body["attempt"]), (200, 2, 2))
+            code, body = get("/api/topics/checkout-retry/diff?attempt=2&repo=web&path=web/src/checkout/useRetry.ts")
+            self.assertEqual(code, 200)
+            self.assertIn("+export function useRetry", body["diff"])
+            self.assertEqual(get("/api/topics/checkout-retry/diff?repo=web&path=../../etc/passwd")[0], 404)
+            self.assertEqual(get("/api/topics/checkout-retry/changes?attempt=9")[0], 404)
+            self.assertEqual(get("/api/topics/checkout-retry/changes?attempt=2;rm")[0], 404)
+            self.assertEqual(get("/api/topics/nope/changes")[0], 404)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_the_sample_in_ui_mock_is_what_the_server_reads_from_these_repositories(self):
+        mock = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "mock")
+        with open(os.path.join(mock, "changes-checkout-retry-2.json"), encoding="utf-8") as f:
+            sample = json.load(f)
+        self.assertEqual(sample, server.topic_changes(self.home, self.factory, "checkout-retry", 2))

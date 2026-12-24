@@ -8,6 +8,7 @@
   "web"
  ],
  "generated_at": "2026-12-14T14:02:11Z",
+ "budget_usd": 10.0,
  "rex": {
   "available": true,
   "blocks": [
@@ -32,21 +33,36 @@
    "pane_id": "block:01a2f000-0000-7000-8000-000000000004",
    "title": "t4-implementer asks for permission",
    "detail": "Do you want to proceed?",
+   "tail": [
+    "⏺ Bash(pnpm add @floating-ui/react)",
+    "Bash command",
+    "  pnpm add @floating-ui/react",
+    "Do you want to proceed?",
+    "❯ 1. Yes",
+    "  2. Yes, and don't ask again for pnpm add",
+    "  3. No, and tell Claude what to do (esc)"
+   ],
+   "since": "2026-12-14T13:58:11Z",
+   "task": "t4",
    "action": "Answer the prompt in its pane."
   },
   {
    "kind": "decision",
    "topic": "checkout-retry",
    "attempt": 2,
+   "since": "2026-12-14T13:20:05Z",
+   "not_verified": 1,
+   "change": "api 9 files +214 -38; web 4 files +127 -19",
    "title": "checkout-retry: attempt 2 report is ready",
    "detail": "9 of 10 AC pass, 1 not verified",
    "action": "Read the report, then type approve or your feedback in the orchestrator session.",
-   "check_failed": 3
+   "check_failed": 1
   },
   {
    "kind": "spec",
    "topic": "admin-audit-log",
    "title": "admin-audit-log: spec interview",
+   "since": "2026-12-14T13:51:00Z",
    "detail": "answer the spec-critic's 4 questions on retention and export format",
    "action": "Answer the questions in the session running the spec command.",
    "command": "/the-factory:spec admin-audit-log"
@@ -59,6 +75,7 @@
    "scale": null,
    "attempt": 1,
    "max_attempts": 5,
+   "budget_usd": 10.0,
    "fix_round": 0,
    "max_fix_rounds": 2,
    "next": "answer the spec-critic's 4 questions on retention and export format",
@@ -90,6 +107,13 @@
     "Auditing shopper actions."
    ],
    "spec_status": "draft",
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Audit entries",
+     "acs": 1
+    }
+   ],
    "stage": "spec",
    "progress": {
     "total": 0,
@@ -126,6 +150,7 @@
      "kind": "spec",
      "topic": "admin-audit-log",
      "title": "admin-audit-log: spec interview",
+     "since": "2026-12-14T13:51:00Z",
      "detail": "answer the spec-critic's 4 questions on retention and export format",
      "action": "Answer the questions in the session running the spec command.",
      "command": "/the-factory:spec admin-audit-log"
@@ -138,6 +163,7 @@
    "scale": "M",
    "attempt": 2,
    "max_attempts": 5,
+   "budget_usd": 10.0,
    "fix_round": 1,
    "max_fix_rounds": 2,
    "next": "wait for the human's decision on attempt 2",
@@ -334,6 +360,7 @@
      "n": 2,
      "decision": "pending",
      "feedback": null,
+     "change": "api 9 files +214 -38; web 4 files +127 -19",
      "summary": "Failed card payments are retried up to three times with backoff, and the idempotency key is now stored before the provider call. Nine of ten criteria pass; the webhook replay criterion could not be run without provider sandbox credentials.",
      "mtime": "2026-12-16T02:32:33Z",
      "risks": {
@@ -352,6 +379,7 @@
        "why": "key written before the provider call now"
       }
      ],
+     "human_checks": 2,
      "not_verified": [
       "R2-AC3 — webhook replay needs provider sandbox credentials; run `pnpm test:webhooks` with `PAY_SANDBOX_KEY` set"
      ],
@@ -364,6 +392,7 @@
      "n": 1,
      "decision": "rejected",
      "feedback": "Retries are not idempotent across tabs.\nStore the key before calling the provider.",
+     "change": null,
      "summary": "Failed card payments are retried up to three times with backoff. Two criteria fail: a retry from a second tab charges twice.",
      "mtime": "2026-12-14T02:44:02Z",
      "risks": {
@@ -378,6 +407,7 @@
        "why": "the key is written after the provider call"
       }
      ],
+     "human_checks": 1,
      "not_verified": [],
      "ac_total": 10,
      "ac_pass": 8,
@@ -470,6 +500,28 @@
     "Changing the payment provider's timeout."
    ],
    "spec_status": "confirmed",
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Retry endpoint",
+     "acs": 3
+    },
+    {
+     "id": "R2",
+     "title": "Idempotency",
+     "acs": 2
+    },
+    {
+     "id": "R3",
+     "title": "Retry button on the checkout page",
+     "acs": 2
+    },
+    {
+     "id": "R4",
+     "title": "Payment tests",
+     "acs": 1
+    }
+   ],
    "stage": "report",
    "progress": {
     "total": 4,
@@ -569,15 +621,26 @@
      "tasks": []
     }
    ],
+   "report_at": "2026-12-14T13:20:05Z",
+   "check": {
+    "gate": "report",
+    "ok": false,
+    "problems": [
+     "work/: no verifier work file (*-verifier.md); the verifier has not written one"
+    ]
+   },
    "waiting": [
     {
      "kind": "decision",
      "topic": "checkout-retry",
      "attempt": 2,
+     "since": "2026-12-14T13:20:05Z",
+     "not_verified": 1,
+     "change": "api 9 files +214 -38; web 4 files +127 -19",
      "title": "checkout-retry: attempt 2 report is ready",
      "detail": "9 of 10 AC pass, 1 not verified",
      "action": "Read the report, then type approve or your feedback in the orchestrator session.",
-     "check_failed": 3
+     "check_failed": 1
     }
    ]
   },
@@ -587,6 +650,7 @@
    "scale": "S",
    "attempt": 1,
    "max_attempts": 5,
+   "budget_usd": 10.0,
    "fix_round": 0,
    "max_fix_rounds": 2,
    "next": "none; shipped as a pull request",
@@ -751,6 +815,7 @@
      "n": 1,
      "decision": "approved",
      "feedback": null,
+     "change": "api 6 files +212 -48",
      "summary": "Sliding-window limits per API key. All 4 criteria pass.",
      "mtime": "2026-12-19T12:48:30Z",
      "risks": {
@@ -765,6 +830,7 @@
        "why": "the sliding-window arithmetic."
       }
      ],
+     "human_checks": 0,
      "not_verified": [],
      "ac_total": 4,
      "ac_pass": 4,
@@ -840,6 +906,18 @@
     "Per-endpoint limits."
    ],
    "spec_status": "confirmed",
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Sliding window",
+     "acs": 3
+    },
+    {
+     "id": "R2",
+     "title": "Headers",
+     "acs": 1
+    }
+   ],
    "stage": "ship",
    "progress": {
     "total": 3,
@@ -1033,6 +1111,35 @@
      "estimate"
     ]
    },
+   "report_at": "2026-12-13T16:10:00Z",
+   "lanes": {
+    "runs": [
+     {
+      "task": "-",
+      "role": "orchestrator",
+      "start": "2026-12-12T09:40:00.000Z",
+      "end": "2026-12-12T10:30:00.000Z"
+     },
+     {
+      "task": "t3",
+      "role": "implementer",
+      "start": "2026-12-12T10:00:00.000Z",
+      "end": "2026-12-12T10:09:30.000Z"
+     },
+     {
+      "task": "v1",
+      "role": "verifier",
+      "start": "2026-12-12T10:10:00.000Z",
+      "end": "2026-12-12T10:24:10.000Z"
+     }
+    ],
+    "waits": [
+     {
+      "start": "2026-12-13T16:10:00Z",
+      "end": "2026-12-13T16:40:00Z"
+     }
+    ]
+   },
    "waiting": []
   },
   {
@@ -1041,6 +1148,7 @@
    "scale": "M",
    "attempt": 3,
    "max_attempts": 5,
+   "budget_usd": 10.0,
    "fix_round": 0,
    "max_fix_rounds": 2,
    "next": "wait for t3, t4 and t5, then merge them into factory/search-facets",
@@ -1191,7 +1299,16 @@
      "pane": {
       "id": "block:01a2f000-0000-7000-8000-000000000003",
       "name": "t3-implementer",
-      "state": "working"
+      "state": "working",
+      "activity": "Bash(pnpm test facets)",
+      "tail": [
+       "⏺ Bash(pnpm test facets)",
+       "  ⎿  Running…",
+       "✻ Thinking… (esc to interrupt)"
+      ],
+      "prompt": null,
+      "asked_since": null,
+      "quiet_since": null
      },
      "title": "Facet panel on the search page",
      "is_fix": false,
@@ -1239,7 +1356,20 @@
      "pane": {
       "id": "block:01a2f000-0000-7000-8000-000000000004",
       "name": "t4-implementer",
-      "state": "permission"
+      "state": "permission",
+      "activity": "Do you want to proceed?",
+      "tail": [
+       "⏺ Bash(pnpm add @floating-ui/react)",
+       "Bash command",
+       "  pnpm add @floating-ui/react",
+       "Do you want to proceed?",
+       "❯ 1. Yes",
+       "  2. Yes, and don't ask again for pnpm add",
+       "  3. No, and tell Claude what to do (esc)"
+      ],
+      "prompt": "Do you want to proceed?",
+      "asked_since": "2026-12-14T13:58:11Z",
+      "quiet_since": null
      },
      "title": "Chips for the active facets",
      "is_fix": false,
@@ -1283,7 +1413,12 @@
      "pane": {
       "id": "block:01a2f000-0000-7000-8000-000000000005",
       "name": "t5-test-writer",
-      "state": "gone"
+      "state": "gone",
+      "activity": null,
+      "tail": null,
+      "prompt": null,
+      "asked_since": null,
+      "quiet_since": null
      },
      "title": "Write tests for the panel and the chips from the spec, not from the components.",
      "is_fix": false,
@@ -1366,13 +1501,30 @@
      "id": "block:01a2f000-0000-7000-8000-000000000003",
      "name": "t3-implementer",
      "state": "working",
-     "last_line": "✻ Thinking… (esc to interrupt)"
+     "last_line": "✻ Thinking… (esc to interrupt)",
+     "activity": "Bash(pnpm test facets)",
+     "tail": [
+      "⏺ Bash(pnpm test facets)",
+      "  ⎿  Running…",
+      "✻ Thinking… (esc to interrupt)"
+     ]
     },
     {
      "id": "block:01a2f000-0000-7000-8000-000000000004",
      "name": "t4-implementer",
      "state": "permission",
      "last_line": "╰──────────────────────────────────────────────╯",
+     "activity": "Do you want to proceed?",
+     "tail": [
+      "⏺ Bash(pnpm add @floating-ui/react)",
+      "Bash command",
+      "  pnpm add @floating-ui/react",
+      "Do you want to proceed?",
+      "❯ 1. Yes",
+      "  2. Yes, and don't ask again for pnpm add",
+      "  3. No, and tell Claude what to do (esc)"
+     ],
+     "asked_since": "2026-12-14T13:58:11Z",
      "prompt": "Do you want to proceed?"
     },
     {
@@ -1387,6 +1539,7 @@
      "n": 2,
      "decision": "rejected",
      "feedback": "Chips overflow on mobile.\nEmpty facets are still shown when a filter removes every result.",
+     "change": null,
      "summary": "Facet filters for search are built in api and web. Two web criteria fail.",
      "mtime": "2026-12-14T02:44:02Z",
      "risks": {
@@ -1401,6 +1554,7 @@
        "why": "the aggregation that builds the counts"
       }
      ],
+     "human_checks": 1,
      "not_verified": [],
      "ac_total": 10,
      "ac_pass": 8,
@@ -1411,6 +1565,7 @@
      "n": 1,
      "decision": "rejected",
      "feedback": "Facet counts ignore the active filters.",
+     "change": null,
      "summary": "Facet filters for search are built in api and web. Counts are wrong when a filter is active.",
      "mtime": "2026-12-14T02:44:02Z",
      "risks": {
@@ -1425,6 +1580,7 @@
        "why": "the aggregation that builds the counts"
       }
      ],
+     "human_checks": 1,
      "not_verified": [],
      "ac_total": 9,
      "ac_pass": 7,
@@ -1521,6 +1677,28 @@
     "Saving a facet selection per shopper."
    ],
    "spec_status": null,
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Facet counts in the search API",
+     "acs": 2
+    },
+    {
+     "id": "R2",
+     "title": "Facet index",
+     "acs": 2
+    },
+    {
+     "id": "R3",
+     "title": "Facet panel in the web search page",
+     "acs": 2
+    },
+    {
+     "id": "R4",
+     "title": "Active facet chips",
+     "acs": 1
+    }
+   ],
    "stage": "build",
    "progress": {
     "total": 6,
@@ -1844,6 +2022,75 @@
      "estimate"
     ]
    },
+   "report_at": "2026-12-14T11:55:00Z",
+   "lanes": {
+    "runs": [
+     {
+      "task": "-",
+      "role": "orchestrator",
+      "start": "2026-12-14T08:40:02.000Z",
+      "end": "2026-12-14T09:02:11.000Z"
+     },
+     {
+      "task": "e1",
+      "role": "explorer",
+      "start": "2026-12-14T08:41:10.000Z",
+      "end": "2026-12-14T08:44:35.000Z"
+     },
+     {
+      "task": "c1",
+      "role": "spec-critic",
+      "start": "2026-12-14T08:46:00.000Z",
+      "end": "2026-12-14T08:52:40.000Z"
+     },
+     {
+      "task": "-",
+      "role": "orchestrator",
+      "start": "2026-12-14T09:02:11.000Z",
+      "end": "2026-12-14T13:58:40.000Z"
+     },
+     {
+      "task": "p1",
+      "role": "planner",
+      "start": "2026-12-14T09:02:30.000Z",
+      "end": "2026-12-14T09:05:20.000Z"
+     },
+     {
+      "task": "t1",
+      "role": "implementer",
+      "start": "2026-12-14T09:06:02.000Z",
+      "end": "2026-12-14T09:31:40.000Z"
+     },
+     {
+      "task": "t2",
+      "role": "implementer",
+      "start": "2026-12-14T09:32:10.000Z",
+      "end": "2026-12-14T09:51:05.000Z"
+     },
+     {
+      "task": "v1",
+      "role": "verifier",
+      "start": "2026-12-14T09:52:00.000Z",
+      "end": "2026-12-14T10:12:00.000Z"
+     },
+     {
+      "task": "t2",
+      "role": "implementer",
+      "start": "2026-12-14T11:20:00.000Z",
+      "end": "2026-12-14T11:31:30.000Z"
+     }
+    ],
+    "waits": [
+     {
+      "start": "2026-12-14T10:15:00Z",
+      "end": "2026-12-14T10:40:22Z"
+     },
+     {
+      "start": "2026-12-14T11:55:00Z",
+      "end": "2026-12-14T12:20:14Z"
+     }
+    ]
+   },
    "waiting": [
     {
      "kind": "permission",
@@ -1851,6 +2098,17 @@
      "pane_id": "block:01a2f000-0000-7000-8000-000000000004",
      "title": "t4-implementer asks for permission",
      "detail": "Do you want to proceed?",
+     "tail": [
+      "⏺ Bash(pnpm add @floating-ui/react)",
+      "Bash command",
+      "  pnpm add @floating-ui/react",
+      "Do you want to proceed?",
+      "❯ 1. Yes",
+      "  2. Yes, and don't ask again for pnpm add",
+      "  3. No, and tell Claude what to do (esc)"
+     ],
+     "since": "2026-12-14T13:58:11Z",
+     "task": "t4",
      "action": "Answer the prompt in its pane."
     }
    ]

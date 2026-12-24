@@ -1,0 +1,53 @@
+{
+ "topic": "rate-limit-v2",
+ "attempt": 1,
+ "repos": [],
+ "problems": [
+  "api: git does not know main or 4f1a29b1c0de at api"
+ ],
+ "tasks": [
+  {
+   "id": "t1",
+   "title": "Sliding-window counter per API key",
+   "repo": "api",
+   "reqs": "R1-AC1, R1-AC2",
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Sliding window"
+    }
+   ],
+   "status": "done"
+  },
+  {
+   "id": "t2",
+   "title": "Limit tests from the spec",
+   "repo": "api",
+   "reqs": "R1-AC3, R2-AC1",
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Sliding window"
+    },
+    {
+     "id": "R2",
+     "title": "Headers"
+    }
+   ],
+   "status": "done"
+  },
+  {
+   "id": "t3",
+   "title": "Retry-After header is missing on the 429 answer",
+   "repo": "api",
+   "reqs": "R2-AC1",
+   "requirements": [
+    {
+     "id": "R2",
+     "title": "Headers"
+    }
+   ],
+   "status": "done"
+  }
+ ]
+}

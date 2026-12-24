@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """the-factory dashboard: a local, read-only view of a factory home.
 
-Reads <home>/.the-factory/ (usage.jsonl included: it never opens a transcript) and the rex CLI. Writes no factory file. The only side
-effect is `rex focus <block>` on POST /api/focus.
+Reads <home>/.the-factory/ (usage.jsonl included: it never opens a transcript), the rex CLI, and the topic's
+changes with read-only git commands (`diff`, `rev-parse`, `merge-base`). Writes no factory file and keeps no copy of
+a diff. The only side effect is `rex focus <block>` on POST /api/focus.
 """
 import argparse
 import json
@@ -14,7 +15,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI_DIR = os.path.join(HERE, "ui")
@@ -33,6 +34,9 @@ LOG_LIMIT = 50
 TIMELINE_LIMIT = 80
 TEXT_LIMIT = 4000               # a brief or a root cause longer than this is cut; the file has the rest
 RESULT_LINES = 30
+DIFF_LIMIT = 400_000            # characters of one file's diff sent to the page; a longer one is cut and says so
+FILES_LIMIT = 2000              # changed files listed for one repository
+TAIL_LINES = 8                  # lines of a pane's screen shown under its task
 PANE_QUIET_S = 10 * 60          # a pane whose screen has not changed for this long is shown as quiet
 # The six steps a person follows, and the STATE.md phases that belong to each.
 STAGES = (("spec", ("spec", "interview")), ("plan", ("plan",)), ("build", ("build", "simplify")),
@@ -64,6 +68,15 @@ def to_int(v):
     v = none_if_blank(v)
     try:
         return int(v) if v is not None else None
+    except ValueError:
+        return None
+
+
+def to_float(v):
+    v = none_if_blank(v)
+    try:
+        n = float(v.lstrip("$")) if v is not None else None
+        return n if n is not None and n > 0 else None
     except ValueError:
         return None
 
@@ -152,6 +165,9 @@ def parse_project(text):
         "panes_mode": none_if_blank(kv.get("panes")),
         "max_attempts": to_int(kv.get("max-attempts")), "max_fix_rounds": to_int(kv.get("max-fix-rounds")),
         "pane_timeout_minutes": to_int(kv.get("pane-timeout-minutes")),
+        "topic_budget_usd": to_float(kv.get("topic-budget-usd")),
+        "paths": {r["repo"]: r["path"] for r in parse_table(sections(text).get("repos", []))
+                  if none_if_blank(r.get("repo")) and none_if_blank(r.get("path"))},
         "repos": [r for r in (none_if_blank(x) for x in repos) if r],
     }
 
@@ -535,6 +551,39 @@ PERMISSION_PATTERNS = [
 ]
 
 
+# What is on a pane's screen but says nothing about the work: box borders, the empty input line, the status bar
+# and the spinner Claude Code draws while it thinks.
+CHROME = re.compile(r"^[\s│╭╮╰╯─━┄┈|+=_·•-]*$|^[\s│]*[❯>]\s*$|esc to interrupt|\? for shortcuts|shift\+tab|"
+                    r"bypass permissions|auto-accept|tokens?\)?\s*$|^\s*(Tip|Context left)\b", re.I)
+
+
+def unbox(line):
+    """A screen line without the box Claude Code draws around a prompt."""
+    return re.sub(r"^\s*[│|]\s?|\s*[│|]\s*$", "", line).rstrip()
+
+
+def activity_line(lines):
+    """The newest line of a screen that says what the agent is doing, or None. The newest tool call wins:
+    `⏺ Bash(pnpm test)` reads as `Bash(pnpm test)`. Without one, the last line that is not a border, the input
+    line, the status bar, a tool's output or a menu option."""
+    for line in reversed(lines[-40:]):
+        m = re.match(r"^\s*[⏺●]\s*(\S.*)$", unbox(line))
+        if m:
+            return m.group(1).strip()[:160]
+    for line in reversed(lines):
+        text = unbox(line).strip()
+        if not text or CHROME.search(text) or re.match(r"^(⎿|[❯>]?\s*\d+\.\s|Enter to select)", text):
+            continue
+        return re.sub(r"^[✻✽✢∙*]\s*", "", text).strip()[:160] or None
+    return None
+
+
+def screen_tail(lines, n=TAIL_LINES):
+    """The last `n` lines of a screen that carry text, without their box."""
+    kept = [unbox(l) for l in lines if unbox(l).strip() and not re.fullmatch(r"[\s│╭╮╰╯─━|+=_-]*", l)]
+    return [l[:200] for l in kept[-n:]]
+
+
 def classify_capture(text):
     """Pane capture -> (state, prompt line or None, last non-empty line or None)."""
     lines = [l.rstrip() for l in (text or "").splitlines() if l.strip()]
@@ -562,6 +611,7 @@ class Rex:
         self.lock = threading.Lock()
         self.cache = {}
         self.seen = {}  # block id -> (capture text, wall time it was first seen unchanged)
+        self.asked = {}  # block id -> (the question on its screen, wall time it was first seen)
 
     def _call(self, args):
         try:
@@ -611,11 +661,24 @@ class Rex:
                 self.seen[block_id] = last = (text, now)
             return last[1]
 
+    def asking_since(self, block_id, prompt, now=None):
+        """Wall time since which this pane has shown `prompt`. Counts only while the server watches."""
+        now = time.time() if now is None else now
+        with self.lock:
+            last = self.asked.get(block_id)
+            if not last or last[0] != prompt:
+                self.asked[block_id] = last = (prompt, now)
+            return last[1]
+
     def focus(self, block_id):
         return self._call(["rex", "focus", block_id]) is not None
 
 
 # ---------- state assembly ----------
+
+def iso_or_none(v):
+    return v if isinstance(v, str) and v else None
+
 
 def iso(ts):
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -753,6 +816,29 @@ def topic_usage(tdir, tasks):
     return s
 
 
+def run_lanes(tdir, log):
+    """When each agent ran and when the topic waited on the human, for one time axis: `runs` from usage.jsonl
+    (task, role, start, end) and `waits` from LOG.md, from a report being written to the decision on it. None
+    when no run is recorded."""
+    if factory_usage is None:
+        return None
+    runs = [{"task": r.get("task") or "-", "role": r.get("role") or "-", "start": r["start"], "end": r["end"]}
+            for r in factory_usage.read_rows(os.path.join(tdir, "usage.jsonl"))
+            if r.get("kind") == "run" and r.get("start") and r.get("end")]
+    if not runs:
+        return None
+    waits, asked = [], None
+    for e in log:
+        if re.search(r"attempts/\d+\.md|\breport written\b", e["event"], re.I):
+            asked = e["time"]
+        elif asked and EVENT_KINDS[0][1].search(e["event"]):
+            waits.append({"start": asked, "end": e["time"]})
+            asked = None
+    if asked:
+        waits.append({"start": asked, "end": None})
+    return {"runs": sorted(runs, key=lambda r: r["start"]), "waits": waits}
+
+
 def verify_progress(tdir):
     """How far the newest verifier work file has got, or None when there is none or it cannot be read."""
     if factory_check is None:
@@ -824,7 +910,11 @@ def build_topic(factory, name, project, blocks, rex, now=None):
         if live:
             text = rex.capture(live) or ""
             state, ask, last = classify_capture(text)
-            pane.update(state=state, last_line=last)
+            lines = [l.rstrip() for l in text.splitlines() if l.strip()]
+            pane.update(state=state, last_line=last, activity=activity_line(lines), tail=screen_tail(lines))
+            if state == "permission":
+                pane["activity"] = ask or pane["activity"]
+                pane["asked_since"] = iso(rex.asking_since(live, ask or last, now))
             if state == "working":
                 since = rex.unchanged_since(live, text, now)
                 if now - since >= PANE_QUIET_S:
@@ -837,14 +927,17 @@ def build_topic(factory, name, project, blocks, rex, now=None):
         t = dict(t, started_at=started_at(t["id"], log), pane=None)
         for p in panes:
             if t["id"] and p["name"] and (p["name"] == t["id"] or p["name"].startswith(t["id"] + "-")):
-                t["pane"] = {"id": p["id"], "name": p["name"], "state": p["state"]}
+                t["pane"] = {k: p.get(k) for k in ("id", "name", "state", "activity", "tail", "prompt",
+                                                    "asked_since", "quiet_since")}
         tasks.append(t)
     describe_tasks(tdir, tasks, log)
     order_tasks(tasks)
     try:
-        intro = parse_spec_intro(read(os.path.join(tdir, "spec.md")))
+        spec_text = read(os.path.join(tdir, "spec.md"))
     except OSError:
-        intro = parse_spec_intro("")
+        spec_text = ""
+    intro = parse_spec_intro(spec_text)
+    requirements = [{"id": rid, "title": r["title"], "acs": len(r["acs"])} for rid, r in parse_spec(spec_text).items()]
     attempts = []
     for n, path in attempt_files(tdir):
         try:
@@ -854,24 +947,33 @@ def build_topic(factory, name, project, blocks, rex, now=None):
             errors.append(f"attempts/{n}.md unreadable: {e}")
             continue
         attempts.append(dict({"n": n, "decision": rep["decision"], "feedback": rep["feedback"],
+                              "change": rep["change"],
                               "summary": rep["summary"], "mtime": mtime, "risks": risk_counts(rep["risks"]),
-                              "look_first": rep["look_first"][:5],
+                              "look_first": rep["look_first"][:5], "human_checks": len(rep["human_checks"]),
                               "not_verified": [x for x in rep["not_verified"]
                                                if not re.fullmatch(r"(none|없음)\.?", x.strip(), re.I)][:10]},
                              **ac_counts(rep["acs"])))
     topic = {
         "name": name, "phase": st["phase"], "scale": st["scale"],
         "attempt": st["attempt"], "max_attempts": project.get("max_attempts"),
+        "budget_usd": project.get("topic_budget_usd"),
         "fix_round": st["fix_round"], "max_fix_rounds": project.get("max_fix_rounds"),
         "next": st["next"], "updated": st["updated"], "repos": st["repos"], "tasks": tasks,
         "panes": panes, "attempts": attempts, "log": list(reversed(log))[:LOG_LIMIT],
         "goal": intro["goal"], "goal_line": intro["goal_line"], "non_goals": intro["non_goals"],
-        "spec_status": intro["status"], "stage": stage_of(st["phase"]), "progress": task_progress(tasks),
+        "spec_status": intro["status"], "requirements": requirements,
+        "stage": stage_of(st["phase"]), "progress": task_progress(tasks),
         "timeline": timeline(log, [t["id"] for t in tasks])[:TIMELINE_LIMIT],
     }
     used = topic_usage(tdir, tasks)
     if used:
         topic["usage"] = used
+    written = [e["time"] for e in log if re.search(r"attempts/\d+\.md|\breport written\b", e["event"], re.I)]
+    if written:
+        topic["report_at"] = written[-1]
+    lanes = run_lanes(tdir, log)
+    if lanes:
+        topic["lanes"] = lanes
     if st["phase"] == "verify":
         progress = verify_progress(tdir)
         if progress:
@@ -890,6 +992,158 @@ def build_topic(factory, name, project, blocks, rex, now=None):
     if errors:
         topic["errors"] = errors
     return topic
+
+
+# ---------- what a topic changed: read from git every time, never stored ----------
+
+def git(path, *args, timeout=15):
+    """stdout of a read-only git command in the repository at `path`, or None when it fails."""
+    try:
+        out = subprocess.run(["git", "-C", path, "--no-pager", "-c", "core.quotepath=off", *args],
+                             capture_output=True, text=True, errors="replace", timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def is_rev(v):
+    """A commit, tree or branch name that is safe to hand to git: no option, no range, no path."""
+    return bool(v) and re.fullmatch(r"[A-Za-z0-9][\w./-]{0,200}", v) is not None and ".." not in v
+
+
+def numstat(text):
+    """`git diff --numstat` -> [{"path", "added", "deleted"}]; a binary file has None for both counts. A renamed
+    file is listed under its new path."""
+    out = []
+    for line in (text or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        path = re.sub(r"\{[^{}]* => ([^{}]*)\}", r"\1", parts[2]).replace("//", "/")
+        path = path.split(" => ")[-1]
+        out.append({"path": path, "added": int(parts[0]) if parts[0].isdigit() else None,
+                    "deleted": int(parts[1]) if parts[1].isdigit() else None})
+    return out
+
+
+def owner_of(path, repo, tasks):
+    """The task whose `owns` matches a changed file, by check.py's own matcher. Fix tasks win over the task they
+    repair, because they come later in the table. None when no task owns it or the matcher is not there."""
+    if factory_check is None:
+        return None
+    hit = None
+    for t in tasks:
+        if t.get("repo") == repo and t.get("status") != "retired" and \
+                factory_check.owned(path, factory_check.items(t.get("owns") or "")):
+            hit = t["id"]
+    return hit
+
+
+def look_lines(look, repo_name, files):
+    """Where the report says to look first -> {path in the repository: "line N" or True}. A location may carry the
+    repository's name in front of the path, or not."""
+    out = {}
+    known = {f["path"] for f in files}
+    for item in look or []:
+        m = re.match(r"^`?([^\s:`]+?)(?::(\d+))?`?(?:\s|$)", item.get("location") or "")
+        if not m:
+            continue
+        loc = m.group(1)
+        path = next((p for p in (loc, loc[len(repo_name) + 1:] if loc.startswith(repo_name + "/") else None)
+                     if p in known), None)
+        if path:
+            out[path] = int(m.group(2)) if m.group(2) else True
+    return out
+
+
+def topic_ranges(home, factory, name, n=None):
+    """The commits to compare, per repository: [{"repo", "path", "base", "head", "branch"}]. With `n`, the ones
+    attempt n's report names; without, each topic branch as it stands now. A second value lists what could not
+    be resolved."""
+    tdir = os.path.join(factory, name)
+    try:
+        project = parse_project(read(os.path.join(factory, "PROJECT.md")))
+    except OSError:
+        project = parse_project("")
+    st, _ = parse_state(read(os.path.join(tdir, "STATE.md")))
+    rows = st["repos"]
+    if n is not None:
+        rows = parse_attempt(read(os.path.join(tdir, "attempts", f"{n}.md")))["repos"]
+    out, problems = [], []
+    for r in rows:
+        repo, rel = r.get("repo"), project["paths"].get(r.get("repo"))
+        if not repo or not rel:
+            problems.append(f"{repo or 'a repository'} has no path in PROJECT.md")
+            continue
+        path = os.path.realpath(os.path.join(home, rel))
+        base = r.get("base")
+        head = r.get("head") if n is not None else ("refs/heads/" + r["branch"] if r.get("branch") else None)
+        if not (is_rev(base) and is_rev(head)):
+            problems.append(f"{repo} has no base or head to compare")
+            continue
+        if not (git(path, "rev-parse", "--verify", "--quiet", head + "^{commit}") or "").strip() or \
+                not (git(path, "rev-parse", "--verify", "--quiet", base + "^{commit}") or "").strip():
+            problems.append(f"{repo}: git does not know {base} or {head.replace('refs/heads/', '')} at {rel}")
+            continue
+        sha = (git(path, "rev-parse", "--verify", "--quiet", head + "^{commit}") or "").strip()
+        out.append({"repo": repo, "path": path, "base": base, "head": head, "branch": r.get("branch"), "sha": sha})
+    return out, problems, st
+
+
+def topic_changes(home, factory, name, n=None):
+    """What a topic changed, as files: per repository the range and every changed file with its line counts, the
+    task that owns it and whether the report says to look there first. Diffs are not included; `file_diff` reads
+    one when it is asked for."""
+    ranges, problems, st = topic_ranges(home, factory, name, n)
+    tdir = os.path.join(factory, name)
+    look = []
+    if n is not None:
+        look = parse_attempt(read(os.path.join(tdir, "attempts", f"{n}.md")))["look_first"]
+    tasks = [t for t in log_task_rows(read_or_empty(os.path.join(tdir, "LOG.md"))) if t["id"] not in
+             {x["id"] for x in st["tasks"]}] + st["tasks"]
+    describe_tasks(tdir, tasks, parse_log(read_or_empty(os.path.join(tdir, "LOG.md"))))
+    repos = []
+    for r in ranges:
+        # Three dots: what the branch added since it left its base, not what the base did meanwhile.
+        text = git(r["path"], "diff", "--numstat", "-M", f"{r['base']}...{r['head']}")
+        if text is None:
+            problems.append(f"{r['repo']}: git diff failed")
+            continue
+        files = numstat(text)
+        marks = look_lines(look, r["repo"], files)
+        for f in files[:FILES_LIMIT]:
+            f["task"] = owner_of(f["path"], r["repo"], tasks)
+            if f["path"] in marks:
+                f["look"] = marks[f["path"]]
+        repos.append({"repo": r["repo"], "base": r["base"], "head": r["head"].replace("refs/heads/", ""),
+                      "sha": r["sha"][:12],
+                      "files": files[:FILES_LIMIT], "more": max(0, len(files) - FILES_LIMIT)})
+    return {"topic": name, "attempt": n, "repos": repos, "problems": problems,
+            "tasks": [{"id": t["id"], "title": t.get("title") or t.get("summary"), "repo": t["repo"],
+                       "reqs": t["reqs"], "requirements": [{"id": q["id"], "title": q["title"]}
+                                                           for q in t.get("requirements") or []],
+                       "status": t["status"]} for t in tasks if t["id"] and t["status"] != "retired"]}
+
+
+def file_diff(home, factory, name, repo, path, n=None):
+    """The diff of one changed file, as git prints it. (text, cut?) or (None, reason)."""
+    ranges, _, _ = topic_ranges(home, factory, name, n)
+    r = next((x for x in ranges if x["repo"] == repo), None)
+    if r is None:
+        return None, f"no range to compare for repository {repo}"
+    if not path or path.startswith(("-", "/")) or "\0" in path or ".." in path.split("/"):
+        return None, "not a path inside the repository"
+    text = git(r["path"], "diff", "-M", "--no-color", "--no-ext-diff", f"{r['base']}...{r['head']}", "--", path)
+    if text is None:
+        return None, "git diff failed"
+    return text[:DIFF_LIMIT], len(text) > DIFF_LIMIT
+
+
+def read_or_empty(path):
+    try:
+        return read(path)
+    except OSError:
+        return ""
 
 
 def waiting_items(topics):
@@ -914,7 +1168,9 @@ def waiting_items(topics):
             if p["state"] == "permission":
                 perm.append({"kind": "permission", "topic": name, "pane_id": p["id"],
                              "title": f"{p['name'] or p['id']} asks for permission",
-                             "detail": p.get("prompt") or p.get("last_line"),
+                             "detail": p.get("prompt") or p.get("last_line"), "tail": p.get("tail"),
+                             "since": p.get("asked_since"),
+                             "task": (p["name"] or "").split("-")[0] or None,
                              "action": "Answer the prompt in its pane."})
         if t["phase"] == "awaiting-human" and t["attempts"] and t["attempts"][0]["decision"] == "pending":
             a = t["attempts"][0]
@@ -923,7 +1179,8 @@ def waiting_items(topics):
                 detail += f", {a['ac_fail']} fail"
             if a["ac_unverified"]:
                 detail += f", {a['ac_unverified']} not verified"
-            item = {"kind": "decision", "topic": name, "attempt": a["n"],
+            item = {"kind": "decision", "topic": name, "attempt": a["n"], "since": t.get("report_at") or iso_or_none(a.get("mtime")),
+                    "not_verified": len(a.get("not_verified") or []), "change": a.get("change"),
                     "title": f"{name}: attempt {a['n']} report is ready", "detail": detail,
                     "action": "Read the report, then type approve or your feedback in the orchestrator session."}
             if t.get("check") and not t["check"]["ok"]:
@@ -932,18 +1189,19 @@ def waiting_items(topics):
         for k in t["tasks"]:
             if k["status"] == "blocked":
                 why = (k.get("result") or {}).get("not_done")
-                blocked.append({"kind": "blocked", "topic": name, "task": k["id"],
+                blocked.append({"kind": "blocked", "topic": name, "task": k["id"], "since": k.get("started_at"),
                                 "title": f"{name}: {k['id']} is blocked" + (f" ({k['title']})" if k.get("title") else ""),
                                 "detail": why, "work": k["work"],
                                 "action": "Read why it stopped" + (f" in {k['work']}" if k["work"] else "")
                                           + ", then tell the orchestrator session how to go on."})
         if t["phase"] == "interview":
-            spec.append({"kind": "spec", "topic": name, "title": f"{name}: spec interview",
+            spec.append({"kind": "spec", "topic": name, "title": f"{name}: spec interview", "since": t["updated"],
                          "detail": t["next"],
                          "action": "Answer the questions in the session running the spec command.",
                          "command": f"/the-factory:spec {name}"})
         if t["phase"] == "approved":
             ship.append({"kind": "ship", "topic": name, "title": f"{name}: approved, not shipped yet",
+                         "since": t["updated"],
                          "detail": "Nothing is pushed until you run the ship command.",
                          "action": "Ship it from a Claude session in this home.",
                          "command": f"/the-factory:ship {name}"})
@@ -970,6 +1228,7 @@ def build_state(home, rex, now=None):
     return {
         "home": os.path.abspath(home), "mode": project["mode"], "language": project["language"],
         "panes_mode": project["panes_mode"], "repos": project["repos"], "generated_at": now_iso(),
+        "budget_usd": project.get("topic_budget_usd"),
         "rex": {"available": blocks is not None, "blocks": blocks or []},
         "waiting": waiting, "topics": topics,
     }
@@ -1034,6 +1293,9 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/topics/([^/]+)/attempts/([^/]+)", path)
             if m:
                 return self.attempt(unquote(m.group(1)), m.group(2))
+            m = re.fullmatch(r"/api/topics/([^/]+)/(changes|diff)", path)
+            if m:
+                return self.changes(unquote(m.group(1)), m.group(2), parse_qs(urlparse(self.path).query))
             self.send_json({"error": "not found"}, 404)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -1065,6 +1327,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": f"no attempt {int(n)} for {topic}"}, 404)
         text = read(path)
         self.send_json(dict({"topic": topic, "n": int(n)}, **parse_attempt(text), markdown=text))
+
+    def changes(self, topic, what, query):
+        """The files a topic changed, or one file's diff. `attempt=<n>` reads the range that attempt's report
+        names; without it, the topic branches as they stand now."""
+        home = self.server.home
+        factory = os.path.join(home, ".the-factory")
+        if topic not in topic_names(factory):
+            return self.send_json({"error": f"unknown topic: {topic}"}, 404)
+        n = (query.get("attempt") or [None])[0]
+        if n is not None:
+            if not re.fullmatch(r"\d+", n) or not os.path.isfile(os.path.join(factory, topic, "attempts", f"{int(n)}.md")):
+                return self.send_json({"error": f"no attempt {n} for {topic}"}, 404)
+            n = int(n)
+        if what == "changes":
+            return self.send_json(topic_changes(home, factory, topic, n))
+        repo, path = (query.get("repo") or [""])[0], (query.get("path") or [""])[0]
+        text, cut = file_diff(home, factory, topic, repo, path, n)
+        if text is None:
+            return self.send_json({"error": cut}, 404)
+        self.send_json({"topic": topic, "attempt": n, "repo": repo, "path": path, "diff": text, "cut": bool(cut)})
 
     def events(self):
         self.send_response(200)

@@ -1,0 +1,120 @@
+{
+ "topic": "search-facets",
+ "attempt": null,
+ "repos": [
+  {
+   "repo": "api",
+   "base": "main",
+   "head": "factory/search-facets",
+   "sha": "39b22b974943",
+   "files": [
+    {
+     "path": "api/src/search/facets.ts",
+     "added": 25,
+     "deleted": 3,
+     "task": "t1"
+    },
+    {
+     "path": "api/src/search/index.ts",
+     "added": 5,
+     "deleted": 1,
+     "task": "t2"
+    }
+   ],
+   "more": 0
+  },
+  {
+   "repo": "web",
+   "base": "main",
+   "head": "factory/search-facets",
+   "sha": "ec9ef6aa23d7",
+   "files": [],
+   "more": 0
+  }
+ ],
+ "problems": [],
+ "tasks": [
+  {
+   "id": "t1",
+   "title": "Add per-brand, per-price-band and per-rating counts to the search response.",
+   "repo": "api",
+   "reqs": "R1-AC1, R1-AC2",
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Facet counts in the search API"
+    }
+   ],
+   "status": "done"
+  },
+  {
+   "id": "t2",
+   "title": "Rebuild the facet index when a product's brand changes.",
+   "repo": "api",
+   "reqs": "R2-AC1",
+   "requirements": [
+    {
+     "id": "R2",
+     "title": "Facet index"
+    }
+   ],
+   "status": "done"
+  },
+  {
+   "id": "t3",
+   "title": "Facet panel on the search page",
+   "repo": "web",
+   "reqs": "R3-AC1, R3-AC2",
+   "requirements": [
+    {
+     "id": "R3",
+     "title": "Facet panel in the web search page"
+    }
+   ],
+   "status": "running"
+  },
+  {
+   "id": "t4",
+   "title": "Chips for the active facets",
+   "repo": "web",
+   "reqs": "R4-AC1",
+   "requirements": [
+    {
+     "id": "R4",
+     "title": "Active facet chips"
+    }
+   ],
+   "status": "running"
+  },
+  {
+   "id": "t5",
+   "title": "Write tests for the panel and the chips from the spec, not from the components.",
+   "repo": "web",
+   "reqs": "R3-AC1, R4-AC1",
+   "requirements": [
+    {
+     "id": "R3",
+     "title": "Facet panel in the web search page"
+    },
+    {
+     "id": "R4",
+     "title": "Active facet chips"
+    }
+   ],
+   "status": "running"
+  },
+  {
+   "id": "t6",
+   "title": "R2 Facet index",
+   "repo": "api",
+   "reqs": "R2-AC2",
+   "requirements": [
+    {
+     "id": "R2",
+     "title": "Facet index"
+    }
+   ],
+   "status": "todo"
+  }
+ ]
+}
