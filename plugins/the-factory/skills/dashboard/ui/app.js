@@ -1,6 +1,10 @@
-// the-factory dashboard UI. Vanilla JS, no build. Renders /api/state and
-// /api/topics/<t>/attempts/<n>; ?mock=1 reads ui/mock/*.json instead.
+// the-factory dashboard UI. Vanilla JS, no build. Renders /api/state, /api/topics/<t>/attempts/<n> and the
+// topic's changes (/api/topics/<t>/changes, /diff); ?mock=1 reads ui/mock/*.json instead.
 // The dashboard never decides: buttons copy text and focus a rex pane, the human sends.
+//
+// Each screen counts one kind of thing, because tasks run side by side and one topic holds several states at once:
+//   sidebar: topics (the most urgent state wins) · inbox: things that need your answer · topic: tasks ·
+//   review: changed files of one attempt · cost: topics.
 'use strict';
 
 const MOCK = new URLSearchParams(location.search).has('mock');
@@ -8,11 +12,27 @@ const MOCK = new URLSearchParams(location.search).has('mock');
 let S = null;              // last /api/state
 let mockOffset = 0;        // mock mode: shift "now" so elapsed times match the sample story
 let offline = false;
-const reports = new Map(); // "topic/n" -> report JSON | {error}
+const reports = new Map(); // "topic/n" -> report JSON | {error} | null while it loads
 const attemptSig = new Map(); // "topic/n" -> JSON of the state's attempts[] entry, to refetch on change
+const changes = new Map(); // "topic/n" or "topic/live" -> the changed files | {error} | 'loading'
+const liveSig = new Map(); // topic -> what its live changes were read for; a new value reads them again
+const diffs = new Map();   // "topic/tag/repo@sha\tpath" -> {diff, cut} | {error} | 'loading'
 const openDetails = new Map(); // details key -> open?
 const compareOn = new Set(); // "topic/n" with the comparison shown
 const drafts = new Map();  // topic -> feedback draft
+// What the reader chose on each screen. Kept across re-renders, gone on reload.
+const ui = {
+  pick: null,              // inbox: key of the chosen item
+  openTasks: new Set(),    // "topic/task" rows that are expanded
+  sideTab: new Map(),      // topic -> activity | spec | reports | details
+  revTab: new Map(),       // review key -> summary | criteria | risks | checks
+  file: new Map(),         // review key -> "repo\tpath" of the open file
+  filter: new Map(),       // review key -> task id whose files are listed, '' for all
+  shut: new Set(),         // "review key/group" file groups that are folded
+  noteAt: null,            // {vk, repo, path, line}: the line whose note is being written
+  costOpen: new Set(),     // topics whose cost row is expanded
+};
+let waitingSeen = null;    // keys of what was waiting at the last state, to notify only about new ones
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -23,12 +43,15 @@ const md = (v) => dash(v).replace(/`([^`]+)`/g, '<code>$1</code>');
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode: not remembered */ } },
+  json(k, fallback) { try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch (e) { return fallback; } },
 };
 // Time and money of agent runs (usage.jsonl): `~` marks an estimate, `≥` one that left some replies unpriced.
 const money = (v) => (v == null ? '–' : v >= 0.995 || v === 0 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`);
 const costOf = (b) => (b && b.cost_usd != null ? `${b.unpriced_replies ? '≥ ' : '~'}${money(b.cost_usd)}` : '–');
 const tokSum = (t) => (t ? (t.input || 0) + (t.cache_write || 0) + (t.cache_read || 0) + (t.output || 0) : 0);
 const tok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n || 0));
+const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
 function dur(s) {
   s = Math.round(s || 0);
   const pad = (n) => String(n).padStart(2, '0');
@@ -39,12 +62,15 @@ function hhmm(iso) {
   const d = new Date(iso);
   return isNaN(d) ? '–' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
+const nowMs = () => Date.now() - mockOffset;
 function elapsed(iso) {
   const t = Date.parse(iso);
   if (isNaN(t)) return '–';
-  const m = Math.max(0, Math.floor((Date.now() - mockOffset - t) / 60000));
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+  const m = Math.max(0, Math.floor((nowMs() - t) / 60000));
+  if (m < 60) return `${m}m`;
+  return m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`;
 }
+const since = (iso) => (iso ? `<span data-started="${esc(iso)}">${elapsed(iso)}</span>` : '');
 const shortId = (id) => String(id || '').replace(/^block:/, '').slice(-8);
 let toastTimer;
 // A failure stays until it is dismissed (click, Escape) or replaced; a confirmation fades.
@@ -66,10 +92,26 @@ async function getJSON(url) {
   if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
   return j;
 }
+const tagOf = (n) => (n == null ? 'live' : String(n));
+const mockDiffs = new Map(); // "topic/tag" -> promise of the sample's {"repo\tpath": {diff, cut}}
 const api = {
   state: () => getJSON(MOCK ? '/ui/mock/state.json' : '/api/state'),
   attempt: (t, n) => getJSON(MOCK ? `/ui/mock/attempt-${encodeURIComponent(t)}-${n}.json`
     : `/api/topics/${encodeURIComponent(t)}/attempts/${n}`),
+  changes: (t, n) => getJSON(MOCK ? `/ui/mock/changes-${encodeURIComponent(t)}-${tagOf(n)}.json`
+    : `/api/topics/${encodeURIComponent(t)}/changes${n == null ? '' : `?attempt=${n}`}`),
+  async diff(t, n, repo, path) {
+    if (!MOCK) {
+      const q = new URLSearchParams({ repo, path });
+      if (n != null) q.set('attempt', n);
+      return getJSON(`/api/topics/${encodeURIComponent(t)}/diff?${q}`);
+    }
+    const k = `${t}/${tagOf(n)}`;
+    if (!mockDiffs.has(k)) mockDiffs.set(k, getJSON(`/ui/mock/diff-${encodeURIComponent(t)}-${tagOf(n)}.json`));
+    const found = (await mockDiffs.get(k))[`${repo}\t${path}`];
+    if (!found) throw new Error('the sample has no diff for this file');
+    return found;
+  },
   async focus(id) {
     if (MOCK) return { ok: true, mock: true };
     const r = await fetch('/api/focus', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pane_id: id }) });
@@ -93,25 +135,22 @@ async function focusPane(id, name) {
 // ---------- routing ----------
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === 'cost') return { view: 'cost' };
   if (parts[0] === 'topic' && parts[1]) {
-    if (parts[2] === 'attempt' && /^\d+$/.test(parts[3] || '')) return { view: 'report', topic: parts[1], n: +parts[3] };
-    return { view: 'dash', topic: parts[1] };
+    if (parts[2] === 'attempt' && /^\d+$/.test(parts[3] || '')) return { view: 'review', topic: parts[1], n: +parts[3] };
+    if (parts[2] === 'changes') return { view: 'review', topic: parts[1], n: null, task: parts[3] || '' };
+    return { view: 'topic', topic: parts[1] };
   }
-  return { view: 'dash', topic: null };
+  return { view: 'inbox' };
 }
 const topicHref = (t) => `#/topic/${encodeURIComponent(t)}`;
 const reportHref = (t, n) => `#/topic/${encodeURIComponent(t)}/attempt/${n}`;
+const liveHref = (t, task) => `#/topic/${encodeURIComponent(t)}/changes${task ? `/${encodeURIComponent(task)}` : ''}`;
 const findTopic = (name) => (S && S.topics || []).find((t) => t.name === name) || null;
-function defaultTopic() {
-  if (!S || !S.topics || !S.topics.length) return null;
-  const w = (S.waiting || []).find((x) => findTopic(x.topic));
-  return w ? w.topic : S.topics[0].name;
-}
 const rexOn = () => !!(S && S.rex && S.rex.available);
 
 // ---------- icons ----------
 const ICON = {
-  logo: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21V9l6 4V9l6 4V5h6v16z"/></svg>',
   sun: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   chev: '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
@@ -121,7 +160,7 @@ const ICON = {
 const dark = () => document.documentElement.classList.contains('frappe');
 function themeButton() {
   const d = dark();
-  return `<button type="button" class="btn theme" data-act="theme" data-k="theme">${d ? ICON.sun : ICON.moon}<span>${d ? 'Light' : 'Dark'} theme</span></button>`;
+  return `<button type="button" class="btn quiet theme" data-act="theme" data-k="theme">${d ? ICON.sun : ICON.moon}<span>${d ? 'Light' : 'Dark'} theme</span></button>`;
 }
 function toggleTheme() {
   const t = dark() ? 'latte' : 'frappe';
@@ -130,241 +169,286 @@ function toggleTheme() {
   render();
 }
 
-// ---------- pieces ----------
-// The six steps a person follows. STATE.md has ten phases; `stage` (from the server) folds them into these.
+// ---------- states ----------
 const STAGES = ['spec', 'plan', 'build', 'verify', 'report', 'ship'];
 const STAGE_NOTE = {
-  spec: 'The spec is being written', interview: 'The spec interview is open', plan: 'The planner is splitting the spec into tasks',
-  build: 'Tasks are being built', simplify: 'The simplifier is reducing the merged change', verify: 'The verifier is running every acceptance criterion',
-  report: 'The report is being written', 'awaiting-human': 'The report is ready for your decision',
-  approved: 'Approved, waiting to be shipped', shipped: 'Shipped',
+  spec: 'The spec is being written', interview: 'Waiting for your answers on the spec', plan: 'The planner is splitting the work into tasks',
+  build: 'Tasks are being built', simplify: 'The change is being simplified', verify: 'The verifier is judging the change',
+  report: 'The report is being written', 'awaiting-human': 'The report is waiting for your decision',
+  approved: 'Approved, ready to ship', shipped: 'Shipped',
 };
+const KINDS = { permission: 'Permission', decision: 'Decision', blocked: 'Blocked', spec: 'Spec', ship: 'Ship', stalled: 'Stalled' };
 const waitingOf = (t) => (t && t.waiting) || (S.waiting || []).filter((w) => w.topic === t.name);
+const waitKey = (w) => [w.kind, w.topic, w.pane_id || w.task || w.attempt || ''].join('|');
 const taskName = (t) => t.title || t.summary || (t.reqs ? `Covers ${t.reqs}` : t.id || 'Task');
-const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
-
-// One bar for a topic's tasks: done, running and blocked shares of the plan.
-function taskBar(p, cls = '') {
-  if (!p || !p.total) return '';
-  const seg = (n, c) => (n ? `<i class="${c}" style="flex-grow:${n}"></i>` : '');
-  return `<span class="bar-seg ${cls}" role="img" aria-label="${p.done} of ${p.total} tasks done">${seg(p.done, 'g')}${seg(p.running, 'b')}${seg(p.blocked, 'r')}${seg(p.total - p.done - p.running - p.blocked, '')}</span>`;
+const taskOf = (topic, id) => (topic && topic.tasks || []).find((t) => t.id === id) || null;
+// A task's state on the topic screen. Waiting on you wins over what its row in STATE.md says.
+function taskState(t) {
+  if (t.status === 'blocked' || (t.pane && t.pane.state === 'permission')) return 'waiting';
+  return { running: 'working', done: 'done', todo: 'next' }[t.status] || 'next';
 }
-function progressText(t) {
-  const p = t.progress;
-  if (p && p.total && ['build', 'verify', 'report', 'ship'].includes(t.stage)) return `${p.done}/${p.total} tasks`;
-  return '';
+// A topic belongs to one sidebar group: the most urgent state among everything in it.
+function bucketOf(t) {
+  if (waitingOf(t).length) return 'waiting';
+  return t.phase === 'shipped' ? 'shipped' : 'working';
+}
+function oldestWait(t) {
+  const times = waitingOf(t).map((w) => w.since).filter(Boolean).sort();
+  return times[0] || null;
+}
+// What is mixed inside a topic, in numbers: "1 waiting · 2 working · 2/6 done".
+function topicLine(t) {
+  if (t.phase === 'shipped') {
+    const a = (t.attempts || [])[0];
+    return a ? `attempt ${a.n} ${a.decision || 'shipped'}` : 'shipped';
+  }
+  const p = t.progress || {};
+  const wait = waitingOf(t).length;
+  const working = (t.tasks || []).filter((k) => taskState(k) === 'working').length;
+  const parts = [];
+  if (wait) parts.push(`${wait} waiting`);
+  if (working) parts.push(`${working} working`);
+  parts.push(p.total ? `${p.done}/${p.total} done` : (t.stage ? `${t.stage}, no tasks yet` : 'no tasks yet'));
+  return parts.join(' · ');
+}
+const DOT = { waiting: 'w', working: 'r', done: 'k', next: '', shipped: 'k' };
+const dot = (state) => `<span class="g ${DOT[state] ?? ''}" aria-hidden="true"></span>`;
+
+// Attempts as bars: red rejected, green approved, blue the one in hand, grey the ones still allowed.
+function pips(t, withRoom) {
+  const atts = (t.attempts || []).slice().sort((a, b) => a.n - b.n);
+  const out = atts.map((a) => (a.decision === 'approved' ? 'ap' : a.decision === 'rejected' ? 'rj' : 'cu'));
+  const last = atts.length ? atts[atts.length - 1].n : 0;
+  if (t.attempt != null && t.attempt > last) out.push('cu');
+  const room = withRoom && t.max_attempts ? Math.max(0, t.max_attempts - out.length) : 0;
+  const label = `${atts.filter((a) => a.decision === 'rejected').length} rejected, ${atts.filter((a) => a.decision === 'approved').length} approved`;
+  return `<span class="pips" role="img" aria-label="${label}">${out.map((c) => `<i class="${c}"></i>`).join('')}${'<i></i>'.repeat(room)}</span>`;
+}
+function budget(t) {
+  const cost = t.usage && t.usage.total ? t.usage.total.cost_usd : null;
+  if (!t.budget_usd || cost == null) return '';
+  const share = cost / t.budget_usd;
+  const state = share >= 1 ? ' over' : share >= 0.8 ? ' near' : '';
+  return `<span>Budget <span class="mt${state}" role="img" aria-label="${pct(cost, t.budget_usd)}% of the topic budget"><i style="width:${Math.min(100, share * 100)}%"></i></span> <b>${money(cost)}</b> of ${money(t.budget_usd)}${share >= 1 ? ' <span class="bad">· over</span>' : share >= 0.8 ? ' <span class="wa">· near the limit</span>' : ''}</span>`;
 }
 
-function sidebar(current) {
+// ---------- sidebar: one line per topic ----------
+function sidebar(rt) {
   const topics = S.topics || [];
-  const repos = (S.repos || []).length;
-  const links = topics.map((t) => {
-    const cur = t.name === current;
-    const wait = waitingOf(t).length;
-    const spent = t.usage && t.usage.total && t.usage.total.cost_usd != null ? costOf(t.usage.total) : null;
-    const where = [t.stage || t.phase, progressText(t), spent].filter(Boolean).map(esc).join(' · ');
-    return `<a class="topic${t.phase === 'shipped' ? ' done' : ''}" href="${topicHref(t.name)}" data-k="nav-${esc(t.name)}"${cur ? ' aria-current="page"' : ''}>
-      <span class="tp-top"><span class="tp-name">${esc(t.name)}</span>${wait ? '<span class="needs"><span class="dot s" style="background:var(--peach)"></span>needs you</span>' : ''}</span>
-      ${t.goal_line ? `<span class="tp-goal">${esc(t.goal_line)}</span>` : ''}
-      <span class="tp-prog">${progressText(t) ? taskBar(t.progress) : ''}<span class="meta">${where || '–'}</span></span></a>`;
+  const groups = [['waiting', 'Waiting on you'], ['working', 'Working'], ['shipped', 'Shipped']];
+  const waitingCount = (S.waiting || []).length;
+  const link = (t) => {
+    const b = bucketOf(t);
+    const cur = rt.topic === t.name;
+    const when = b === 'waiting' ? oldestWait(t) : t.updated;
+    return `<a class="tp" href="${topicHref(t.name)}" data-k="nav-${esc(t.name)}"${cur ? ' aria-current="page"' : ''}>
+      ${dot(b)}<b>${esc(t.name)}</b><span class="d nm">${since(when)}</span><span class="d tpl">${esc(topicLine(t))}</span></a>`;
+  };
+  const lists = groups.map(([key, label]) => {
+    const mine = topics.filter((t) => bucketOf(t) === key);
+    // What waits longest on you comes first; the other groups keep the order of the home.
+    if (key === 'waiting') mine.sort((a, b) => String(oldestWait(a) || '').localeCompare(String(oldestWait(b) || '')));
+    return `<div class="gl">${label} <span>${mine.length}</span></div>${mine.map(link).join('')}`;
   }).join('');
-  return `<nav class="side" aria-label="Factory home and topics">
-    <div class="brand">${ICON.logo}<span>the-factory</span></div>
-    <div class="topics"><div class="label">Topics</div>${links || '<div class="desc">No topics yet.</div>'}</div>
-    <div class="side-foot desc">
+  const repos = (S.repos || []).length;
+  return `<nav class="rail" aria-label="Factory home and topics">
+    <a class="brand" href="#/" aria-label="the-factory, to the inbox" data-k="brand"><img class="lk" src="/ui/logo/lockup-${dark() ? 'dark' : 'light'}.svg" alt="" width="151" height="28"><img class="ic" src="/ui/logo/icon-${dark() ? 'dark' : 'light'}.svg" alt="" width="28" height="28"></a>
+    <a class="nv" href="#/" data-k="nav-inbox"${rt.view === 'inbox' ? ' aria-current="page"' : ''}>Inbox${waitingCount ? `<i>${waitingCount}<span class="vh"> waiting on you</span></i>` : ''}</a>
+    <a class="nv" href="#/cost" data-k="nav-cost"${rt.view === 'cost' ? ' aria-current="page"' : ''}>Cost and history</a>
+    <div class="gl top">Topics</div>${topics.length ? lists : '<div class="d gl">No topics yet.</div>'}
+    <div class="ft">
       <div class="mono wrap">${S.home ? esc(S.home).replace(/\//g, '/<wbr>') : '–'}${S.mode ? ` (${esc(S.mode)})` : ''}</div>
-      <div>${repos} repo${repos === 1 ? '' : 's'} · panes: ${dash(S.panes_mode)} · ${rexOn() ? 'rex' : 'no rex'}</div>
-      <div>Read-only. Decisions are typed by you in the orchestrator session.</div>${MOCK ? '<div>Mock data (?mock=1)</div>' : ''}</div>
+      <div>${plural(repos, 'repo')} · panes: ${dash(S.panes_mode)} · ${rexOn() ? 'rex' : 'no rex'}</div>
+      <div>Read-only. Decisions are typed by you in the orchestrator session.</div>${MOCK ? '<div>Mock data (?mock=1)</div>' : ''}
+      ${themeButton()}</div>
   </nav>`;
 }
 
-// 1. Is anything waiting on me, and what do I do about it?
-function needCard(topic) {
-  const items = waitingOf(topic);
-  const others = [...new Set((S.waiting || []).map((w) => w.topic).filter((n) => n !== topic.name))];
-  const elsewhere = others.length ? `<span class="desc">Also waiting: ${others.map((n) => `<a href="${topicHref(n)}">${esc(n)}</a>`).join(', ')}</span>` : '';
+// ---------- inbox: what needs your answer, across every topic ----------
+function inboxRow(w, picked) {
+  const topic = findTopic(w.topic);
+  const task = w.task && taskOf(topic, w.task);
+  const who = w.kind === 'decision' ? `${w.topic} · attempt ${w.attempt}` : w.task ? `${w.topic} · ${w.task}` : w.topic;
+  const what = w.kind === 'permission' ? (task ? taskName(task) : w.detail)
+    : w.kind === 'decision' ? `${w.detail || ''}${w.check_failed ? ', report check failed' : ''}`
+      : w.kind === 'blocked' ? (task ? taskName(task) : w.detail)
+        : w.kind === 'ship' ? 'approved, not shipped yet' : w.kind === 'stalled' ? w.title : w.detail;
+  const key = waitKey(w);
+  return `<button type="button" class="it${picked ? ' on' : ''}" data-act="pick" data-key="${esc(key)}" data-k="it-${esc(key)}"${picked ? ' aria-current="true"' : ''}>
+    ${dot('waiting')}<b>${esc(who)}</b><span class="d">${since(w.since)}</span>
+    <span class="x wrap"><span class="kd">${KINDS[w.kind] || esc(w.kind)}</span>${what ? ` · ${esc(what)}` : ''}</span></button>`;
+}
+const jumpBtn = (id, name, k, primary) => (id && rexOn()
+  ? `<button type="button" class="btn${primary ? ' primary' : ''}" data-act="focus" data-id="${esc(id)}" data-name="${esc(name || '')}" data-k="${k}">Jump to pane</button>` : '');
+const cmdLine = (cmd, k) => (cmd ? `<div class="copyline"><code>${esc(cmd)}</code><button type="button" class="btn" data-act="copy-cmd" data-cmd="${esc(cmd)}" data-k="${k}">Copy</button></div>` : '');
+const kvRows = (rows, cls = '') => {
+  const shown = rows.filter(([, v]) => v);
+  return shown.length ? `<dl class="kv${cls}">${shown.map(([k, v]) => `<dt>${k}</dt><dd class="wrap">${v}</dd>`).join('')}</dl>` : '';
+};
+function screenBlock(lines, ask) {
+  if (!lines || !lines.length) return '';
+  return `<pre class="term" aria-label="What the pane shows">${lines.map((l) => (ask && l.trim() === ask.trim() ? `<u>${esc(l)}</u>` : esc(l))).join('\n')}</pre>`;
+}
+function inboxDetail(w) {
+  const topic = findTopic(w.topic) || { tasks: [], panes: [], attempts: [] };
+  const head = (title, sub) => `<span class="kd">${KINDS[w.kind] || esc(w.kind)}</span><h2 class="dt-h">${esc(title)}</h2>${sub ? `<div class="d wrap">${sub}</div>` : ''}`;
+  const open = `<a class="btn" href="${topicHref(w.topic)}" data-k="d-open">Open topic</a>`;
+  if (w.kind === 'permission') {
+    const t = w.task && taskOf(topic, w.task);
+    const pane = (topic.panes || []).find((p) => p.id === w.pane_id) || {};
+    const held = t ? (topic.tasks || []).filter((k) => (k.deps || []).includes(t.id) && k.status !== 'done') : [];
+    const others = (topic.tasks || []).filter((k) => taskState(k) === 'working');
+    const sub = [esc(w.topic), t ? esc(taskName(t)) : null, t ? esc([t.agent, [t.model, t.effort].filter(Boolean).join('/')].filter(Boolean).join(', ')) : null].filter(Boolean).join(' · ');
+    return `${head(w.title, sub)}
+      ${screenBlock(w.tail || pane.tail, w.detail) || (w.detail ? `<pre class="term">${esc(w.detail)}</pre>` : '')}
+      <div class="row">${jumpBtn(w.pane_id, pane.name, 'd-jump', true)}${open}<span class="d">You answer in the pane, not here.</span></div>
+      ${kvRows([['Serves', t && (t.requirements || []).map((r) => `${esc(r.id)}${r.title ? ` ${esc(r.title)}` : ''}`).join(', ')],
+    ['Holding up', held.map((k) => `${esc(k.id)} ${esc(taskName(k))}`).join(', ')],
+    ['Meanwhile', others.length ? `${others.map((k) => esc(k.id)).join(', ')} ${others.length === 1 ? 'keeps' : 'keep'} working` : '']])}`;
+  }
+  if (w.kind === 'decision') {
+    const a = (topic.attempts || []).find((x) => x.n === w.attempt) || {};
+    const prev = (topic.attempts || []).find((x) => x.n === w.attempt - 1);
+    const risks = a.risks || {};
+    const item = (mark, title, sub) => `<li><span class="${mark === '✓' ? 'ok' : mark === '✕' ? 'bad' : 'wa'}" aria-hidden="true">${mark}</span><span><b>${title}</b>${sub ? `<br><span class="d wrap">${sub}</span>` : ''}</span></li>`;
+    const items = [];
+    if (a.ac_total != null) items.push(item(a.ac_fail ? '✕' : '✓', `${a.ac_pass} of ${a.ac_total} criteria pass${a.ac_fail ? `, ${a.ac_fail} fail` : ''}`, prev && prev.ac_total != null ? `${prev.ac_pass} of ${prev.ac_total} in attempt ${prev.n}` : ''));
+    if (w.check_failed) items.push(item('✕', 'The report no longer matches the verifier or the code', `${plural(w.check_failed, 'difference')}. Have the orchestrator verify again before you approve.`));
+    if (a.ac_unverified) items.push(item('!', `${plural(a.ac_unverified, 'criterion', 'criteria')} could not be verified`, md((a.not_verified || [])[0] || '')));
+    const risky = (risks.high || 0) + (risks.medium || 0);
+    if (risky) items.push(item(risks.high ? '✕' : '!', `${[risks.high ? `${risks.high} high` : null, risks.medium ? `${risks.medium} medium` : null].filter(Boolean).join(', ')} ${risky === 1 ? 'risk' : 'risks'}`, 'Listed in the review, under Risks.'));
+    if (a.human_checks) items.push(item('!', `${plural(a.human_checks, 'check')} only you can do`, 'Listed in the review, under Checks.'));
+    return `${head(w.check_failed ? `Attempt ${w.attempt} is ready to read, not to approve` : `Attempt ${w.attempt} is ready for your decision`, [esc(w.topic), w.change ? esc(w.change) : null].filter(Boolean).join(' · '))}
+      <ul class="ck">${items.join('')}</ul>
+      <div class="row"><a class="btn primary" href="${reportHref(w.topic, w.attempt)}" data-k="d-review">Review changes</a>
+        <button type="button" class="btn" data-act="approve" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="d-ap">Approve</button>
+        <button type="button" class="btn" data-act="feedback" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="d-fb">Give feedback</button></div>
+      <p class="d">Approve and feedback are copied for you to send in the orchestrator session.</p>`;
+  }
+  const t = w.task && taskOf(topic, w.task);
+  const title = w.kind === 'spec' ? 'The spec interview is waiting for your answers'
+    : w.kind === 'ship' ? 'Approved, not shipped yet' : w.kind === 'blocked' ? `${w.task} is blocked${t ? `: ${taskName(t)}` : ''}`
+      : String(w.title || '').replace(new RegExp(`^${w.topic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:\\s*`), '');
+  return `${head(title.charAt(0).toUpperCase() + title.slice(1), esc(w.topic))}
+    ${w.detail ? `<p class="wrap">${esc(w.detail)}</p>` : ''}
+    ${w.action ? `<p class="d wrap">${esc(w.action)}</p>` : ''}
+    ${cmdLine(w.command, 'd-cmd')}
+    <div class="row">${jumpBtn(w.pane_id, null, 'd-jump', true)}
+      ${w.kind === 'spec' ? `<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="d-spec">Go to the spec session</button>` : ''}${open}</div>
+    ${kvRows([['Work file', w.work ? `<span class="mono">${esc(w.work)}</span>` : '']])}`;
+}
+function workingSummary() {
+  const busy = (S.topics || []).map((t) => [t, (t.tasks || []).filter((k) => taskState(k) === 'working').length]).filter(([, n]) => n);
+  const agents = busy.reduce((s, [, n]) => s + n, 0);
+  if (!agents) return '';
+  return `${plural(agents, 'agent is', 'agents are')} working in ${busy.map(([t]) => `<a href="${topicHref(t.name)}">${esc(t.name)}</a>`).join(', ')}.`;
+}
+const canNotify = () => 'Notification' in window;
+const notifyOn = () => canNotify() && Notification.permission === 'granted' && store.get('factory.notify') === '1';
+function inboxView() {
+  const items = S.waiting || [];
+  const picked = items.find((w) => waitKey(w) === ui.pick) || items[0] || null;
+  const bell = canNotify() ? `<button type="button" class="btn sp" data-act="notify" data-k="notify" aria-pressed="${notifyOn()}">${notifyOn() ? 'Notifying you when something waits' : 'Notify me when something waits'}</button>` : '';
+  const head = `<header class="hd"><h1>Inbox</h1><span class="d">${items.length ? `${plural(items.length, 'thing needs', 'things need')} your answer` : 'Nothing needs your answer'}</span>${bell}</header>`;
+  const rest = workingSummary();
   if (!items.length) {
-    return `<section class="calm" aria-label="Waiting on you"><span class="dot" style="background:var(--green)"></span><span>Nothing here is waiting on you</span>${elsewhere}</section>`;
+    const none = !(S.topics || []).length;
+    return `<main class="main" id="main">${head}<div class="sc" data-s="inbox"><div class="empty">
+      <h2>${none ? 'No topics yet' : 'Nothing is waiting on you'}</h2>
+      <p class="d">${none ? 'Start one in a Claude session with <span class="mono">/the-factory:spec &lt;topic&gt;</span>. It shows up here as soon as its STATE.md exists.' : (rest || 'No agent is working either.')}</p></div></div></main>`;
   }
-  const rows = items.map((w, i) => {
-    const btn = [];
-    if (w.kind === 'decision') {
-      btn.push(`<a class="btn primary" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Open report</a>`,
-        `<button type="button" class="btn" data-act="approve" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-ap">Approve</button>`,
-        `<button type="button" class="btn" data-act="feedback" data-topic="${esc(w.topic)}" data-n="${esc(w.attempt)}" data-k="w${i}-fb">Give feedback</button>`);
-    }
-    if (w.pane_id && rexOn()) btn.push(`<button type="button" class="btn primary" data-act="focus" data-id="${esc(w.pane_id)}" data-name="${esc(w.title)}" data-k="w${i}-jump">Jump to pane</button>`);
-    if (w.kind === 'spec') btn.push(`<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="w${i}-spec">Go to the spec session</button>`);
-    const since = w.kind === 'stalled' && w.since ? ` for <span data-started="${esc(w.since)}">${elapsed(w.since)}</span>` : '';
-    const title = String(w.title || w.kind).replace(new RegExp(`^${topic.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:\\s*`), '');
-    return `<div class="need-row"><div class="need-text">
-        <div class="need-title">${esc(/^[a-z]+\s/.test(title) ? title.charAt(0).toUpperCase() + title.slice(1) : title)}${since}</div>
-        ${w.detail ? `<div class="wrap${w.pane_id ? ' mono' : ''}">${esc(w.detail)}</div>` : ''}
-        ${w.check_failed ? `<div class="field-err">The report check failed (${esc(w.check_failed)}). Open the report before you decide.</div>` : ''}
-        ${w.action ? `<div class="need-do wrap">${esc(w.action)}</div>` : ''}
-        ${w.command ? `<div class="copyline cmd"><code>${esc(w.command)}</code><button type="button" class="btn small" data-act="copy-cmd" data-cmd="${esc(w.command)}" data-k="w${i}-cmd">Copy</button></div>` : ''}
-      </div>${btn.length ? `<div class="actions">${btn.join('')}</div>` : ''}</div>`;
-  }).join('');
-  return `<section class="card need" aria-labelledby="need-h">
-    <div class="need-h"><h2 id="need-h"><span class="dot" style="background:var(--peach)"></span>Waiting on you${items.length > 1 ? ` · ${items.length}` : ''}</h2>${elsewhere}</div>${rows}</section>`;
+  return `<main class="main" id="main">${head}<div class="ib">
+    <div class="l" data-s="inbox-list"><div class="gh">Waiting on you <span>${items.length}</span></div>
+      ${items.map((w) => inboxRow(w, w === picked)).join('')}
+      <div class="rest">Nothing else needs you.${rest ? ` ${rest}` : ''}</div></div>
+    <section class="dt" data-s="inbox-detail" aria-label="The chosen item">${inboxDetail(picked)}</section></div></main>`;
 }
 
-// 2. What does this topic make?
-function goalCard(topic) {
-  const out = topic.non_goals || [];
-  const k = `${topic.name}/nongoals`;
-  return `<section class="card pad goal" aria-labelledby="goal-h"><h2 id="goal-h">What this makes</h2>
-    ${topic.goal ? `<p class="lead wrap">${md(topic.goal)}</p>` : '<p class="desc">The spec has no goal yet.</p>'}
-    ${out.length ? `<details class="fold" data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span>Not part of it · ${out.length}</span></summary>
-      <ul class="list">${out.map((x) => `<li class="wrap">${md(x)}</li>`).join('')}</ul></details>` : ''}</section>`;
+// ---------- topic: its tasks, each in one state ----------
+function taskRow(topic, t, state) {
+  const k = `${topic.name}/${t.id}`;
+  const isOpen = ui.openTasks.has(k);
+  const p = t.pane || {};
+  const time = state === 'done' ? (t.usage ? dur(t.usage.seconds) : '') : state === 'next' ? '' : since(t.started_at);
+  const cost = state === 'done' && t.usage ? costOf(t.usage) : '';
+  const waits = (t.deps || []).map((d) => taskOf(topic, d)).filter((d) => d && d.status !== 'done');
+  const live = state === 'waiting' ? (t.status === 'blocked' ? 'Blocked' : p.prompt || p.activity)
+    : state === 'working' ? (p.state === 'quiet' ? 'No new output' : p.state === 'gone' ? '' : p.activity)
+      : state === 'next' ? (waits.length ? `Waits for ${waits.map((d) => d.id).join(', ')}` : 'Ready to start') : '';
+  const fix = t.is_fix ? `<span class="pill sev">fix${t.fix_for ? ` for ${esc(t.fix_for)}` : ''}</span> ` : '';
+  return `<button type="button" class="tk${state === 'waiting' ? ' hot' : ''}${isOpen ? ' op' : ''}" data-act="task" data-id="${esc(t.id)}" data-k="tk-${esc(t.id)}" aria-expanded="${isOpen}">
+      <span class="cv" aria-hidden="true"></span>${dot(state)}<span class="mono">${esc(t.id)}</span><b class="wrap">${fix}${esc(taskName(t))}</b>
+      <span class="d ag">${esc([t.agent, t.model].filter(Boolean).join(' · '))}</span><span class="d n">${time}</span><span class="d n co">${cost}</span>
+      ${live && !isOpen ? `<span class="lv${state === 'next' ? ' plain' : ''}">${state === 'next' ? '' : '› '}${esc(live)}</span>` : ''}</button>
+    ${isOpen ? taskDetail(topic, t, state) : ''}`;
 }
-
-// 3. Where is it in the whole flow?
-function whereCard(topic) {
-  const i = STAGES.indexOf(topic.stage);
-  const finished = topic.phase === 'shipped';
-  const steps = STAGES.map((s, j) => {
-    const cls = finished || (i >= 0 && j < i) ? 'past' : j === i ? 'now' : '';
-    return `<li class="${cls}"${j === i && !finished ? ' aria-current="step"' : ''}><span class="fl-dot"></span><span class="fl-name">${s}</span></li>`;
-  }).join('');
-  const p = topic.progress || {};
-  const left = [p.running ? `${p.running} running` : null, p.blocked ? `${p.blocked} blocked` : null, p.todo ? `${p.todo} to go` : null].filter(Boolean).join(' · ');
-  const v = topic.verify && topic.verify.total ? topic.verify : null;
-  const judged = v ? v.total - v.not_reached : 0;
-  const facts = [topic.attempt != null ? `attempt ${topic.attempt}${topic.max_attempts ? ` of ${topic.max_attempts}` : ''}` : null,
-    topic.fix_round ? `fix round ${topic.fix_round}${topic.max_fix_rounds ? ` of ${topic.max_fix_rounds}` : ''}` : null].filter(Boolean).join(' · ');
-  return `<section class="card pad where" aria-labelledby="where-h"><h2 id="where-h">Where it is <span class="desc h-note">${esc(STAGE_NOTE[topic.phase] || topic.phase || 'unknown phase')}</span></h2>
-    <ol class="flow" aria-label="Steps">${steps}</ol>
-    ${p.total ? `<div class="count"><strong>${p.done} of ${p.total}</strong> tasks done${left ? ` <span class="desc">· ${esc(left)}</span>` : ''}</div>${taskBar(p, 'big')}`
-      : '<div class="desc">No tasks yet. The planner writes them in the plan step.</div>'}
-    ${v ? `<div class="count"><strong>${judged} of ${v.total}</strong> criteria judged <span class="desc">· ${v.pass} pass${v.fail ? ` · ${v.fail} fail` : ''}${v.unverified ? ` · ${v.unverified} not verified` : ''}</span></div>
-      <progress class="bar" max="${esc(v.total)}" value="${esc(judged)}" aria-label="Criteria judged">${judged} of ${v.total}</progress>` : ''}
-    ${facts ? `<div class="desc">${esc(facts)}</div>` : ''}</section>`;
+function taskDetail(topic, t, state) {
+  const p = t.pane || {};
+  const reqs = (t.requirements || []).map((r) => `<div><span class="mono">${esc(r.id)}</span>${r.title ? ` ${esc(r.title)}` : ''}${r.acs.length ? `<ul>${r.acs.map((a) => `<li class="wrap"><span class="mono d">${esc(a.id)}</span>${a.text ? ` ${esc(a.text)}` : ''}</li>`).join('')}</ul>` : ''}</div>`).join('');
+  const deps = (t.deps || []).map((d) => { const x = taskOf(topic, d); return `${esc(d)}${x && x.status !== 'done' ? ` (${esc(x.status)})` : ''}`; }).join(', ');
+  const res = t.result;
+  const result = res && (res.status || res.per_ac.length || res.root_cause || res.not_done)
+    ? `${res.status ? `<div>Work file says <b>${esc(res.status)}</b></div>` : ''}${res.root_cause ? `<div class="pre">Root cause: ${esc(res.root_cause)}</div>` : ''}
+       ${res.per_ac.length ? `<ul>${res.per_ac.map((l) => `<li class="wrap">${esc(l)}</li>`).join('')}</ul>` : ''}${res.not_done ? `<div class="pre">Not done: ${esc(res.not_done)}</div>` : ''}` : '';
+  const paneNow = state === 'working' || state === 'waiting'
+    ? (p.state === 'gone' ? 'The pane is closed, so there is no live output.'
+      : p.state === 'unknown' || !t.pane ? '' : `${p.state === 'quiet' ? `<div class="d">No new output for ${since(p.quiet_since)}.</div>` : ''}${screenBlock(p.tail, p.prompt)}`) : '';
+  const buttons = [
+    t.pane && p.state !== 'gone' ? jumpBtn(p.id, p.name, `tx-jump-${esc(t.id)}`, state === 'waiting') : '',
+    t.status === 'done' ? `<a class="btn primary" href="${liveHref(topic.name, t.id)}" data-k="tx-ch-${esc(t.id)}">View changes</a>` : '',
+  ].join('');
+  return `<div class="tx">${kvRows([
+    ['Brief', t.brief ? `<div class="pre brief">${esc(t.brief)}</div>` : t.summary ? esc(t.summary) : ''],
+    ['Serves', reqs], ['Owns', t.owns ? `<span class="mono">${esc(t.owns)}</span>` : ''], ['After', deps],
+    ['Repository', esc(t.repo || '')],
+    ['Agent', esc([t.agent, [t.model, t.effort].filter(Boolean).join('/')].filter(Boolean).join(' · '))],
+    ['Pane now', paneNow], ['Result', result],
+    ['Time and cost', t.usage ? `${dur(t.usage.seconds)} · ${costOf(t.usage)} · ${plural(t.usage.runs, 'run')}` : ''],
+  ])}${buttons ? `<div class="row">${buttons}</div>` : ''}</div>`;
 }
-
-// What a task serves: the requirements it covers, by title when the spec has one.
-function servesLine(t) {
-  const reqs = (t.requirements || []).map((r) => `<span class="req"><span class="mono">${esc(r.id)}</span>${r.title ? ` ${esc(r.title)}` : ''}</span>`);
-  return reqs.length ? reqs.join('') : (t.reqs ? `<span class="req mono">${esc(t.reqs)}</span>` : '');
+// A waiting item that belongs to no task (a decision, the spec interview, shipping, a stalled run) is a row too.
+function waitRow(w, i) {
+  const btn = [];
+  if (w.kind === 'decision') btn.push(`<a class="btn primary" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Review changes</a>`);
+  if (w.kind === 'spec') btn.push(`<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="w${i}-spec">Go to the spec session</button>`);
+  btn.push(jumpBtn(w.pane_id, null, `w${i}-jump`, true));
+  const title = w.kind === 'decision' ? `Attempt ${w.attempt} report is ready` : w.kind === 'spec' ? 'Spec interview' : w.kind === 'ship' ? 'Approved, not shipped yet' : 'No recorded progress';
+  return `<div class="wr hot">${dot('waiting')}<div><b>${title}</b> <span class="d">${since(w.since)}</span>
+      <div class="wrap">${esc(w.detail || '')}${w.check_failed ? ' <span class="bad">Report check failed.</span>' : ''}</div>
+      ${w.action ? `<div class="d wrap">${esc(w.action)}</div>` : ''}${cmdLine(w.command, `w${i}-cmd`)}</div>
+    <div class="row">${btn.join('')}</div></div>`;
 }
-const taskMeta = (t) => [t.id, t.agent, t.model || t.effort ? `${t.model || '–'}/${t.effort || '–'}` : null].filter(Boolean).map(esc).join(' · ');
-function paneLink(t) {
-  if (!t.pane) return '';
-  const name = esc(t.pane.name || shortId(t.pane.id));
-  if (!rexOn() || t.pane.state === 'gone') return ` · ${name}${t.pane.state === 'gone' ? ' (pane gone)' : ''}`;
-  return ` · <button type="button" class="linkbtn inline" data-act="focus" data-id="${esc(t.pane.id)}" data-name="${esc(t.pane.name)}" data-k="now-${esc(t.id)}" aria-label="Jump to pane ${name}">pane ${name}</button>`;
-}
-const fixTag = (t) => (t.is_fix ? `<span class="pill sev">fix${t.fix_for ? ` for ${esc(t.fix_for)}` : ''}</span> ` : '');
-
-// 4. What is being done right now, in words?
-function nowCard(topic) {
-  const running = (topic.tasks || []).filter((t) => t.status === 'running');
-  const rows = running.map((t) => {
-    const state = t.pane && t.pane.state === 'permission' ? '<span class="pill peach">waiting on you</span>'
-      : t.pane && t.pane.state === 'quiet' ? '<span class="pill peach">no new output</span>' : '';
-    return `<li class="work"><span class="dot run" aria-hidden="true"></span><div class="work-text">
-      <div class="work-title wrap">${fixTag(t)}${esc(taskName(t))} ${state}</div>
-      ${t.title && t.summary && t.summary !== t.title ? `<div class="wrap">${esc(t.summary)}</div>` : ''}
-      ${servesLine(t) ? `<div class="serves">${servesLine(t)}</div>` : ''}
-      <div class="desc meta-line">${taskMeta(t)}${t.started_at ? ` · running for <span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : ''}${paneLink(t)}</div></div></li>`;
+// When each agent ran and when the topic waited on you, on one time axis.
+function lanesCard(topic) {
+  const L = topic.lanes;
+  if (!L || !L.runs.length) return '';
+  const ids = new Set((topic.tasks || []).map((t) => t.id));
+  const end = (v) => (v ? Date.parse(v) : nowMs());
+  const all = [...L.runs.map((r) => [Date.parse(r.start), end(r.end)]), ...L.waits.map((w) => [Date.parse(w.start), end(w.end)])];
+  const min = Math.min(...all.map((a) => a[0]));
+  const max = Math.max(...all.map((a) => a[1]));
+  const span = Math.max(1, max - min);
+  const bar = (a, b, cls) => `<i class="${cls}" style="left:${((a - min) / span) * 100}%;width:${Math.max(0.4, ((b - a) / span) * 100)}%"></i>`;
+  const rows = new Map();
+  L.runs.forEach((r) => {
+    const isTask = ids.has(r.task);
+    const name = isTask ? r.task : r.role;
+    const cls = isTask ? 'tb' : r.role === 'verifier' || r.role === 'risk-reviewer' ? 'vf' : 'o';
+    if (!rows.has(name)) rows.set(name, { task: isTask, html: '' });
+    rows.get(name).html += bar(Date.parse(r.start), end(r.end), cls);
   });
-  if (!rows.length) {
-    // No task is running: say what the phase itself is doing, when it is doing something.
-    if (!['spec', 'plan', 'simplify', 'verify', 'report'].includes(topic.phase)) return '';
-    const helpers = (topic.panes || []).filter((p) => p.state !== 'gone').map((p) => esc(p.name || shortId(p.id))).join(', ');
-    rows.push(`<li class="work"><span class="dot run" aria-hidden="true"></span><div class="work-text">
-      <div class="work-title">${esc(STAGE_NOTE[topic.phase])}</div>${helpers ? `<div class="desc meta-line">${helpers}</div>` : ''}</div></li>`);
-  }
-  return `<section class="card pad" aria-labelledby="now-h"><h2 id="now-h">Happening now${running.length > 1 ? ` <span class="desc h-note">${running.length} tasks side by side</span>` : ''}</h2>
-    <ul class="works">${rows.join('')}</ul></section>`;
+  const order = [...rows].sort((a, b) => a[1].task - b[1].task);
+  const waited = L.waits.reduce((s, w) => s + (end(w.end) - Date.parse(w.start)), 0) / 1000;
+  const lane = (name, html) => `<div class="r"><span class="wrap">${esc(name)}</span><div class="trk">${html}</div></div>`;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span>${hhmm(new Date(min + span * f).toISOString())}</span>`).join('');
+  return `<div class="gh">Where the time went <span>${dur(span / 1000)} from the first run to the last${waited ? `, ${dur(waited)} of it waiting on you` : ''}</span></div>
+    <div class="lanes"><div class="ax" aria-hidden="true">${ticks}</div>${order.map(([name, r]) => lane(name, r.html)).join('')}
+      ${L.waits.length ? lane('you', L.waits.map((w) => bar(Date.parse(w.start), end(w.end), 'y')).join('')) : ''}
+      <div class="d key"><span><i class="o"></i>other agents</span><span><i class="tb"></i>tasks</span><span><i class="vf"></i>verifier</span>${L.waits.length ? '<span><i class="y"></i>waiting on your decision</span>' : ''}</div></div>`;
 }
 
-// 5. What is left, in which order? Tasks of one step wait for nothing in that step.
-function planCard(topic) {
-  const tasks = (topic.tasks || []).filter((t) => t.status !== 'retired');
-  if (!tasks.length) return '';
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  const levels = [...new Set(tasks.map((t) => t.level || 0))].sort((a, b) => a - b);
-  const mark = { done: 'g', running: 'b', blocked: 'r' };
-  const line = (t) => {
-    const waits = (t.deps || []).map((d) => byId.get(d)).filter((d) => d && d.status !== 'done');
-    const note = t.status === 'done' ? (t.usage ? `${dur(t.usage.seconds)} · ${costOf(t.usage)}` : '') : t.status === 'running' ? 'running' : t.status === 'blocked' ? 'blocked'
-      : waits.length ? `waits for ${waits.map((d) => `${esc(d.id)}${d.status === 'running' ? ' (running)' : ''}`).join(', ')}` : 'ready to start';
-    return `<li class="pl-task ${t.status === 'done' ? 'is-done' : ''}"><span class="dot ${mark[t.status] || ''}" aria-hidden="true"></span>
-      <span class="pl-name wrap">${fixTag(t)}${esc(taskName(t))}</span>
-      <span class="desc pl-meta"><span class="mono">${esc(t.id)}</span>${note ? ` · ${note}` : ''}</span></li>`;
-  };
-  const open = [], closed = [];
-  levels.forEach((lv, n) => {
-    const group = tasks.filter((t) => (t.level || 0) === lv);
-    const rest = group.filter((t) => t.status !== 'done');
-    const html = `<li class="step${rest.length ? '' : ' is-done'}"><div class="step-h"><span class="step-n">Step ${n + 1}</span>
-        <span class="desc">${group.length > 1 ? `${group.length} tasks side by side` : 'one task'}${rest.length && rest.length < group.length ? ` · ${group.length - rest.length} done` : ''}</span></div>
-      <ul class="pl-tasks">${group.map(line).join('')}</ul></li>`;
-    (rest.length ? open : closed).push(html);
-  });
-  const p = topic.progress || {};
-  const k = `${topic.name}/plan-done`;
-  const doneFold = closed.length ? `<details class="fold" data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}>
-      <summary>${ICON.chev}<span>${open.length ? `Finished steps · ${closed.length}` : `All ${p.total} tasks are done · ${closed.length} step${closed.length === 1 ? '' : 's'}`}</span></summary>
-      <ol class="steps">${closed.join('')}</ol></details>` : '';
-  return `<section class="card pad" aria-labelledby="plan-h"><h2 id="plan-h">${open.length ? 'What is left' : 'The plan'} <span class="desc h-note">${open.length ? `${p.total - p.done} of ${p.total} tasks · ${open.length} step${open.length === 1 ? '' : 's'} to go` : `${levels.length} step${levels.length === 1 ? '' : 's'}`}</span></h2>
-    ${open.length ? `<ol class="steps">${open.join('')}</ol>` : ''}${doneFold}</section>`;
-}
-
-// 8. What did it take? Time and the estimated price of every agent run, from usage.jsonl.
-function usageCard(topic) {
-  const u = topic.usage;
-  if (!u || !u.total || !u.total.runs) return '';
-  const t = u.total;
-  const stat = (n, label) => `<div class="stat"><span class="stat-n">${n}</span><span class="stat-l">${label}</span></div>`;
-  const roles = Object.entries(u.roles || {}).sort((a, b) => (b[1].cost_usd || 0) - (a[1].cost_usd || 0) || b[1].seconds - a[1].seconds);
-  const rows = roles.map(([r, b]) => `<tr><th scope="row">${esc(r)}</th><td>${b.runs}</td><td>${dur(b.seconds)}</td><td>${tok(tokSum(b.tokens))}</td>
-    <td>${costOf(b)}</td><td class="grow"><span class="ubar" style="width:${pct(b.cost_usd || 0, t.cost_usd || 0)}%" title="${pct(b.cost_usd || 0, t.cost_usd || 0)}% of the cost"></span></td></tr>`).join('');
-  const models = Object.entries(u.models || {}).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${esc(m.replace(/^claude-/, ''))} ${n}`).join(' · ');
-  const exact = (u.sources || []).includes('claude-code');
-  const running = (u.running || []).map((r) => `${esc(r.task)} ${esc(r.role)}`).join(', ');
-  const k = `${topic.name}/usage-roles`;
-  return `<section class="card pad" aria-labelledby="use-h"><h2 id="use-h">Time and cost <span class="desc h-note">${t.runs} recorded run${t.runs === 1 ? '' : 's'}</span></h2>
-    <div class="stats">${stat(costOf(t), 'estimated cost')}${stat(dur(t.seconds), 'agent time')}${u.wall ? stat(dur(u.wall.seconds), 'first run to last') : ''}${stat(tok(tokSum(t.tokens)), 'tokens')}</div>
-    <details class="fold" data-k="${esc(k)}"${openDetails.get(k) === false ? '' : ' open'}><summary>${ICON.chev}<span>By role · ${roles.length}</span></summary>
-      <div class="tbl-wrap" tabindex="0" role="region" aria-label="Cost by role"><table class="t fit">
-      <thead><tr><th scope="col">Role</th><th scope="col">Runs</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th><th scope="col" class="grow"><span>Share</span></th></tr></thead>
-      <tbody>${rows}</tbody></table></div></details>
-    ${models ? `<div class="desc">Replies by model: ${models}</div>` : ''}
-    ${running ? `<div class="desc">Still running, not counted yet: ${running}</div>` : ''}
-    <div class="desc">Cost is ${exact ? 'Claude Code\'s own total for a finished pane session, else ' : ''}an estimate from list prices checked ${dash(u.prices_checked)}${(u.fetched_prices || []).length ? ` (${esc(u.fetched_prices.join(', '))} looked up on the pricing page)` : ''}, not a bill. Agent time adds up runs that ran side by side, so it can be longer than the time from the first run to the last.${t.unpriced_replies ? ` ${t.unpriced_replies} replies used a model with no known price and add no cost.` : ''}</div></section>`;
-}
-
-function decisionPill(a) {
-  const d = a.decision;
-  const color = d === 'approved' ? 'green' : d === 'rejected' ? 'red' : 'peach';
-  return `<span class="pill ${color}"><span class="dot s" style="background:var(--${color})"></span>${esc(d || 'no decision')}</span>`;
-}
-
-// 7. How did it turn out? The newest report in numbers, and where to start reading.
-function resultCard(topic) {
-  const atts = topic.attempts || [];
-  if (!atts.length) return '';
-  const a = atts[0];
-  const r = a.risks || {};
-  const stat = (n, label, color) => `<div class="stat${n && color ? ` ${color}` : ''}"><span class="stat-n">${n ?? '–'}</span><span class="stat-l">${label}</span></div>`;
-  const risks = [['high', 'red'], ['medium', 'peach'], ['low', ''], ['other', '']].filter(([s]) => r[s])
-    .map(([s, c]) => `<span class="pill ${c} sev">${r[s]} ${s === 'other' ? 'unrated' : s}</span>`).join(' ');
-  const look = (a.look_first || []).map((x) => `<li class="wrap"><span class="mono">${dash(x.location)}</span>${x.why ? `<br><span class="desc">${md(x.why)}</span>` : ''}</li>`).join('');
-  const older = atts.slice(1).map((x) => `<a class="chip" href="${reportHref(topic.name, x.n)}" data-k="old-${x.n}"><span class="dot s" style="background:var(--${x.decision === 'approved' ? 'green' : x.decision === 'rejected' ? 'red' : 'peach'})"></span>#${esc(x.n)} ${esc(x.decision || 'pending')}${x.ac_total != null ? ` · ${esc(x.ac_pass ?? '–')}/${esc(x.ac_total)}` : ''}</a>`).join('');
-  const stale = topic.attempt != null && a.n !== topic.attempt;
-  return `<section class="card pad" aria-labelledby="res-h"><h2 id="res-h">Result of attempt ${esc(a.n)} ${decisionPill(a)}${stale ? `<span class="desc h-note">attempt ${esc(topic.attempt)} is still being built</span>` : ''}</h2>
-    <div class="stats">${stat(a.ac_pass, 'pass', 'green')}${stat(a.ac_fail, 'fail', 'red')}${stat(a.ac_unverified, 'not verified', 'peach')}<div class="stat of"><span class="stat-l">of ${a.ac_total ?? '–'} criteria</span>${risks ? `<span class="risk-line"><span class="stat-l">Risks</span> ${risks}</span>` : '<span class="stat-l">No risks reported</span>'}</div></div>
-    ${a.summary ? `<p class="wrap">${md(a.summary)}</p>` : ''}
-    ${(a.not_verified || []).length ? `<div><h3>Not verified</h3><ul class="list">${a.not_verified.map((x) => `<li class="wrap">${md(x)}</li>`).join('')}</ul></div>` : ''}
-    ${a.feedback ? `<div><div class="desc">Your feedback</div><div class="quote">${esc(a.feedback)}</div></div>` : ''}
-    ${look ? `<div><h3>Look here first</h3><ol class="list look">${look}</ol></div>` : ''}
-    <div class="actions"><a class="btn${a.decision === 'pending' || !a.decision ? ' primary' : ''}" href="${reportHref(topic.name, a.n)}" data-k="res-open">Open the full report</a>${older}</div></section>`;
-}
-
-// 6. What happened so far, as events and not as log lines.
-const KIND = { you: ['You', 'mauve'], fix: ['Fix', 'peach'], issue: ['Problem', 'red'], result: ['Result', 'green'], report: ['Report', 'green'], note: ['', ''], progress: ['', ''] };
+// What happened so far, as events and not as log lines.
+const KIND = { you: ['You', 'you'], fix: ['Fix', 'wa'], issue: ['Problem', 'bad'], result: ['Result', 'ok'], report: ['Report', 'ok'], note: ['', ''], progress: ['', ''] };
 function eventText(e) {
   if (e.kind !== 'progress') return md(e.text);
   const list = (xs) => (xs.length > 6 ? `${xs.slice(0, 6).map(esc).join(', ')} and ${xs.length - 6} more` : xs.map(esc).join(', '));
@@ -376,207 +460,226 @@ function eventText(e) {
   const s = parts.join(' · ');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
-function timelineCard(topic) {
+function activityTab(topic) {
   const evs = topic.timeline || [];
   let day = null;
   const item = (e) => {
     const d = new Date(e.time);
     const dayKey = isNaN(d) ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    const head = dayKey && dayKey !== day ? `<li class="tl-day">${esc(dayKey)}</li>` : '';
+    const head = dayKey && dayKey !== day ? `<li class="ev-day">${esc(dayKey)}</li>` : '';
     day = dayKey || day;
-    const [label, color] = KIND[e.kind] || KIND.note;
-    return `${head}<li class="tl tl-${e.kind}"><span class="tl-time">${hhmm(e.time)}</span><span class="dot${color ? '' : ' s'}" style="background:var(--${color || 's1'})" aria-hidden="true"></span>
-      <div class="tl-text wrap">${label ? `<span class="tl-kind ${color}">${label}</span> ` : ''}${eventText(e)}</div></li>`;
+    const [label, cls] = KIND[e.kind] || KIND.note;
+    return `${head}<li class="ev"><time>${hhmm(e.time)}</time><span class="wrap">${label ? `<span class="${cls}">${label}</span> ` : ''}${eventText(e)}</span></li>`;
   };
-  const first = evs.slice(0, 14).map(item).join('');
-  const rest = evs.slice(14).map(item).join('');
-  const k = `${topic.name}/timeline-more`;
-  return `<section class="card pad" aria-labelledby="tl-h"><h2 id="tl-h">What happened <span class="desc h-note">newest first</span></h2>
-    ${evs.length ? `<ol class="timeline">${first}</ol>${rest ? `<details class="fold" data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span>Earlier · ${evs.length - 14}</span></summary><ol class="timeline">${rest}</ol></details>` : ''}`
-      : '<p class="desc">Nothing is logged yet.</p>'}</section>`;
+  return evs.length ? `<ol class="evs">${evs.map(item).join('')}</ol>` : '<p class="d pad">Nothing is logged yet.</p>';
 }
-
-function taskStatus(t) {
-  if (t.pane && t.pane.state === 'permission') return '<span class="pill peach">waiting on you</span>';
-  if (t.pane && t.pane.state === 'quiet') return '<span class="pill peach">no new output</span>';
-  switch (t.status) {
-    case 'running': return '<span class="pill blue">running</span>';
-    case 'done': return `<span class="pill green">done${t.merged === 'yes' ? ' · merged' : ''}</span>`;
-    case 'blocked': return '<span class="pill red">blocked</span>';
-    case 'todo': return `<span class="pill">todo${t.after && t.after !== '-' ? ` · after ${esc(t.after)}` : ''}</span>`;
-    default: return `<span class="pill">${dash(t.status)}</span>`;
-  }
+function specTab(topic) {
+  const out = topic.non_goals || [];
+  const reqs = topic.requirements || [];
+  return `<div class="pad stack">
+    ${topic.goal ? `<p class="wrap">${md(topic.goal)}</p>` : '<p class="d">The spec has no goal yet.</p>'}
+    ${reqs.length ? `<div><h3>Requirements</h3><ul class="plain">${reqs.map((r) => `<li class="wrap"><span class="mono">${esc(r.id)}</span> ${esc(r.title || '')} <span class="d">· ${plural(r.acs, 'criterion', 'criteria')}</span></li>`).join('')}</ul></div>` : ''}
+    ${out.length ? `<div><h3>Not part of it</h3><ul class="list">${out.map((x) => `<li class="wrap">${md(x)}</li>`).join('')}</ul></div>` : ''}
+    <p class="d">Spec status: ${dash(topic.spec_status)}</p></div>`;
 }
-function workDir(topic, t) {
-  const r = (topic.repos || []).find((x) => x.repo === t.repo);
-  const repo = t.repo ? `${esc(t.repo)}/` : '–';
-  const started = t.status !== 'todo';
-  // A parallel task works in its own worktree, on the branch <topic branch>--<id>. Show the whole name.
-  if (t.parallel === 'yes' && started) return `${repo} · wt/${esc(t.id)}${r && r.branch ? ` · ${esc(r.branch)}--${esc(t.id)}` : ''}`;
-  return `${repo}${r && r.branch && started ? ` · ${esc(r.branch)}` : ''}`;
+const decisionWord = (a) => `<span class="${a.decision === 'approved' ? 'ok' : a.decision === 'rejected' ? 'bad' : 'wa'}">${esc(a.decision || 'pending')}</span>`;
+function reportsTab(topic) {
+  const atts = topic.attempts || [];
+  const building = topic.attempt != null && topic.phase !== 'shipped' && (!atts.length || atts[0].n !== topic.attempt);
+  const merged = (topic.tasks || []).some((t) => t.status === 'done');
+  const one = (a) => {
+    const r = a.risks || {};
+    const risks = ['high', 'medium', 'low'].filter((s) => r[s]).map((s) => `${r[s]} ${s}`).join(', ');
+    return `<li><a href="${reportHref(topic.name, a.n)}" data-k="rep-${a.n}"><b>Attempt ${esc(a.n)}</b></a> ${decisionWord(a)}
+      <div class="d">${a.ac_total != null ? `${a.ac_pass} of ${a.ac_total} criteria pass` : 'no criteria table'}${risks ? ` · risks: ${risks}` : ''}</div>
+      ${a.feedback ? `<div class="quote">${esc(a.feedback)}</div>` : ''}</li>`;
+  };
+  return `<div class="pad stack">
+    ${building ? `<div><b>Attempt ${esc(topic.attempt)}</b> <span class="d">is still being built.</span>${merged ? ` <a href="${liveHref(topic.name)}" data-k="rep-live">See the changes so far</a>` : ''}</div>` : ''}
+    ${atts.length ? `<ul class="plain stack">${atts.map(one).join('')}</ul>` : (building ? '' : '<p class="d">No report yet.</p>')}</div>`;
 }
-function paneCell(t) {
-  if (!t.pane) return `<td class="sub">${t.status === 'done' ? 'closed' : '–'}</td>`;
-  if (!rexOn() || t.pane.state === 'gone') return `<td class="sub mono">${esc(t.pane.name || shortId(t.pane.id))}${t.pane.state === 'gone' ? ' (gone)' : ''}</td>`;
-  return `<td class="pane-cell"><button type="button" class="linkbtn" data-act="focus" data-id="${esc(t.pane.id)}" data-name="${esc(t.pane.name)}" data-k="tp-${esc(t.id)}" aria-label="Jump to pane ${esc(t.pane.name)}">${esc(t.pane.name || shortId(t.pane.id))}</button></td>`;
-}
-// What a task is: one line under its row, and the brief, requirements, files and result when opened.
-function taskAbout(topic, t) {
-  const reqs = t.requirements || [];
-  const line = t.title || t.summary || (t.reqs ? `Covers ${t.reqs}` : '');
-  const parts = [];
-  if (t.brief) {
-    parts.push(`<div class="td-sec"><h4>Brief <span class="desc">${t.brief_source === 'planner' ? 'from the planner' : 'as given to the agent'}</span></h4>
-      <div class="td-pre">${esc(t.brief)}</div></div>`);
-  }
-  if (reqs.length) {
-    parts.push(`<div class="td-sec"><h4>Requirements</h4>${reqs.map((r) => `<div class="td-req">
-      <div><span class="mono">${esc(r.id)}</span>${r.title ? ` ${esc(r.title)}` : ''}</div>
-      ${r.acs.length ? `<ul>${r.acs.map((a) => `<li><span class="mono sub">${esc(a.id)}</span>${a.text ? ` ${esc(a.text)}` : ''}</li>`).join('')}</ul>` : ''}</div>`).join('')}</div>`);
-  }
-  const facts = [['Owns', t.owns], ['After', t.after], ['Repository', t.repo]].filter(([, v]) => v);
-  if (facts.length) {
-    parts.push(`<div class="td-sec"><h4>Scope</h4><dl class="td-facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd class="mono">${esc(v)}</dd>`).join('')}</dl></div>`);
-  }
-  const res = t.result;
-  if (res && (res.status || res.per_ac.length || res.root_cause || res.not_done)) {
-    parts.push(`<div class="td-sec"><h4>Result <span class="desc">${res.status ? `work file says ${esc(res.status)}` : 'work file has no STATUS yet'}</span></h4>
-      ${res.root_cause ? `<div class="td-pre">Root cause: ${esc(res.root_cause)}</div>` : ''}
-      ${res.per_ac.length ? `<ul class="td-lines">${res.per_ac.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
-      ${res.not_done ? `<div class="td-pre">Not done: ${esc(res.not_done)}</div>` : ''}</div>`);
-  }
-  if (!line && !parts.length) return '';
-  const k = `${topic.name}/task-${t.id}`;
-  const isOpen = openDetails.has(k) ? openDetails.get(k) : false;
-  return `<tr class="task-about"><td colspan="8"><details data-k="${esc(k)}"${isOpen ? ' open' : ''}>
-    <summary>${ICON.chev}<span class="task-line">${esc(line || 'Details')}</span></summary>
-    <div class="task-detail">${parts.join('') || '<p class="desc">Nothing more is written down for this task.</p>'}</div></details></td></tr>`;
-}
-function taskTable(topic) {
-  const tasks = topic.tasks || [];
-  if (!tasks.length) return '<p class="desc">No tasks yet. The planner writes the task table in the plan phase.</p>';
-  const rows = tasks.map((t) => { const about = taskAbout(topic, t); return `<tr${about ? ' class="has-about"' : ''}>
-    <th scope="row" class="mono">${esc(t.id)}</th>
-    <td>${dash(t.agent)}</td>
-    <td class="mono">${t.model || t.effort ? `${dash(t.model)} / ${dash(t.effort)}` : '–'}</td>
-    <td>${taskStatus(t)}</td>
-    <td class="mono sub grow">${workDir(topic, t)}</td>
-    <td>${t.status === 'running' && t.started_at ? `<span data-started="${esc(t.started_at)}">${elapsed(t.started_at)}</span>` : '–'}</td>
-    <td class="nowrap">${t.usage ? `${dur(t.usage.seconds)} · ${costOf(t.usage)}${t.usage.runs > 1 ? ` <span class="sub">· ${t.usage.runs} runs</span>` : ''}` : '–'}</td>
-    ${paneCell(t)}</tr>${about}`; }).join('');
-  return `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Tasks, scrolls sideways"><table class="t fit" style="min-width:780px">
-    <thead><tr><th scope="col">Task</th><th scope="col">Agent</th><th scope="col">Model / effort</th>
-    <th scope="col">Status</th><th scope="col" class="grow"><span>Working dir · branch</span></th><th scope="col">Elapsed</th><th scope="col">Time · cost</th><th scope="col">Pane</th></tr></thead>
-    <tbody>${rows}</tbody></table></div>`;
-}
-
-function panesList(topic) {
-  const panes = topic.panes || [];
-  const dotColor = { working: 'var(--blue)', permission: 'var(--peach)', quiet: 'var(--peach)', gone: 'var(--s1)', unknown: 'var(--s1)' };
+function detailsTab(topic) {
+  const repos = (topic.repos || []).map((r) => `<dt>${dash(r.repo)}</dt><dd class="mono wrap">${dash(r.branch)}${r.base ? ` · from ${esc(r.base)}` : ''}${r.approved_tree ? ` · approved tree ${esc(r.approved_tree)}` : ''}</dd>`).join('');
   const label = { working: 'working', permission: 'permission prompt', quiet: 'no new output', gone: 'gone', unknown: 'unknown' };
-  const items = panes.map((p, i) => `<div class="pane">
-    <div class="pane-top"><span class="dot" style="background:${dotColor[p.state] || 'var(--s1)'}"></span>
-      ${rexOn() && p.state !== 'gone' ? `<button type="button" class="linkbtn mono" data-act="focus" data-id="${esc(p.id)}" data-name="${esc(p.name)}" data-k="pane-${i}" aria-label="Jump to pane ${esc(p.name)}">${esc(p.name || shortId(p.id))}</button>`
-        : `<span class="mono" style="min-height:44px;display:inline-flex;align-items:center">${esc(p.name || shortId(p.id))}</span>`}
-      <span class="desc push">${esc(label[p.state] || p.state || 'unknown')}${p.state === 'quiet' && p.quiet_since ? ` for <span data-started="${esc(p.quiet_since)}">${elapsed(p.quiet_since)}</span>` : ''}</span></div>
-    ${p.last_line ? `<div class="mono last">› ${esc(p.last_line)}</div>` : ''}</div>`).join('');
-  return `${rexOn() ? '' : '<p class="desc">rex is not available here, so pane state is unknown and pane actions are hidden.</p>'}
-    ${items ? `<div class="panes">${items}</div>` : '<p class="desc">This topic has no open panes.</p>'}`;
+  const panes = (topic.panes || []).map((p, i) => `<li>${dot(p.state === 'permission' || p.state === 'quiet' ? 'waiting' : p.state === 'working' ? 'working' : 'next')}
+    ${rexOn() && p.state !== 'gone' ? `<button type="button" class="linkbtn mono" data-act="focus" data-id="${esc(p.id)}" data-name="${esc(p.name)}" data-k="pane-${i}">${esc(p.name || shortId(p.id))}</button>` : `<span class="mono">${esc(p.name || shortId(p.id))}</span>`}
+    <span class="d">${esc(label[p.state] || p.state || 'unknown')}</span></li>`).join('');
+  const log = topic.log || [];
+  const k = `${topic.name}/rawlog`;
+  return `<div class="pad stack">
+    <dl class="kv tight"><dt>Phase</dt><dd class="mono">${dash(topic.phase)}</dd><dt>Scale</dt><dd class="mono">${dash(topic.scale)}</dd>
+      <dt>Attempt</dt><dd class="mono">${dash(topic.attempt)} / ${dash(topic.max_attempts)}</dd><dt>Fix round</dt><dd class="mono">${dash(topic.fix_round)} / ${dash(topic.max_fix_rounds)}</dd>
+      <dt>Next</dt><dd class="wrap">${dash(topic.next)}</dd><dt>Updated</dt><dd class="mono">${dash(topic.updated)}</dd>${repos}</dl>
+    <div><h3>Open panes</h3>${rexOn() ? '' : '<p class="d">rex is not available here, so pane state is unknown.</p>'}${panes ? `<ul class="plain panes">${panes}</ul>` : '<p class="d">This topic has no open panes.</p>'}</div>
+    <details data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span>Raw log · newest ${log.length} lines</span></summary>
+      ${log.length ? `<div class="mono log">${log.map((l) => `<div class="wrap"><span>${hhmm(l.time)}</span> ${esc(l.phase)} ${esc(l.event)}</div>`).join('')}</div>` : '<p class="d">LOG.md is empty.</p>'}</details></div>`;
 }
-
-// Everything the orchestrator needs and a person rarely does: IDs, agents, models, branches, panes, raw log.
-function detailsCard(topic) {
-  const fold = (id, title, note, body) => {
-    const k = `${topic.name}/more-${id}`;
-    return `<details data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span class="fold-t">${title}</span><span class="desc">${note}</span></summary><div class="more-body">${body}</div></details>`;
-  };
-  const tasks = topic.tasks || [];
-  const live = (topic.panes || []).filter((p) => ['working', 'permission', 'quiet'].includes(p.state)).length;
-  const repos = (topic.repos || []).map((r) => `<dt>${dash(r.repo)}</dt><dd class="mono">${dash(r.branch)}${r.base ? ` · from ${esc(r.base)}` : ''}${r.approved_tree ? ` · approved tree ${esc(r.approved_tree)}` : ''}</dd>`).join('');
-  const facts = `<dl class="td-facts">
-    <dt>Phase</dt><dd class="mono">${dash(topic.phase)}</dd><dt>Scale</dt><dd class="mono">${dash(topic.scale)}</dd>
-    <dt>Attempt</dt><dd class="mono">${dash(topic.attempt)} / ${dash(topic.max_attempts)}</dd><dt>Fix round</dt><dd class="mono">${dash(topic.fix_round)} / ${dash(topic.max_fix_rounds)}</dd>
-    <dt>Spec</dt><dd class="mono">${dash(topic.spec_status)}</dd><dt>Next (STATE.md)</dt><dd>${dash(topic.next)}</dd>
-    <dt>Updated</dt><dd class="mono">${dash(topic.updated)}</dd>${repos}</dl>`;
-  const log = (topic.log || []);
-  return `<section class="card more" aria-labelledby="more-h"><div class="card-h"><h2 id="more-h">For the orchestrator</h2><span class="desc">IDs, agents, models, branches, panes, the raw log</span></div>
-    ${fold('tasks', 'Task table', `${tasks.length} task${tasks.length === 1 ? '' : 's'} · brief, requirements, files and result per task`, taskTable(topic))}
-    ${fold('panes', 'Open panes', rexOn() ? `${live} live` : 'rex is not available', panesList(topic))}
-    ${fold('state', 'Run state', [topic.phase, topic.scale && topic.scale !== '-' ? `scale ${topic.scale}` : null, headerBranch(topic)].filter(Boolean).map(esc).join(' · '), facts)}
-    ${fold('log', 'Raw log', `LOG.md, newest ${log.length} lines`, log.length ? `<div class="mono log">${log.map((l) => `<div class="wrap"><span>${hhmm(l.time)}</span> ${esc(l.phase)} ${esc(l.event)}</div>`).join('')}</div>` : '<p class="desc">LOG.md is empty.</p>')}
-  </section>`;
-}
-
-// The report gate of scripts/check.py: does the report still match the verifier's result and the code?
+const tabBar = (tabs, cur, act, label) => `<div class="tabs" role="tablist" aria-label="${label}">${tabs.map(([id, text]) => `<button type="button" role="tab" aria-selected="${cur === id}" data-act="${act}" data-tab="${id}" data-k="${act}-${id}">${text}</button>`).join('')}</div>`;
 function checkNotice(topic) {
   const c = topic && topic.check;
   if (!c || c.ok) return '';
-  return `<section class="card pad errors" aria-labelledby="chk-h"><h2 id="chk-h">This report does not pass the report check</h2>
-    <p class="wrap">It no longer matches the verifier's result or the current code. Have the orchestrator verify again before you approve.</p>
-    <ul class="list">${c.problems.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></section>`;
+  return `<div class="alert" role="status"><b>This report does not pass the report check.</b> It no longer matches the verifier's result or the current code. Have the orchestrator verify again before you approve.
+    <ul class="list">${c.problems.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></div>`;
 }
-
-function errorsCard(topic) {
-  if (!topic.errors || !topic.errors.length) return '';
-  return `<section class="card pad errors" aria-labelledby="err-h"><h2 id="err-h">Some files could not be read</h2>
-    <ul class="list">${topic.errors.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></section>`;
-}
-
-function headerBranch(topic) {
-  const b = [...new Set((topic.repos || []).map((r) => r.branch).filter(Boolean))];
-  return b.join(', ');
-}
-
-// ---------- views ----------
-// A topic, in the order a person asks: is anything waiting on me, what is this, where is it, what is being done,
-// what is left, what happened, how did it turn out. What only the orchestrator needs is folded at the end.
-function dashboardView(name) {
+function topicView(name) {
   const topic = findTopic(name);
   if (!topic) {
-    const none = !(S.topics || []).length;
-    return `<main class="main" id="main">
-      <header class="head"><div class="head-l"><h1>${none ? 'No topics yet' : 'Topic not found'}</h1>
-        <div class="desc">${none ? 'Start one in a Claude session with <span class="mono">/the-factory:spec &lt;topic&gt;</span>. It shows up here as soon as its STATE.md exists.'
-          : `There is no topic named <span class="mono">${esc(name)}</span> in this home.`}</div></div>${themeButton()}</header>
-    </main>`;
+    return `<main class="main" id="main"><header class="hd"><h1>Topic not found</h1></header>
+      <div class="sc"><div class="empty"><p class="d">There is no topic named <span class="mono">${esc(name)}</span> in this home.</p><p><a href="#/">Back to the inbox</a></p></div></div></main>`;
   }
-  // The newest report leads when it is about the attempt in hand; while a later attempt is being built, the plan does.
-  const current = (topic.attempts || []).length && topic.attempts[0].n === topic.attempt;
-  // Before there is a plan or a report the events are all there is, so they take the whole width.
-  const body = nowCard(topic) + (current ? resultCard(topic) + planCard(topic) : planCard(topic) + resultCard(topic)) + usageCard(topic);
+  const i = STAGES.indexOf(topic.stage);
+  const finished = topic.phase === 'shipped';
+  const steps = STAGES.map((s, j) => `<li class="${finished || (i >= 0 && j < i) ? 'f' : j === i ? 'n' : ''}"${j === i && !finished ? ' aria-current="step"' : ''}>${s}</li>`).join('');
+  const p = topic.progress || {};
+  const v = topic.verify && topic.verify.total ? topic.verify : null;
+  const started = topic.lanes && topic.lanes.runs.length ? topic.lanes.runs[0].start : null;
+  const facts = [
+    topic.attempt != null ? `<span>Attempt ${esc(topic.attempt)}${topic.max_attempts ? ` of ${esc(topic.max_attempts)}` : ''} ${pips(topic, true)}</span>` : '',
+    budget(topic),
+    `<span class="d">${[p.total ? `${p.done} of ${p.total} tasks done` : 'No tasks yet', topic.fix_round ? `fix round ${topic.fix_round}${topic.max_fix_rounds ? ` of ${topic.max_fix_rounds}` : ''}` : null,
+      v ? `${v.total - v.not_reached} of ${v.total} criteria judged` : null, started ? `started ${hhmm(started)}` : null].filter(Boolean).map(esc).join(' · ')}</span>`,
+  ].join('');
+  const groups = { waiting: [], working: [], next: [], done: [] };
+  (topic.tasks || []).filter((t) => t.status !== 'retired').forEach((t) => groups[taskState(t)].push(t));
+  const extra = waitingOf(topic).filter((w) => !['permission', 'blocked'].includes(w.kind) || !taskOf(topic, w.task));
+  const group = (label, rows, n) => (rows ? `<div class="gh">${label} <span>${n}</span></div>${rows}` : '');
+  const idle = !groups.working.length && STAGE_NOTE[topic.phase] && ['spec', 'plan', 'simplify', 'verify', 'report'].includes(topic.phase)
+    ? `<div class="wr">${dot('working')}<div><b>${esc(STAGE_NOTE[topic.phase])}</b></div></div>` : '';
+  const tab = ui.sideTab.get(name) || 'activity';
+  const tabs = { activity: activityTab, spec: specTab, reports: reportsTab, details: detailsTab };
   return `<main class="main" id="main">
-    <header class="head"><div class="head-l"><h1>${esc(topic.name)}</h1></div>${themeButton()}</header>
-    ${errorsCard(topic)}${needCard(topic)}
-    <div class="overview">${goalCard(topic)}${whereCard(topic)}</div>
-    ${body ? `<div class="cols">
-      <div class="col-main">${body}</div>
-      <aside class="col-side" aria-label="What happened">${timelineCard(topic)}</aside>
-    </div>` : timelineCard(topic)}
-    ${detailsCard(topic)}
-    <footer class="desc">Reads .the-factory/*/spec.md, STATE.md, LOG.md, usage.jsonl, attempts/*.md, work/ and rex. Writes nothing: approve and feedback are copied for you to send in the orchestrator session.</footer>
-  </main>`;
+    <header class="hd"><h1>${esc(topic.name)}</h1><ol class="stp sp" aria-label="Steps">${steps}</ol></header>
+    <div class="sub">${facts}</div>
+    ${(topic.errors || []).length ? `<div class="alert"><b>Some files could not be read.</b><ul class="list">${topic.errors.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></div>` : ''}
+    <div class="tw"><div class="tl" data-s="topic-${esc(name)}">
+      ${group('Waiting on you', extra.map(waitRow).join('') + groups.waiting.map((t) => taskRow(topic, t, 'waiting')).join(''), extra.length + groups.waiting.length)}
+      ${group('Working', groups.working.map((t) => taskRow(topic, t, 'working')).join('') + idle, groups.working.length)}
+      ${group('Next', groups.next.map((t) => taskRow(topic, t, 'next')).join(''), groups.next.length)}
+      ${group('Done', groups.done.map((t) => taskRow(topic, t, 'done')).join(''), groups.done.length)}
+      ${!(topic.tasks || []).length && !extra.length && !idle ? '<p class="d pad">No tasks yet. The planner writes them in the plan step.</p>' : ''}
+      ${lanesCard(topic)}</div>
+    <aside class="sd" aria-label="About this topic">${tabBar([['activity', 'Activity'], ['spec', 'Spec'], ['reports', `Reports${(topic.attempts || []).length ? ` ${topic.attempts.length}` : ''}`], ['details', 'Details']], tab, 'side-tab', 'About this topic')}
+      <div class="sdb" data-s="side-${esc(name)}-${tab}" role="tabpanel">${(tabs[tab] || activityTab)(topic)}</div></aside></div></main>`;
 }
 
-const verdictPill = (v) => {
-  const u = String(v || '').toUpperCase();
-  const c = u === 'PASS' ? 'green' : u === 'FAIL' ? 'red' : 'peach';
-  return `<span class="pill ${c}">${dash(v)}</span>`;
-};
+// ---------- review: the changed files of an attempt, read from git each time ----------
+const READ_KEY = 'factory.read';
+const readMarks = () => store.json(READ_KEY, {});
+const markKey = (topic, repo, f) => `${topic}|${repo.repo}@${repo.sha}|${f.path}`;
+function setRead(key, on) {
+  const m = readMarks();
+  if (on) m[key] = 1; else delete m[key];
+  const keys = Object.keys(m);
+  if (keys.length > 4000) keys.slice(0, keys.length - 4000).forEach((k) => delete m[k]); // old attempts fall out
+  store.set(READ_KEY, JSON.stringify(m));
+}
+const notesKey = (vk) => `factory.notes.${vk}`;
+const notesOf = (vk) => store.json(notesKey(vk), []);
+const saveNotes = (vk, list) => store.set(notesKey(vk), JSON.stringify(list));
+const fileKey = (repo, f) => `${repo.repo}\t${f.path}`;
+const lineCount = (f) => (f.added || 0) + (f.deleted || 0);
+// Every changed file with the repository it is in, in the order the page lists them: by task, then by path.
+function filesOf(c) {
+  const order = new Map((c.tasks || []).map((t, i) => [t.id, i]));
+  const out = [];
+  (c.repos || []).forEach((repo) => repo.files.forEach((f) => out.push({ repo, f })));
+  return out.sort((a, b) => (order.get(a.f.task) ?? 1e9) - (order.get(b.f.task) ?? 1e9) || a.repo.repo.localeCompare(b.repo.repo) || a.f.path.localeCompare(b.f.path));
+}
+const filterOf = (vk, routeTask) => (ui.filter.has(vk) ? ui.filter.get(vk) : (routeTask || ''));
+const shownFiles = (c, filter) => filesOf(c).filter((x) => !filter || (filter === '-' ? !x.f.task : x.f.task === filter));
+// The open file: the one the reader chose, else the first the report says to look at, else the first not read.
+function currentFile(vk, topic, shown) {
+  const want = ui.file.get(vk);
+  const marks = readMarks();
+  const unread = (x) => !marks[markKey(topic, x.repo, x.f)];
+  return shown.find((x) => fileKey(x.repo, x.f) === want) || shown.find((x) => x.f.look && unread(x)) || shown.find(unread) || shown[0] || null;
+}
+function parseDiff(text) {
+  const out = { binary: /^Binary files |^GIT binary patch/m.test(text), hunks: [] };
+  let h = null, o = 0, n = 0;
+  text.split('\n').forEach((line) => {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/.exec(line);
+    if (m) { o = +m[1]; n = +m[2]; h = { head: m[3], from: n, rows: [] }; out.hunks.push(h); return; }
+    if (!h || line.startsWith('\\')) return;
+    const t = line[0];
+    if (t === '+') h.rows.push({ t, n: n++, s: line.slice(1) });
+    else if (t === '-') h.rows.push({ t, o: o++, s: line.slice(1) });
+    else if (t === ' ') h.rows.push({ t, o: o++, n: n++, s: line.slice(1) });
+  });
+  return out;
+}
+const SEVERITY = { high: 0, 높음: 0, medium: 1, 중간: 1, low: 2, 낮음: 2 };
+function splitRisk(x) {
+  const m = /^\s*(high|medium|low|높음|중간|낮음)\b[\s:·-]*/i.exec(String(x)) || /^\s*(높음|중간|낮음)[\s:·-]*/.exec(String(x));
+  return m ? { rank: SEVERITY[m[1].toLowerCase()], sev: m[1], text: String(x).slice(m[0].length) } : { rank: 3, sev: null, text: String(x) };
+}
+const riskItems = (items) => (items || []).map(splitRisk).sort((a, b) => a.rank - b.rank);
+const riskRender = (r) => `${r.sev ? `<span class="pill ${['red', 'peach', ''][r.rank] || ''} sev">${esc(r.sev)}</span> ` : ''}${md(r.text)}`;
+// Review notes: what the verifier saw by reading. `Consider:` first; none of them is a verdict.
+const NOTE_RANK = { consider: 0, nit: 1, fyi: 2 };
+function noteItems(items) {
+  return (items || []).map((x) => {
+    const m = /^\s*(consider|nit|fyi)\s*:\s*/i.exec(String(x));
+    return m ? { rank: NOTE_RANK[m[1].toLowerCase()], label: m[1], text: String(x).slice(m[0].length) } : { rank: 3, label: null, text: String(x) };
+  }).filter((x) => x.label || !/^(none|없음)\.?$/i.test(x.text.trim())).sort((a, b) => a.rank - b.rank);
+}
+const noteRender = (x) => `${x.label ? `<span class="pill ${x.rank === 0 ? 'peach' : ''} sev">${esc(x.label)}</span> ` : ''}${md(x.text)}`;
+// What the report says about a line of this file: risks, review notes and where to look first.
+function reportMarks(r, repo, f) {
+  if (!r || r.error) return [];
+  const at = (text) => {
+    const m = /^`?([^\s:`]+):(\d+)`?\s*(?:[—–-]\s*)?([\s\S]*)$/.exec(String(text).trim());
+    if (!m) return null;
+    const hit = m[1] === f.path || m[1] === `${repo.repo}/${f.path}` || f.path.endsWith(`/${m[1]}`);
+    return hit ? { line: +m[2], text: m[3] } : null;
+  };
+  const out = [];
+  riskItems(r.risks).forEach((x) => { const a = at(x.text); if (a) out.push({ ...a, who: 'risk reviewer', label: x.sev ? `${x.sev.charAt(0).toUpperCase()}${x.sev.slice(1)} risk` : 'Risk', cls: x.rank === 0 ? 'bad' : 'wa' }); });
+  noteItems(r.review_notes).forEach((x) => { const a = at(x.text); if (a) out.push({ ...a, who: 'verifier, by reading', label: x.label || 'Note', cls: x.rank === 0 ? 'wa' : '' }); });
+  (r.look_first || []).forEach((x) => { const a = at(`${x.location} — ${x.why || ''}`); if (a) out.push({ ...a, who: 'report', label: 'Look first', cls: 'wa' }); });
+  return out;
+}
+const ROW_LIMIT = 4000; // rows of one file drawn at once; a longer diff says how much is left out
+function diffView(vk, d, repo, f, marks, notes, canNote) {
+  if (d.binary) return '<p class="d pad">A binary file. There is no text to show.</p>';
+  if (!d.hunks.length) return '<p class="d pad">No text changed in this file (a rename or a mode change).</p>';
+  let drawn = 0, cutRows = 0;
+  const mine = notes.filter((x) => x.repo === repo.repo && x.path === f.path);
+  const seen = new Set();
+  const after = (n) => {
+    seen.add(n);
+    const boxes = marks.filter((m) => m.line === n).map((m) => `<div class="nt"><b class="${m.cls}">${esc(m.label)}</b> <span class="d">· ${esc(m.who)}</span><div class="wrap">${md(m.text)}</div></div>`);
+    mine.filter((x) => x.line === n).forEach((x) => boxes.push(`<div class="nt me"><b>Your note</b> <span class="d">· line ${n}</span>
+      <button type="button" class="linkbtn" data-act="note-del" data-id="${esc(x.id)}" data-k="nd-${esc(x.id)}">Remove</button><div class="wrap pre">${esc(x.text)}</div></div>`));
+    const w = ui.noteAt;
+    if (w && w.vk === vk && w.repo === repo.repo && w.path === f.path && w.line === n) {
+      boxes.push(`<div class="nt me edit"><label for="note-ta"><b>Your note on line ${n}</b></label>
+        <textarea id="note-ta" rows="3" data-k="note-ta"></textarea>
+        <div class="row"><button type="button" class="btn primary" data-act="note-save" data-k="note-save">Save note</button><button type="button" class="btn" data-act="note-cancel" data-k="note-cancel">Cancel</button>
+          <span class="d">Notes stay in this browser until you copy them as feedback.</span></div></div>`);
+    }
+    return boxes.join('');
+  };
+  const html = d.hunks.map((h) => {
+    const rows = h.rows.map((r) => {
+      if (drawn >= ROW_LIMIT) { cutRows += 1; return ''; }
+      drawn += 1;
+      const num = r.n != null && canNote
+        ? `<button type="button" class="ln" data-act="note" data-line="${r.n}" data-k="ln-${r.n}" aria-label="Add a note on line ${r.n}" title="Add a note on line ${r.n}">${r.n}</button>` : `<span class="ln">${r.n ?? ''}</span>`;
+      return `<div class="dr ${r.t === '+' ? 'a' : r.t === '-' ? 'z' : ''}"><span class="lo">${r.o ?? ''}</span>${num}<span class="sg" aria-hidden="true">${r.t === ' ' ? '' : r.t === '-' ? '−' : '+'}</span><code>${esc(r.s) || ' '}</code></div>${r.n != null ? after(r.n) : ''}`;
+    }).join('');
+    return `<div class="dh">${h.head ? esc(h.head) : `From line ${h.from}`}</div>${rows}`;
+  }).join('');
+  // What the report says about a line this diff does not show still belongs to the file: list it under the diff.
+  const off = marks.filter((m) => !seen.has(m.line)).map((m) => `<div class="nt"><b class="${m.cls}">${esc(m.label)}</b> <span class="d">· ${esc(m.who)} · line ${m.line}, outside the changed lines</span><div class="wrap">${md(m.text)}</div></div>`).join('');
+  return `<div class="df">${html}</div>${off}${cutRows ? `<p class="d pad">${cutRows} more lines of this file are not drawn. Open the file in your editor to read them.</p>` : ''}`;
+}
+const verdictMark = (v) => { const u = String(v || '').toUpperCase(); return u === 'PASS' ? '<span class="ok">✓</span>' : u === 'FAIL' ? '<span class="bad">✕</span>' : '<span class="wa">!</span>'; };
 const normVerdict = (v) => String(v || '').toUpperCase().replace(/[\s_-]+/g, ' ').trim();
-
-function compareCell(ac, prev) {
-  if (!prev || prev.error) return '<td class="sub">–</td>';
-  const p = (prev.acs || []).find((x) => x.id === ac.id);
-  if (!p) return '<td class="was">new</td>';
-  if (normVerdict(p.verdict) === normVerdict(ac.verdict)) return '<td class="sub">same</td>';
-  const now = normVerdict(ac.verdict);
-  return `<td class="was ${now === 'PASS' ? 'up' : now === 'FAIL' ? 'down' : ''}">was ${esc(normVerdict(p.verdict) === 'NOT VERIFIED' ? 'UNVERIFIED' : normVerdict(p.verdict))}</td>`;
-}
 function compareNote(r, prev, topic) {
-  if (!prev) return '<div class="note">Loading attempt ' + (r.n - 1) + '…</div>';
-  if (prev.error) return `<div class="note">Could not load attempt ${r.n - 1}: ${esc(prev.error)}</div>`;
-  const changed = [];
-  const added = [];
+  if (!prev) return `<p class="d">Loading attempt ${r.n - 1}…</p>`;
+  if (prev.error) return `<p class="d">Could not load attempt ${r.n - 1}: ${esc(prev.error)}</p>`;
+  const changed = [], added = [];
   (r.acs || []).forEach((ac) => {
     const p = (prev.acs || []).find((x) => x.id === ac.id);
     if (!p) added.push(ac.id);
@@ -587,151 +690,263 @@ function compareNote(r, prev, topic) {
   if (added.length) parts.push(`New criteria: ${added.map(esc).join(', ')}.`);
   const fb = (prevAtt && prevAtt.feedback) || prev.feedback;
   if (fb) parts.push(`Feedback on #${r.n - 1}: “${esc(fb)}”`);
-  return `<div class="note wrap">${parts.join(' ')}</div>`;
+  return `<p class="note wrap">${parts.join(' ')}</p>`;
 }
-
-const SEVERITY = { high: 0, 높음: 0, medium: 1, 중간: 1, low: 2, 낮음: 2 };
-function splitRisk(x) {
-  const m = /^\s*(high|medium|low|높음|중간|낮음)\b[\s:·-]*/i.exec(String(x)) || /^\s*(높음|중간|낮음)[\s:·-]*/.exec(String(x));
-  return m ? { rank: SEVERITY[m[1].toLowerCase()], sev: m[1], text: String(x).slice(m[0].length) } : { rank: 3, sev: null, text: String(x) };
-}
-function riskItems(items) {
-  return (items || []).map(splitRisk).sort((a, b) => a.rank - b.rank);
-}
-const riskRender = (r) => `${r.sev ? `<span class="pill ${['red', 'peach', ''][r.rank]} sev">${esc(r.sev)}</span> ` : ''}${md(r.text)}`;
-
-// Review notes: what the verifier saw by reading. `Consider:` first; none of them is a verdict.
-const NOTE_RANK = { consider: 0, nit: 1, fyi: 2 };
-function noteItems(items) {
-  return (items || []).map((x) => {
-    const m = /^\s*(consider|nit|fyi)\s*:\s*/i.exec(String(x));
-    return m ? { rank: NOTE_RANK[m[1].toLowerCase()], label: m[1], text: String(x).slice(m[0].length) } : { rank: 3, label: null, text: String(x) };
-  }).filter((x) => x.label || !/^(none|없음)\.?$/i.test(x.text.trim())).sort((a, b) => a.rank - b.rank);
-}
-const noteRender = (x) => `${x.label ? `<span class="pill ${x.rank === 0 ? 'peach' : ''} sev">${esc(x.label)}</span> ` : ''}${md(x.text)}`;
-
-function listSection(id, title, items, empty, render = (x) => md(x)) {
-  return `<section class="card pad" aria-labelledby="${id}"><h2 id="${id}">${title}</h2>
-    ${items && items.length ? `<ul class="list">${items.map((x) => `<li class="wrap">${render(x)}</li>`).join('')}</ul>` : `<p class="desc">${empty}</p>`}</section>`;
-}
-
-function reportView(name, n) {
-  const topic = findTopic(name);
-  const key = `${name}/${n}`;
-  const r = reports.get(key);
-  const crumbs = `<div class="head"><nav aria-label="Breadcrumb" class="crumbs"><a href="${topicHref(name)}">Dashboard</a><span aria-hidden="true">/</span><span>${esc(name)}</span><span aria-hidden="true">/</span><span aria-current="page">Attempt ${esc(n)}</span></nav>${themeButton()}</div>`;
-  if (!r || r.error) {
-    return `<main class="main" id="main">${crumbs}<section class="card pad"><h1 style="font-size:20px">${r ? 'Report not available' : 'Loading report…'}</h1>
-      ${r ? `<p class="desc">${esc(r.error)}</p><p><a href="${topicHref(name)}">Back to ${esc(name)}</a></p>` : ''}</section></main>`;
-  }
+const listOr = (items, empty, render = (x) => md(x)) => (items && items.length ? `<ul class="list">${items.map((x) => `<li class="wrap">${render(x)}</li>`).join('')}</ul>` : `<p class="d">${empty}</p>`);
+function reviewAside(vk, name, topic, r, check) {
+  if (!r) return '<p class="d pad">Loading the report…</p>';
+  if (r.error) return `<div class="pad"><p class="bad">The report is not available.</p><p class="d wrap">${esc(r.error)}</p></div>`;
   const pending = !r.decision || r.decision === 'pending';
-  const notes = noteItems(r.review_notes);
-  // The check describes the topic's current attempt only; an older report is history.
-  const check = pending && topic && String(topic.attempt) === String(r.n) ? topic.check : null;
-  const atts = (topic && topic.attempts || []).slice().sort((a, b) => a.n - b.n);
-  const chips = atts.map((a) => {
-    const color = a.decision === 'approved' ? 'green' : a.decision === 'rejected' ? 'red' : 'peach';
-    const cur = a.n === r.n;
-    return `<a class="chip" href="${reportHref(name, a.n)}"${cur ? ' aria-current="page"' : ''} data-k="chip-${a.n}">${cur ? '' : `<span class="dot s" style="background:var(--${color})"></span>`}#${esc(a.n)} ${esc(a.decision || 'pending')}${a.ac_total != null ? ` · ${esc(a.ac_pass ?? '–')}/${esc(a.ac_total)}` : ''}</a>`;
-  }).join('');
-  const cmp = compareOn.has(key);
+  const tab = ui.revTab.get(vk) || 'summary';
+  const pass = (r.acs || []).filter((a) => normVerdict(a.verdict) === 'PASS').length;
+  const cmp = compareOn.has(vk);
   const prev = r.n > 1 ? reports.get(`${name}/${r.n - 1}`) : null;
-  const repoNames = (r.repos || []).map((x) => x.repo).filter(Boolean);
-  const acRows = (r.acs || []).map((ac) => `<tr><th scope="row" class="mono">${esc(ac.id)}</th><td>${dash(ac.repo)}</td><td>${verdictPill(ac.verdict)}</td>
-    <td class="mono sub grow">${md(ac.evidence)}</td>${cmp ? compareCell(ac, prev) : ''}</tr>`).join('');
-  const prevN = r.n - 1;
+  const notes = noteItems(r.review_notes);
+  const was = (ac) => {
+    if (!cmp || !prev || prev.error) return '';
+    const p = (prev.acs || []).find((x) => x.id === ac.id);
+    if (!p) return '<span class="was">new</span>';
+    return normVerdict(p.verdict) === normVerdict(ac.verdict) ? '' : `<span class="was">was ${esc(normVerdict(p.verdict))}</span>`;
+  };
+  const body = {
+    summary: () => `<div class="pad stack">
+      ${pending ? '' : `<div class="note"><b>Decision recorded: ${esc(r.decision)}</b>${r.approved_trees ? ` <span class="d">trees <span class="mono">${esc(r.approved_trees)}</span></span>` : ''}${r.feedback ? `<div class="quote">${esc(r.feedback)}</div>` : ''}</div>`}
+      <p class="wrap">${md(r.summary)}</p>
+      ${r.change ? `<p class="d wrap">Change, as the report counts it: ${esc(r.change)}</p>` : ''}
+      ${r.n > 1 ? `<div class="stack"><div><button type="button" class="btn" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${r.n - 1}</button></div>${cmp ? compareNote(r, prev, topic) : ''}</div>` : ''}
+      <div><h3>Not verified</h3>${listOr(r.not_verified, 'Everything was verified.')}</div>
+      <div><h3>Assumptions and deviations</h3>${listOr(r.assumptions, 'None reported.')}</div>
+      ${notes.length ? `<div><h3>Review notes <span class="d">seen by reading, not verdicts</span></h3>${listOr(notes, '', noteRender)}</div>` : ''}
+      <div><h3>Simplification</h3><p class="wrap">${md(r.simplification)}</p></div></div>`,
+    criteria: () => `${check && !check.ok ? checkNotice(topic) : ''}${(r.acs || []).length ? (r.acs || []).map((ac) => `<div class="ac">${verdictMark(ac.verdict)}<span class="mono">${esc(ac.id)}</span><span class="wrap">${md(ac.evidence)} ${was(ac)}<span class="d"> · ${dash(ac.repo)}${normVerdict(ac.verdict) === 'PASS' ? '' : ` · ${esc(ac.verdict || 'no verdict')}`}</span></span></div>`).join('')
+      : '<p class="d pad">The report has no acceptance criteria table.</p>'}<p class="d pad">Copied from the verifier, unedited.</p>`,
+    risks: () => `<div class="pad stack"><div><h3>Risks</h3>${listOr(riskItems(r.risks), 'No risks reported.', riskRender)}</div>
+      <div><h3>Where to look first</h3>${listOr(r.look_first, 'Nothing listed.', (x) => `<span class="mono">${dash(x.location)}</span><br><span class="d">${md(x.why || '')}</span>`)}</div></div>`,
+    checks: () => `<div class="pad stack"><div><h3>Checks only you can do</h3>${listOr(r.human_checks, 'None listed.')}</div></div>`,
+  };
+  return `${tabBar([['summary', 'Summary'], ['criteria', `Criteria ${pass}/${(r.acs || []).length}`], ['risks', `Risks ${(r.risks || []).length}`], ['checks', `Checks ${(r.human_checks || []).length}`]], tab, 'rev-tab', 'The report')}
+    <div class="sdb" data-s="rev-${esc(vk)}-${tab}" role="tabpanel">${(body[tab] || body.summary)()}</div>`;
+}
+function liveAside(topic, cur) {
+  const t = cur && cur.f.task && taskOf(topic, cur.f.task);
+  const res = t && t.result;
+  return `<div class="pad stack">
+    ${t ? `<div><h3>${esc(t.id)} ${esc(taskName(t))}</h3><p class="d">${esc(t.status)}${t.usage ? ` · ${dur(t.usage.seconds)} · ${costOf(t.usage)}` : ''}</p>
+      ${res && res.per_ac.length ? `<ul class="list">${res.per_ac.map((l) => `<li class="wrap">${esc(l)}</li>`).join('')}</ul>` : ''}</div>` : ''}
+    <div><h3>Criteria, risks and approval</h3><p class="d">They appear when the verifier has judged the whole attempt. This page shows what is merged into the topic branch so far.</p></div></div>`;
+}
+function reviewView(name, n, routeTask) {
+  const topic = findTopic(name);
+  if (!topic) return topicView(name);
+  const vk = `${name}/${tagOf(n)}`;
+  const live = n == null;
+  const c = changes.get(vk);
+  const r = live ? null : reports.get(vk);
+  const atts = (topic.attempts || []).slice().sort((a, b) => a.n - b.n);
+  const pending = !!r && !r.error && (!r.decision || r.decision === 'pending');
+  const check = pending && String(topic.attempt) === String(n) ? topic.check : null;
+  const seg = atts.map((a) => `<a href="${reportHref(name, a.n)}" data-k="seg-${a.n}"${a.n === n ? ' aria-current="page"' : ''}>#${esc(a.n)} ${esc(a.decision || 'pending')}${a.ac_total != null ? ` ${esc(a.ac_pass ?? '–')}/${esc(a.ac_total)}` : ''}</a>`).join('');
+  const branches = [...new Set((topic.repos || []).map((x) => x.branch).filter(Boolean))];
+  const status = live ? '<span class="sp d">No verdict yet</span>'
+    : !r || r.error ? '' : !pending ? `<span class="sp ${r.decision === 'approved' ? 'ok' : 'bad'}">${esc(r.decision)}</span>`
+      : check && !check.ok ? '<span class="sp bad">Not ready to approve</span>' : '<span class="sp wa">Waiting for your decision</span>';
+  const head = `<header class="hd"><a class="btn" href="${topicHref(name)}" data-k="rv-back">Back to topic</a><h1>${esc(name)}</h1>
+    ${live ? `<span class="d">Attempt ${dash(topic.attempt)}, still being built · merged work only</span>` : `<nav class="seg" aria-label="Attempts">${seg}</nav>`}
+    <span class="d wrap">${esc([(topic.repos || []).map((x) => x.repo).filter(Boolean).join(', '), branches.join(', ')].filter(Boolean).join(' · '))}</span>${status}</header>`;
+  let left, center = '', cur = null;
+  if (!c || c === 'loading') {
+    left = '<p class="d pad">Reading the changes from git…</p>';
+  } else if (c.error) {
+    left = `<div class="pad"><p class="bad">The changes could not be read.</p><p class="d wrap">${esc(c.error)}</p></div>`;
+  } else {
+    const all = filesOf(c);
+    const filter = filterOf(vk, routeTask);
+    const shown = shownFiles(c, filter);
+    const marks = readMarks();
+    const isRead = (x) => !!marks[markKey(name, x.repo, x.f)];
+    cur = currentFile(vk, name, shown);
+    const total = shown.reduce((s, x) => s + lineCount(x.f), 0);
+    const left0 = shown.filter((x) => !isRead(x)).reduce((s, x) => s + lineCount(x.f), 0);
+    const groupIds = [...new Set(all.map((x) => x.f.task || '-'))];
+    const chips = groupIds.length > 1 ? `<div class="fc" role="group" aria-label="Show the files of">${[['', 'All'], ...groupIds.map((g) => [g, g === '-' ? 'No task' : g])].map(([g, label]) => `<button type="button" data-act="flt" data-flt="${esc(g)}" data-k="flt-${esc(g)}" aria-pressed="${filter === g}">${esc(label)}</button>`).join('')}</div>` : '';
+    const many = (c.repos || []).length > 1;
+    const groups = [...new Set(shown.map((x) => x.f.task || '-'))].map((g) => {
+      const t = (c.tasks || []).find((x) => x.id === g);
+      const mine = shown.filter((x) => (x.f.task || '-') === g);
+      const shut = ui.shut.has(`${vk}/${g}`);
+      const reqs = t ? (t.requirements || []).map((q) => `${q.id}${q.title ? ` ${q.title}` : ''}`).join(', ') || t.reqs || '' : 'Owned by no task in the plan';
+      return `<button type="button" class="tg" data-act="shut" data-g="${esc(g)}" data-k="tg-${esc(g)}" aria-expanded="${!shut}"><span class="cv${shut ? '' : ' dn'}" aria-hidden="true"></span><span><b>${t ? `${esc(t.id)} ${esc(t.title || '')}` : 'No task'}</b>
+          <span class="d">${esc(reqs)} · ${plural(mine.length, 'file')}</span></span></button>
+        ${shut ? '' : mine.map((x) => {
+    const k = fileKey(x.repo, x.f);
+    const on = cur && fileKey(cur.repo, cur.f) === k;
+    return `<button type="button" class="fl${isRead(x) ? ' rd' : ''}${on ? ' on' : ''}" data-act="file" data-file="${esc(k)}" data-k="fl-${esc(k)}" title="${esc(x.f.path)}"${on ? ' aria-current="true"' : ''}>
+          <span class="c" aria-hidden="true">${isRead(x) ? '✓' : ''}</span><span class="mono nmf">${esc(x.f.path.split('/').pop())}${many ? ` <span class="d">${esc(x.repo.repo)}</span>` : ''}${isRead(x) ? '<span class="vh"> read</span>' : ''}</span>
+          <span class="nm">${x.f.added == null ? 'binary' : `<span class="pl">+${x.f.added}</span> <span class="mi">−${x.f.deleted}</span>`}</span>
+          ${x.f.look ? `<em>Look first${x.f.look === true ? '' : ` · line ${x.f.look}`}</em>` : ''}</button>`;
+  }).join('')}`;
+    }).join('');
+    const more = (c.repos || []).reduce((s, x) => s + (x.more || 0), 0);
+    left = `${(c.problems || []).length ? `<div class="alert small"><b>Some changes could not be read.</b><ul class="list">${c.problems.map((p) => `<li class="wrap">${esc(p)}</li>`).join('')}</ul></div>` : ''}
+      ${all.length ? `<div class="lf"><b>${plural(left0, 'line')} left</b> <span class="d">· ${shown.filter(isRead).length} of ${plural(shown.length, 'file')} read</span>
+        <div class="pb" role="img" aria-label="${pct(total - left0, total)}% of the changed lines read"><i style="width:${pct(total - left0, total)}%"></i></div></div>${chips}${groups}
+        ${more ? `<p class="d pad">${more} more files are not listed.</p>` : ''}`
+      : ((c.problems || []).length ? '' : '<p class="d pad">Nothing is changed on the topic branch yet.</p>')}
+      <p class="d pad">Read from git when you open this page. Nothing is stored but your read marks and notes, in this browser.</p>`;
+    if (cur) {
+      const d = diffs.get(`${vk}/${cur.repo.repo}@${cur.repo.sha}\t${cur.f.path}`);
+      const t = (c.tasks || []).find((x) => x.id === cur.f.task);
+      const read = isRead(cur);
+      center = `<div class="fh"><b class="mono wrap">${esc(cur.f.path)}</b><span class="d">${esc([cur.repo.repo, t ? `${t.id} ${t.title || ''}`.trim() : 'no task', `${cur.repo.base}…${cur.repo.sha || cur.repo.head}`].join(' · '))}</span>
+          <button type="button" class="btn sp" data-act="read" data-k="read" aria-pressed="${read}">${read ? 'Mark as unread' : 'Mark as read'} <kbd>V</kbd></button></div>
+        ${!d || d === 'loading' ? '<p class="d pad">Reading the diff…</p>' : d.error ? `<p class="bad pad">The diff could not be read: ${esc(d.error)}</p>`
+    : `${d.cut ? '<p class="d pad">This diff is long and was cut. Open the file in your editor for the rest.</p>' : ''}${diffView(vk, parseDiff(d.diff), cur.repo, cur.f, live ? [] : reportMarks(r, cur.repo, cur.f), live ? [] : notesOf(vk), !live && pending)}`}`;
+    }
+  }
+  const notes = live ? [] : notesOf(vk);
+  const bar = live || !r || r.error ? '' : pending
+    ? `<div class="db">${check ? (check.ok ? '<span><b class="ok">✓ Report check passed</b> <span class="d">the table matches the verifier and the header matches the code</span></span>'
+      : `<span class="wrap"><b class="bad">✕ Report check failed</b> <span class="d">${esc((check.problems || [])[0] || '')}${(check.problems || []).length > 1 ? ` and ${check.problems.length - 1} more` : ''}</span></span>`) : '<span class="d">The decision is typed by you in the orchestrator session.</span>'}
+        <span class="sp"></span>
+        <button type="button" class="btn" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(n)}" data-k="bar-fb">Give feedback${notes.length ? ` · ${plural(notes.length, 'note')}` : ''}</button>
+        <button type="button" class="btn${check && !check.ok ? '' : ' primary'}" data-act="approve" data-topic="${esc(name)}" data-n="${esc(n)}" data-k="bar-ap">Approve</button></div>`
+    : `<div class="db"><span><b class="${r.decision === 'approved' ? 'ok' : 'bad'}">Decision recorded: ${esc(r.decision)}</b></span></div>`;
+  return `<main class="main" id="main">${head}
+    <div class="rp"><div class="rl" data-s="rl-${esc(vk)}">${left}</div>
+      <div class="rc" data-s="rc-${esc(vk)}-${cur ? esc(fileKey(cur.repo, cur.f)) : ''}">${center}</div>
+      <aside class="ra" aria-label="${live ? 'The task of this file' : 'The report'}">${live ? `<div class="sdb">${liveAside(topic, cur)}</div>` : reviewAside(vk, name, topic, r, check)}</aside></div>${bar}</main>`;
+}
 
-  // Pending: the decision is the last card of the side column, so it is the last thing on the page at every
-  // width (the side column goes under the main one when the window is narrow). Deciding ends the reading.
-  // Decided: the decision and its feedback lead the page instead.
-  const decisionCard = pending
-    ? `<section class="card pad decision" aria-labelledby="dc-h"><h2 id="dc-h">Decision</h2>
-        ${check ? `<p class="${check.ok ? 'desc' : 'field-err'} wrap">${check.ok ? 'Report check passed: the table matches the verifier\'s result and the header matches the current code.' : 'Report check failed. See the top of this page.'}</p>` : ''}
-        <div class="actions">
-          <button type="button" class="btn" data-act="feedback" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-fb">Give feedback</button>
-          <button type="button" class="btn primary" data-act="approve" data-topic="${esc(name)}" data-n="${esc(r.n)}" data-k="bar-ap">Approve</button></div></section>`
-    : '';
-  const decided = pending ? '' : `<div class="decided wrap"><div><strong>Decision recorded: ${esc(r.decision)}</strong>${r.approved_trees ? ` · trees <span class="mono">${esc(r.approved_trees)}</span>` : ''}</div>
-      ${r.feedback ? `<div class="quote">“${esc(r.feedback)}”</div>` : ''}</div>`;
-
-  return `<main class="main report" id="main">
-    ${crumbs}
-    <header class="head-l" style="gap:10px">
-      <h1>${esc(name)} · Attempt ${esc(r.n)}</h1>
-      <div class="desc" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px">
-        <span class="pill ${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'}"><span class="dot s" style="background:var(--${pending ? 'peach' : r.decision === 'approved' ? 'green' : 'red'})"></span>decision ${esc(r.decision || 'pending')}</span>
-        <span>${[r.scale && r.scale !== '-' ? `scale ${esc(r.scale)}` : null, repoNames.map(esc).join(', ') || null, [...new Set((r.repos || []).map((x) => x.branch).filter(Boolean))].map(esc).join(', ') || null, r.change ? esc(r.change) : null].filter(Boolean).join(' · ')}</span></div>
-      <div class="chips">${chips}${r.n > 1 ? `<button type="button" class="btn small" data-act="compare" data-k="cmp" aria-pressed="${cmp}">Compare with #${prevN}</button>` : ''}</div>
-      ${decided}
-      ${cmp ? compareNote(r, prev, topic) : ''}
-    </header>
-    ${check ? checkNotice(topic) : ''}
-    <div class="cols">
-      <div class="col-main">
-        <section class="card pad" aria-labelledby="sum-h"><h2 id="sum-h">Summary</h2><p class="wrap" style="line-height:1.6">${md(r.summary)}</p></section>
-        <section class="card" aria-labelledby="ac-h"><div class="card-h"><h2 id="ac-h">Acceptance criteria</h2><span class="desc">copied from the verifier, unedited</span></div>
-          ${acRows ? `<div class="tbl-wrap" tabindex="0" role="region" aria-label="Acceptance criteria, scrolls sideways"><table class="t fit" style="min-width:520px"><thead><tr><th scope="col">AC</th><th scope="col">Repo</th><th scope="col">Verdict</th><th scope="col" class="grow"><span>Evidence</span></th>${cmp ? `<th scope="col">vs #${prevN}</th>` : ''}</tr></thead><tbody>${acRows}</tbody></table></div>`
-            : '<p class="empty desc">The report has no acceptance criteria table.</p>'}</section>
-        ${listSection('nv-h', 'Not verified', r.not_verified, 'Everything was verified.')}
-        ${listSection('as-h', 'Assumptions and deviations', r.assumptions, 'None reported.')}
-        ${notes.length ? listSection('rn-h', 'Review notes <span class="desc h-note">seen by reading, not verdicts</span>', notes, '', noteRender) : ''}
-      </div>
-      <aside class="col-side" aria-label="Checks, risks and where to look">
-        ${listSection('ck-h', 'Checks only you can do', r.human_checks, 'None listed.')}
-        ${listSection('rk-h', 'Risks', riskItems(r.risks), 'No risks reported.', riskRender)}
-        ${listSection('lf-h', 'Where to look first', r.look_first, 'Nothing listed.', (x) => `<span class="mono">${dash(x.location)}</span><br><span class="desc">${md(x.why || '')}</span>`)}
-        <section class="card pad" aria-labelledby="sm-h"><h2 id="sm-h">Simplification</h2><div class="wrap">${md(r.simplification)}</div></section>
-        ${decisionCard}
-      </aside>
-    </div>
-  </main>`;
+// ---------- cost and history: topics side by side ----------
+function usageDetail(topic) {
+  const u = topic.usage;
+  const t = u.total;
+  const roles = Object.entries(u.roles || {}).sort((a, b) => (b[1].cost_usd || 0) - (a[1].cost_usd || 0) || b[1].seconds - a[1].seconds);
+  const rows = roles.map(([r, b]) => `<tr><th scope="row">${esc(r)}</th><td>${b.runs}</td><td>${dur(b.seconds)}</td><td>${tok(tokSum(b.tokens))}</td><td>${costOf(b)}</td>
+    <td class="grow"><span class="ubar" style="width:${pct(b.cost_usd || 0, t.cost_usd || 0)}%" title="${pct(b.cost_usd || 0, t.cost_usd || 0)}% of the cost"></span></td></tr>`).join('');
+  const models = Object.entries(u.models || {}).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${esc(m.replace(/^claude-/, ''))} ${n}`).join(' · ');
+  const exact = (u.sources || []).includes('claude-code');
+  const running = (u.running || []).map((r) => `${esc(r.task)} ${esc(r.role)}`).join(', ');
+  return `<div class="ud"><div class="scroll"><table class="t"><thead><tr><th scope="col">Role</th><th scope="col">Runs</th><th scope="col">Time</th><th scope="col">Tokens</th><th scope="col">Cost</th><th scope="col" class="grow">Share</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${models ? `<p class="d">Replies by model: ${models}</p>` : ''}${running ? `<p class="d">Still running, not counted yet: ${running}</p>` : ''}
+    <p class="d">${plural(t.runs, 'recorded run')}, ${tok(tokSum(t.tokens))} tokens. Cost is ${exact ? 'Claude Code\'s own total for a finished pane session, else ' : ''}an estimate from list prices checked ${dash(u.prices_checked)}${(u.fetched_prices || []).length ? ` (${esc(u.fetched_prices.join(', '))} looked up on the pricing page)` : ''}, not a bill. Agent time adds up runs that ran side by side, so it can be longer than the time from the first run to the last.${t.unpriced_replies ? ` ${t.unpriced_replies} replies used a model with no known price and add no cost.` : ''}</p></div>`;
+}
+function costView() {
+  const topics = S.topics || [];
+  const total = topics.reduce((s, t) => s + ((t.usage && t.usage.total && t.usage.total.cost_usd) || 0), 0);
+  const recorded = topics.filter((t) => t.usage && t.usage.total && t.usage.total.runs).length;
+  const row = (t) => {
+    const u = t.usage && t.usage.total && t.usage.total.runs ? t.usage : null;
+    const isOpen = ui.costOpen.has(t.name);
+    const top = u ? Object.entries(u.roles || {}).sort((a, b) => (b[1].cost_usd || 0) - (a[1].cost_usd || 0))[0] : null;
+    const share = u && t.budget_usd && u.total.cost_usd != null ? u.total.cost_usd / t.budget_usd : null;
+    const none = '<span class="d">–</span>';
+    return `<tr><th scope="row"><a href="${topicHref(t.name)}" data-k="ct-${esc(t.name)}">${esc(t.name)}</a><br><span class="d">${esc(STAGE_NOTE[t.phase] || t.phase || '')}</span></th>
+      <td>${pips(t, false)}</td>
+      <td class="n">${u ? costOf(u.total) : '<span class="d">not recorded</span>'}</td>
+      <td class="hm">${share != null ? `<span class="mt${share >= 1 ? ' over' : share >= 0.8 ? ' near' : ''}" role="img" aria-label="${Math.round(share * 100)}% of the budget"><i style="width:${Math.min(100, share * 100)}%"></i></span> ${Math.round(share * 100)}%` : none}</td>
+      <td class="hm">${u && u.wall ? dur(u.wall.seconds) : none}</td><td class="hm">${u ? dur(u.total.seconds) : none}</td>
+      <td class="hm">${top ? `${esc(top[0])} ${costOf(top[1])}` : none}</td>
+      <td>${u ? `<button type="button" class="btn" data-act="cost-open" data-topic="${esc(t.name)}" data-k="co-${esc(t.name)}" aria-expanded="${isOpen}">${isOpen ? 'Hide roles' : 'By role'}</button>` : ''}</td></tr>
+      ${u && isOpen ? `<tr class="sub-row"><td colspan="8">${usageDetail(t)}</td></tr>` : ''}`;
+  };
+  return `<main class="main" id="main"><header class="hd"><h1>Cost and history</h1><span class="d">${plural(topics.length, 'topic')} · ${money(total)} recorded in ${recorded}</span></header>
+    <div class="sc" data-s="cost">${topics.length ? `<div class="scroll"><table class="ct"><thead><tr><th scope="col">Topic</th><th scope="col">Attempts</th><th scope="col">Cost</th><th scope="col" class="hm">Budget</th><th scope="col" class="hm">First run to last</th><th scope="col" class="hm">Agent time</th><th scope="col" class="hm">Most spent on</th><th scope="col"><span class="vh">Details</span></th></tr></thead>
+      <tbody>${topics.map(row).join('')}</tbody></table></div>` : '<div class="empty"><p class="d">No topics yet.</p></div>'}
+      <p class="d pad">Attempts: red rejected, green approved, blue in hand. ${S.budget_usd ? `The budget is ${money(S.budget_usd)} per topic (<span class="mono">topic-budget-usd</span> in PROJECT.md). It warns at 80% and stops nothing.` : 'Set <span class="mono">topic-budget-usd</span> under Limits in PROJECT.md to see each topic against a budget. It warns and stops nothing.'} A topic without recorded runs was run before time and cost were recorded.</p></div></main>`;
 }
 
 // ---------- render ----------
 function render() {
   const app = $('#app');
-  if (!S) { app.innerHTML = `<main class="main"><p class="desc">${offline ? 'Waiting for the dashboard server…' : 'Loading…'}</p></main>`; return; }
+  if (!S) { app.innerHTML = `<main class="main"><p class="d pad">${offline ? 'Waiting for the dashboard server…' : 'Loading…'}</p></main>`; return; }
   const rt = route();
-  const name = rt.topic || defaultTopic();
-  // Keep the reader where they were: scroll, focus and horizontal table scroll survive a re-render.
+  // Keep the reader where they were: each scrolling pane, the focus and an unsaved note survive a re-render.
+  const tops = new Map([...app.querySelectorAll('[data-s]')].map((el) => [el.dataset.s, el.scrollTop]));
   const y = window.scrollY;
   const focusK = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-k]');
   const fk = focusK && app.contains(focusK) ? focusK.dataset.k : null;
-  const xs = [...app.querySelectorAll('.tbl-wrap')].map((el) => el.scrollLeft);
-  app.innerHTML = sidebar(name) + (rt.view === 'report' ? reportView(rt.topic, rt.n) : dashboardView(name));
-  [...app.querySelectorAll('.tbl-wrap')].forEach((el, i) => { if (xs[i]) el.scrollLeft = xs[i]; });
+  const ta = $('#note-ta');
+  const draft = ta ? { text: ta.value, a: ta.selectionStart, b: ta.selectionEnd } : null;
+  const view = rt.view === 'topic' ? topicView(rt.topic) : rt.view === 'review' ? reviewView(rt.topic, rt.n, rt.task) : rt.view === 'cost' ? costView() : inboxView();
+  app.innerHTML = sidebar(rt) + view;
+  app.querySelectorAll('[data-s]').forEach((el) => { if (tops.has(el.dataset.s)) el.scrollTop = tops.get(el.dataset.s); });
+  const ta2 = $('#note-ta');
+  if (ta2 && draft) { ta2.value = draft.text; ta2.setSelectionRange(draft.a, draft.b); }
   if (fk) { const el = app.querySelector(`[data-k="${CSS.escape(fk)}"]`); if (el) el.focus({ preventScroll: true }); }
   window.scrollTo(0, y);
-  document.title = rt.view === 'report' ? `Attempt ${rt.n} report · ${rt.topic}` : `${name || 'the-factory'} · the-factory dashboard`;
+  const n = (S.waiting || []).length;
+  const where = rt.view === 'review' ? `${rt.n == null ? 'Changes' : `Attempt ${rt.n}`} · ${rt.topic}` : rt.view === 'topic' ? rt.topic : rt.view === 'cost' ? 'Cost and history' : 'Inbox';
+  document.title = `${n ? `(${n}) ` : ''}${where} · the-factory`;
+  need(rt);
 }
 
 function tick() {
   document.querySelectorAll('[data-started]').forEach((el) => { el.textContent = elapsed(el.dataset.started); });
 }
 
-async function loadReport(topic, n, force) {
+// Fetch what the current page shows and does not have yet. Each answer renders again, which asks again.
+function need(rt) {
+  if (rt.view !== 'review' || !findTopic(rt.topic)) return;
+  const vk = `${rt.topic}/${tagOf(rt.n)}`;
+  if (rt.n != null) {
+    loadReport(rt.topic, rt.n);
+    if (compareOn.has(vk) && rt.n > 1) loadReport(rt.topic, rt.n - 1);
+  }
+  const c = changes.get(vk);
+  if (!c) {
+    changes.set(vk, 'loading');
+    api.changes(rt.topic, rt.n).then((j) => changes.set(vk, j), (e) => changes.set(vk, { error: e.message })).then(render);
+    return;
+  }
+  if (c === 'loading' || c.error) return;
+  const cur = currentFile(vk, rt.topic, shownFiles(c, filterOf(vk, rt.task)));
+  if (!cur) return;
+  const dk = `${vk}/${cur.repo.repo}@${cur.repo.sha}\t${cur.f.path}`;
+  if (diffs.has(dk)) return;
+  diffs.set(dk, 'loading');
+  api.diff(rt.topic, rt.n, cur.repo.repo, cur.f.path).then((j) => diffs.set(dk, j), (e) => diffs.set(dk, { error: e.message })).then(render);
+}
+
+async function loadReport(topic, n) {
   const key = `${topic}/${n}`;
-  if (reports.has(key) && !force) return;
+  if (reports.has(key)) return;
+  reports.set(key, null);
   try { reports.set(key, await api.attempt(topic, n)); } catch (e) { reports.set(key, { error: e.message }); }
   render();
+}
+
+function notifyNew(s) {
+  const now = new Map((s.waiting || []).map((w) => [waitKey(w), w]));
+  if (waitingSeen && notifyOn() && document.hidden) {
+    [...now].filter(([k]) => !waitingSeen.has(k)).forEach(([k, w]) => {
+      try {
+        const note = new Notification(`the-factory · ${w.topic}`, { body: `${KINDS[w.kind] || w.kind}: ${w.detail || w.title || ''}`, tag: k });
+        note.onclick = () => { window.focus(); ui.pick = k; location.hash = '#/'; note.close(); };
+      } catch (e) { /* the browser refused: the tab title still counts */ }
+    });
+  }
+  waitingSeen = new Set(now.keys());
 }
 
 function applyState(s) {
   S = s;
   if (MOCK && s.generated_at) mockOffset = Date.now() - Date.parse(s.generated_at);
-  // A report that changed on disk (decision recorded, re-verified) is fetched again.
-  (s.topics || []).forEach((t) => (t.attempts || []).forEach((a) => {
-    const k = `${t.name}/${a.n}`;
-    const sig = JSON.stringify(a);
-    if (attemptSig.has(k) && attemptSig.get(k) !== sig && reports.has(k)) reports.delete(k);
-    attemptSig.set(k, sig);
-  }));
+  (s.topics || []).forEach((t) => {
+    // A report that changed on disk (decision recorded, re-verified) is fetched again, and so are its changes.
+    (t.attempts || []).forEach((a) => {
+      const k = `${t.name}/${a.n}`;
+      const sig = JSON.stringify(a);
+      if (attemptSig.has(k) && attemptSig.get(k) !== sig) { reports.delete(k); changes.delete(k); }
+      attemptSig.set(k, sig);
+    });
+    // The topic branch moves when a task is merged: read the live changes again then.
+    const sig = JSON.stringify((t.tasks || []).map((k) => [k.id, k.status, k.merged]));
+    if (liveSig.has(t.name) && liveSig.get(t.name) !== sig) changes.delete(`${t.name}/live`);
+    liveSig.set(t.name, sig);
+  });
+  notifyNew(s);
   render();
-  const rt = route();
-  if (rt.view === 'report') {
-    loadReport(rt.topic, rt.n);
-    if (compareOn.has(`${rt.topic}/${rt.n}`)) loadReport(rt.topic, rt.n - 1);
-  }
 }
 
 function setOffline(on) {
@@ -783,12 +998,12 @@ function closeModal() {
 function modalStatus(msg) { const el = $('#m-status'); if (el) el.textContent = msg; }
 
 function panePicker(topic) {
-  if (!rexOn()) return '<p class="desc notice">rex is not available, so the dashboard cannot focus a pane. Switch to the orchestrator session yourself.</p>';
+  if (!rexOn()) return '<p class="d notice">rex is not available, so the dashboard cannot focus a pane. Switch to the orchestrator session yourself.</p>';
   const blocks = S.rex.blocks || [];
-  if (!blocks.length) return '<p class="desc notice">rex lists no panes. Switch to the orchestrator session yourself.</p>';
+  if (!blocks.length) return '<p class="d notice">rex lists no panes. Switch to the orchestrator session yourself.</p>';
   const saved = store.get(`factory.orch.${topic}`);
   const sel = blocks.some((b) => b.id === saved) ? saved : blocks[0].id;
-  return `<div class="field"><label for="orch" class="desc">Orchestrator pane (remembered for ${esc(topic)})</label>
+  return `<div class="field"><label for="orch" class="d">Orchestrator pane (remembered for ${esc(topic)})</label>
     <select id="orch" data-topic="${esc(topic)}">${blocks.map((b) => `<option value="${esc(b.id)}"${b.id === sel ? ' selected' : ''}>${esc(b.label || 'pane')} · ${esc(shortId(b.id))}</option>`).join('')}</select></div>`;
 }
 function chosenPane() {
@@ -805,37 +1020,43 @@ function approveModal(topic, n) {
   if (a && a.ac_total != null) facts.push(`${a.ac_pass ?? '–'} of ${a.ac_total} criteria pass${a.ac_fail ? `, ${a.ac_fail} fail` : ''}${a.ac_unverified ? `, ${a.ac_unverified} not verified` : ''}`);
   const trees = ((rep && rep.repos) || []).filter((x) => x.tree).map((x) => `<span class="mono">${esc(String(x.tree).slice(0, 7))}</span> (${esc(x.repo)})`);
   if (trees.length) facts.push(`records trees ${trees.join(' and ')}`);
+  const failed = t && t.check && !t.check.ok && String(t.attempt) === String(n);
   const canGo = rexOn() && (S.rex.blocks || []).length;
   openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
     <h2 id="m-h">Approve attempt ${esc(n)} · ${esc(topic)}</h2>
-    <p id="m-d" class="desc">Type this line in the orchestrator session for ${esc(topic)} and send it. The dashboard does not send anything: you paste and send. Approval counts only when you type it there.</p>
+    <p id="m-d" class="d">Type this line in the orchestrator session for ${esc(topic)} and send it. The dashboard does not send anything: you paste and send. Approval counts only when you type it there.</p>
+    ${failed ? '<p class="field-err">The report check failed: the report no longer matches the verifier\'s result or the current code. Have the orchestrator verify again first.</p>' : ''}
     ${facts.length ? `<p class="facts wrap">You are approving: ${facts.join(' · ')}.</p>` : ''}
     <div class="copyline"><code id="m-line">approve</code><button type="button" class="btn${canGo ? '' : ' primary'}" data-act="copy-line">Copy</button></div>
     ${panePicker(topic)}
-    <p id="m-status" class="desc" role="status" aria-live="polite"></p>
+    <p id="m-status" class="d" role="status" aria-live="polite"></p>
     <div class="foot"><button type="button" class="btn" data-act="close">Close</button>
       ${canGo ? '<button type="button" class="btn primary" data-act="go-orch">Go to orchestrator pane</button>' : ''}</div></div>`);
 }
+// The notes left on lines of the diff, as feedback text: one line per note, with its place.
+const notesText = (vk) => notesOf(vk).map((x) => `${x.path}:${x.line} — ${x.text.replace(/\s*\n\s*/g, ' ')}`).join('\n');
 function feedbackModal(topic, n) {
   const canFocus = rexOn() && (S.rex.blocks || []).length;
+  const fromNotes = notesText(`${topic}/${n}`);
+  const text = drafts.get(topic) || fromNotes;
   openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
     <h2 id="m-h">Feedback on attempt ${esc(n)} · ${esc(topic)}</h2>
-    <p id="m-d" class="desc notice">The dashboard does not send anything. ${canFocus ? 'The button copies your feedback and focuses the orchestrator pane;' : 'The button copies your feedback;'} you paste it there and send it.</p>
+    <p id="m-d" class="d notice">The dashboard does not send anything. ${canFocus ? 'The button copies your feedback and focuses the orchestrator pane;' : 'The button copies your feedback;'} you paste it there and send it.</p>
     <div class="field"><label for="fb">Your feedback</label>
-      <textarea id="fb" rows="5" data-topic="${esc(topic)}" aria-describedby="fb-hint fb-err">${esc(drafts.get(topic) || '')}</textarea>
+      <textarea id="fb" rows="7" data-topic="${esc(topic)}" aria-describedby="fb-hint fb-err">${esc(text)}</textarea>
       <p id="fb-err" class="field-err" hidden></p>
-      <p id="fb-hint" class="desc">The orchestrator decides whether this is a spec change (back to /the-factory:spec) or an implementation defect (next attempt).</p></div>
+      <p id="fb-hint" class="d">${fromNotes && !drafts.get(topic) ? 'Filled in from your notes on the diff. ' : ''}The orchestrator decides whether this is a spec change (back to /the-factory:spec) or an implementation defect (next attempt).</p></div>
     ${panePicker(topic)}
-    <p id="m-status" class="desc" role="status" aria-live="polite"></p>
+    <p id="m-status" class="d" role="status" aria-live="polite"></p>
     <div class="foot"><button type="button" class="btn" data-act="close">Cancel</button>
       <button type="button" class="btn primary" data-act="send-fb">${canFocus ? 'Copy and go to pane' : 'Copy feedback'}</button></div></div>`);
 }
 function specModal(topic) {
   openModal(`<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="m-h" aria-describedby="m-d">
     <h2 id="m-h">Answer the interview · ${esc(topic)}</h2>
-    <p id="m-d" class="desc">The questions are asked in the session running <span class="mono">/the-factory:spec ${esc(topic)}</span>. Answer them there; the dashboard does not send anything.</p>
+    <p id="m-d" class="d">The questions are asked in the session running <span class="mono">/the-factory:spec ${esc(topic)}</span>. Answer them there; the dashboard does not send anything.</p>
     ${panePicker(topic)}
-    <p id="m-status" class="desc" role="status" aria-live="polite"></p>
+    <p id="m-status" class="d" role="status" aria-live="polite"></p>
     <div class="foot"><button type="button" class="btn" data-act="close">Close</button>
       ${rexOn() && (S.rex.blocks || []).length ? '<button type="button" class="btn primary" data-act="go-orch">Go to that pane</button>' : ''}</div></div>`);
 }
@@ -845,6 +1066,33 @@ async function copy(text) {
 }
 
 // ---------- events ----------
+// The file the review page shows now, with what is needed to mark it or to write a note on it.
+function reviewNow() {
+  const rt = route();
+  if (rt.view !== 'review') return null;
+  const vk = `${rt.topic}/${tagOf(rt.n)}`;
+  const c = changes.get(vk);
+  if (!c || c === 'loading' || c.error) return { rt, vk, shown: [], cur: null };
+  const shown = shownFiles(c, filterOf(vk, rt.task));
+  return { rt, vk, shown, cur: currentFile(vk, rt.topic, shown) };
+}
+function toggleRead() {
+  const now = reviewNow();
+  if (!now || !now.cur) return;
+  const key = markKey(now.rt.topic, now.cur.repo, now.cur.f);
+  const was = !!readMarks()[key];
+  setRead(key, !was);
+  let open = now.cur;
+  if (!was) { // go on to the next file that is not read
+    const marks = readMarks();
+    const i = now.shown.indexOf(now.cur);
+    open = [...now.shown.slice(i + 1), ...now.shown.slice(0, i)].find((x) => !marks[markKey(now.rt.topic, x.repo, x.f)]) || now.cur;
+  }
+  ui.file.set(now.vk, fileKey(open.repo, open.f));
+  ui.noteAt = null;
+  render();
+}
+
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
@@ -856,17 +1104,67 @@ document.addEventListener('click', async (ev) => {
   if (act === 'approve') return approveModal(el.dataset.topic, el.dataset.n);
   if (act === 'feedback') return feedbackModal(el.dataset.topic, el.dataset.n);
   if (act === 'spec') return specModal(el.dataset.topic);
+  if (act === 'pick') {
+    ui.pick = el.dataset.key;
+    render();
+    if (matchMedia('(max-width:900px)').matches) { const d = $('.dt'); if (d) d.scrollIntoView({ block: 'start' }); }
+    return;
+  }
+  if (act === 'task') {
+    const k = `${route().topic}/${el.dataset.id}`;
+    if (ui.openTasks.has(k)) ui.openTasks.delete(k); else ui.openTasks.add(k);
+    return render();
+  }
+  if (act === 'side-tab') { ui.sideTab.set(route().topic, el.dataset.tab); return render(); }
+  if (act === 'cost-open') {
+    if (ui.costOpen.has(el.dataset.topic)) ui.costOpen.delete(el.dataset.topic); else ui.costOpen.add(el.dataset.topic);
+    return render();
+  }
+  if (act === 'notify') {
+    if (!canNotify()) return;
+    if (notifyOn()) { store.set('factory.notify', '0'); return render(); }
+    const answer = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (answer !== 'granted') return toast('The browser did not allow notifications. The tab title still shows how many things wait.', true);
+    store.set('factory.notify', '1');
+    toast('You are notified when something new waits and this tab is in the background.');
+    return render();
+  }
+  const now = reviewNow();
+  if (now) {
+    if (act === 'rev-tab') { ui.revTab.set(now.vk, el.dataset.tab); return render(); }
+    if (act === 'file') { ui.file.set(now.vk, el.dataset.file); ui.noteAt = null; return render(); }
+    if (act === 'flt') { ui.filter.set(now.vk, el.dataset.flt); return render(); }
+    if (act === 'shut') { const k = `${now.vk}/${el.dataset.g}`; if (ui.shut.has(k)) ui.shut.delete(k); else ui.shut.add(k); return render(); }
+    if (act === 'read') return toggleRead();
+    if (act === 'note' && now.cur) {
+      ui.file.set(now.vk, fileKey(now.cur.repo, now.cur.f));
+      ui.noteAt = { vk: now.vk, repo: now.cur.repo.repo, path: now.cur.f.path, line: +el.dataset.line };
+      render();
+      const ta = $('#note-ta');
+      if (ta) ta.focus();
+      return;
+    }
+    if (act === 'note-cancel') { ui.noteAt = null; return render(); }
+    if (act === 'note-save' && ui.noteAt) {
+      const text = $('#note-ta').value.trim();
+      if (!text) { $('#note-ta').focus(); return; }
+      const list = notesOf(now.vk);
+      list.push({ id: `${Date.now()}${Math.random().toString(16).slice(2, 6)}`, repo: ui.noteAt.repo, path: ui.noteAt.path, line: ui.noteAt.line, text });
+      saveNotes(now.vk, list);
+      ui.noteAt = null;
+      return render();
+    }
+    if (act === 'note-del') { saveNotes(now.vk, notesOf(now.vk).filter((x) => x.id !== el.dataset.id)); return render(); }
+    if (act === 'compare') {
+      if (compareOn.has(now.vk)) compareOn.delete(now.vk); else compareOn.add(now.vk);
+      return render();
+    }
+  }
   if (act === 'copy-cmd') {
     const ok = await copy(el.dataset.cmd);
     return toast(ok ? `Copied ${el.dataset.cmd}. Send it in a Claude session in this home.` : `Copy failed: type ${el.dataset.cmd} yourself.`, !ok);
   }
   if (act === 'close') return closeModal();
-  if (act === 'compare') {
-    const rt = route();
-    const key = `${rt.topic}/${rt.n}`;
-    if (compareOn.has(key)) compareOn.delete(key); else { compareOn.add(key); loadReport(rt.topic, rt.n - 1); }
-    return render();
-  }
   if (act === 'copy-line') {
     modalStatus(await copy($('#m-line').textContent) ? 'Copied. Paste it in the orchestrator session and send it.' : 'Copy failed: select the line and copy it yourself.');
     return;
@@ -903,7 +1201,12 @@ document.addEventListener('toggle', (ev) => {
 
 document.addEventListener('keydown', (ev) => {
   const dlg = $('#modal-root [role="dialog"]');
-  if (!dlg) { if (ev.key === 'Escape') hideToast(); return; }
+  if (!dlg) {
+    if (ev.key === 'Escape') { hideToast(); if (ui.noteAt) { ui.noteAt = null; render(); } return; }
+    const typing = ev.target.closest && ev.target.closest('textarea, input, select');
+    if (!typing && !ev.metaKey && !ev.ctrlKey && !ev.altKey && (ev.key || '').toLowerCase() === 'v' && route().view === 'review') { ev.preventDefault(); toggleRead(); }
+    return;
+  }
   if (ev.key === 'Escape') { ev.preventDefault(); closeModal(); return; }
   if (ev.key !== 'Tab') return;
   const f = [...dlg.querySelectorAll('button, [href], select, textarea, input, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
@@ -925,14 +1228,10 @@ $('#toast').addEventListener('click', hideToast);
 
 window.addEventListener('hashchange', () => {
   if ($('#modal-root').innerHTML) closeModal();
+  ui.noteAt = null;
   window.scrollTo(0, 0);
   render();
   focusHeading();
-  const rt = route();
-  if (rt.view === 'report' && S) {
-    loadReport(rt.topic, rt.n);
-    if (compareOn.has(`${rt.topic}/${rt.n}`)) loadReport(rt.topic, rt.n - 1);
-  }
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
   if (store.get('factory.theme')) return; // the user chose explicitly

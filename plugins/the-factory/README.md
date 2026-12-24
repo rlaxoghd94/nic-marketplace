@@ -1,8 +1,13 @@
-# the-factory
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="skills/dashboard/ui/logo/lockup-dark.svg">
+    <img src="skills/dashboard/ui/logo/lockup-light.svg" alt="the-factory" width="420">
+  </picture>
+</h1>
 
-A Claude Code plugin that takes a request from spec to a verified change, and stops for a human decision before anything is pushed.
+<p align="center">A Claude Code plugin that takes a request from spec to a verified change,<br>and stops for a human decision before anything is pushed.</p>
 
-한국어 문서: [README.ko.md](README.ko.md)
+<p align="center"><b>English</b> · <a href="README.ko.md">한국어</a></p>
 
 ## Pipeline
 
@@ -82,7 +87,19 @@ Where the wiki lives is the `wiki:` line of `PROJECT.md`: `.the-factory/wiki` by
 | --- | --- |
 | `/the-factory:dashboard [stop] [port]` | Open a live dashboard in the browser, or stop it |
 
-A topic's page answers, in this order: is anything waiting on you and what to do about it (the command to type, or the report to read), what the topic makes (the spec's goal and non-goals), where it is in spec → plan → build → verify → report → ship and how many tasks are done, what is being done right now in plain words, what is left as steps (tasks of one step run side by side, a later step waits for an earlier one), what happened so far as events, and how the newest report turned out (pass, fail and not-verified counts, risks by severity, where to look first). The topic list shows for each topic whether it waits on you, its goal in one line and its progress. Task IDs, agents, models, effort, branches, panes and the raw log are folded at the end of the page, and each attempt's report opens as its own page. All of it is read from files the run already writes (`spec.md`, `STATE.md`, `LOG.md`, the planner's work file, each task's work file, `attempts/`); nothing is summarised by a model, and a field a file does not have is left empty. It updates on its own as the files change. It reads `.the-factory/` and `rex` and nothing else: no hook, and it writes no factory file. Approve and Reject on a report only copy the reply and focus the orchestrator's pane, because a decision still has to be typed there by you. It is `skills/dashboard/server.py`, Python standard library only, on 127.0.0.1. While the verifier runs it shows how many criteria are judged so far. A report waiting for your decision is run through the same `report` gate the orchestrator uses, and the page says so when it no longer matches the verifier's result or the current code. A pane whose screen has not changed for ten minutes, and a topic in a working phase with no recorded progress for `pane-timeout-minutes`, appear under "Waiting on you", as do a blocked task, an open spec interview and an approved topic that is not shipped yet.
+The dashboard has five screens, and each counts one kind of thing, because tasks run side by side and one topic can hold several states at once.
+
+| Screen | One line is | It answers |
+| --- | --- | --- |
+| Sidebar | a topic, under the most urgent state in it: Waiting on you, Working or Shipped. Its second line says what is mixed inside, such as `1 waiting · 2 working · 2/6 done` | which topic to look at |
+| Inbox (the first screen) | something that needs your answer, from every topic: a permission prompt with what the pane shows, a report to decide on, a blocked task, an open spec interview, an approved topic that is not shipped, a run with no recorded progress | what you have to do now |
+| Topic | a task, under Waiting on you, Working, Next or Done. A running task shows the newest line of its pane; a row opens to its brief, the requirements it serves, the files it owns and its result. Above them: the six steps, the attempts as bars, the budget. Below: when each agent ran and when the topic waited on you, on one time axis. Beside them: events, the spec, the reports, and the run's raw state | what is going on in this topic |
+| Review (one per attempt) | a changed file, grouped by the task that owns it. The middle shows that file's diff, with what the report says about a line (risks, review notes, where to look first) under that line. The right holds the report: summary, criteria with their evidence, risks, the checks only you can do. Mark files as read to see how many lines are left; click a line number to leave a note, and Give feedback collects the notes | whether to approve |
+| Cost and history | a topic: its attempts, cost, share of the budget, time and the role that cost most | where time and money went |
+
+A done task's row has View changes, which opens the review screen on what is merged so far, filtered to that task, before any report exists. The tab title counts what waits on you, and the inbox can turn on browser notifications for new items while the tab is in the background.
+
+Everything is read from files the run already writes (`spec.md`, `STATE.md`, `LOG.md`, the planner's work file, each task's work file, `attempts/`, `usage.jsonl`), from `rex`, and, for changes, from git with read-only commands at the commits the report names. Nothing is summarised by a model, and a field a file does not have is left empty. No copy of a diff is kept: the file list is `git diff --numstat`, a file's diff is read when you open it, and a file belongs to the task whose `owns` matches it. Read marks and notes stay in your browser. It updates on its own as the files change. There is no hook, and it writes no factory file. Approve and Give feedback only copy the reply and focus the orchestrator's pane, because a decision still has to be typed there by you. It is `skills/dashboard/server.py`, Python standard library only, on 127.0.0.1. While the verifier runs it shows how many criteria are judged so far. A report waiting for your decision is run through the same `report` gate the orchestrator uses, and the review says so when it no longer matches the verifier's result or the current code. A pane whose screen has not changed for ten minutes, and a topic in a working phase with no recorded progress for `pane-timeout-minutes`, count as waiting on you.
 
 #### Time and cost
 
@@ -90,7 +107,7 @@ Every agent run is recorded in `<topic>/usage.jsonl`: which task and role, how l
 
 Cost is an estimate at the list prices in `usage.py` (with the date they were checked), counted once per reply. For a pane session that has ended, Claude Code's own total is used instead: it also counts side calls such as titles and web page summaries, which leave no usage in the transcript and make the estimate run 0 to 5 percent low. Either way it is not a bill; on a subscription it is what the same tokens would cost on the API. A Claude model that `usage.py` does not list yet is looked up on the public [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) when its run is recorded; the request carries nothing about you or the run, and the prices are cached in `~/.cache/the-factory/prices.json`. If the lookup fails, or the model still has no known price, it adds its tokens and no cost, and the page says so.
 
-The dashboard shows the topic's estimated cost, agent time, the time from the first run to the last, tokens, a breakdown by role and model, and the time and cost of each task (a retried task adds its runs up). Agent time adds up runs that ran side by side, so it is longer than the wall clock when tasks run in parallel; the page shows both. The report gets the same totals in its `Time and cost` section, and the topic list shows each topic's total. `usage.jsonl` survives `/the-factory:ship`.
+The Cost and history screen shows each topic's estimated cost, agent time, the time from the first run to the last and, per topic, a breakdown by role and model; a task's row on the topic screen shows its own time and cost (a retried task adds its runs up). Agent time adds up runs that ran side by side, so it is longer than the wall clock when tasks run in parallel; the page shows both. With `topic-budget-usd` set in `PROJECT.md`, each topic is shown against that budget, marked at 80 percent and when it is over; the budget warns and stops nothing. The report gets the same totals in its `Time and cost` section. `usage.jsonl` survives `/the-factory:ship`.
 
 The planner, implementer, test-writer and explorer have no command of their own: without a plan, a task and owned files they do nothing the main session would not do.
 
@@ -199,7 +216,7 @@ When a command runs in a rex terminal pane (`REX_BLOCK` is set), every agent it 
 ## Limits and known gaps
 
 - Model and effort defaults live in each agent's frontmatter; the planner may raise an implementer to opus per task.
-- `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`. `large-change-lines` (default 1000) is the size above which the report's summary says the change is larger than one review usually holds.
+- `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`. `large-change-lines` (default 1000) is the size above which the report's summary says the change is larger than one review usually holds. `topic-budget-usd` (unset by default) is the cost per topic the dashboard measures each topic against.
 - There is no general code-review agent, by design. A verdict comes only from running something; what the verifier sees by reading goes to the report as `Consider:`, `Nit:` or `FYI:` notes and never opens a fix round. The labels and the size guidance follow Google's [eng-practices](https://github.com/google/eng-practices).
 - rex pane mode and the librarian have not been exercised end to end. A pane agent that stops on a permission prompt is noticed only when its wait times out (`pane-timeout-minutes`), unless you see it first.
 - The wiki has no lint or consolidation pass yet. The librarian updates pages in place and changes at most five per ingest.

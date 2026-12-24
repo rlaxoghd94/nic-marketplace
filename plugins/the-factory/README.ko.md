@@ -1,8 +1,13 @@
-# the-factory
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="skills/dashboard/ui/logo/lockup-dark.svg">
+    <img src="skills/dashboard/ui/logo/lockup-light.svg" alt="the-factory" width="420">
+  </picture>
+</h1>
 
-요청을 spec에서 검증된 변경까지 끌고 간 뒤, 원격에 올리기 전에 사람의 결정을 기다리는 Claude Code 플러그인입니다.
+<p align="center">요청을 spec에서 검증된 변경까지 끌고 간 뒤,<br>원격에 올리기 전에 사람의 결정을 기다리는 Claude Code 플러그인입니다.</p>
 
-English: [README.md](README.md)
+<p align="center"><a href="README.md">English</a> · <b>한국어</b></p>
 
 ## 파이프라인
 
@@ -68,7 +73,19 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 | --- | --- |
 | `/the-factory:dashboard [stop] [port]` | 브라우저에서 실시간 대시보드를 열거나 멈춤 |
 
-주제 화면은 다음 순서로 답합니다. 당신을 기다리는 일이 있는지와 무엇을 하면 되는지(입력할 명령이나 읽을 보고서), 이 주제가 무엇을 만드는지(spec의 목표와 범위 밖), spec → plan → build → verify → report → ship 중 어디이고 task가 몇 개 중 몇 개 끝났는지, 지금 하는 일이 사람 말로 무엇인지, 앞으로 남은 일의 순서(한 단계의 task는 나란히 돌고, 뒤 단계는 앞 단계를 기다림), 지금까지 있었던 일(사건 단위), 최신 보고서의 결과(PASS·FAIL·미검증 수, 심각도별 위험 수, 먼저 볼 곳). 주제 목록에는 주제마다 기다리는 일이 있는지, 목표 한 줄, 진행 정도가 나옵니다. task ID, 에이전트, 모델, 추론 수준, 브랜치, pane, 원본 로그는 화면 끝에 접혀 있고, 시도마다 보고서를 별도 페이지로 엽니다. 모두 실행이 이미 쓰는 파일(`spec.md`, `STATE.md`, `LOG.md`, planner의 work 파일, task별 work 파일, `attempts/`)에서 읽습니다. 모델이 요약하는 내용은 없고, 파일에 없는 항목은 빈칸으로 둡니다. 파일이 바뀌면 화면도 스스로 갱신됩니다. `.the-factory/`와 `rex`만 읽습니다. hook을 쓰지 않고 factory 파일도 쓰지 않습니다. 보고서의 승인·거절 버튼은 답할 문장을 복사하고 orchestrator pane으로 포커스를 옮길 뿐입니다. 결정은 여전히 당신이 그 세션에 직접 입력해야 하기 때문입니다. 본체는 `skills/dashboard/server.py`이며 Python 표준 라이브러리만 쓰고 127.0.0.1에서만 열립니다. verifier가 도는 동안에는 지금까지 판정한 기준 수를 보여 줍니다. 결정을 기다리는 보고서는 오케스트레이터가 쓰는 것과 같은 `report` 게이트로 검사해, verifier 결과나 현재 코드와 어긋나면 화면에 알립니다. 화면이 10분 동안 바뀌지 않은 pane과, 작업 단계인데 `pane-timeout-minutes` 동안 기록 변화가 없는 주제는 "Waiting on you"에 올라옵니다. 막힌 task, 열려 있는 spec 인터뷰, 승인됐지만 아직 ship하지 않은 주제도 같습니다.
+대시보드는 화면이 다섯 개이고, 화면마다 한 가지 단위만 셉니다. task가 나란히 돌아서 주제 하나에 여러 상태가 섞이기 때문입니다.
+
+| 화면 | 한 줄의 단위 | 답하는 질문 |
+| --- | --- | --- |
+| 사이드바 | 주제. 그 안에서 가장 급한 상태를 따라 Waiting on you, Working, Shipped 중 하나에 들어갑니다. 둘째 줄에 `1 waiting · 2 working · 2/6 done`처럼 섞여 있는 상태를 적습니다 | 어느 주제를 볼까 |
+| 대기함 (첫 화면) | 당신의 답이 필요한 일. 모든 주제에서 모읍니다. pane에 보이는 내용이 달린 권한 요청, 결정할 보고서, 막힌 task, 열려 있는 spec 인터뷰, 승인됐지만 ship하지 않은 주제, 기록 변화가 없는 실행 | 지금 내가 할 일은 |
+| 주제 | task. Waiting on you, Working, Next, Done 중 하나에 들어갑니다. 실행 중인 task에는 pane의 최근 한 줄이 나오고, 행을 펼치면 brief, 맡은 요구사항, 소유 파일, 결과가 나옵니다. 위에는 여섯 단계와 시도 막대와 예산, 아래에는 에이전트가 돈 시간과 당신을 기다린 시간을 한 시간축에 그린 띠, 옆에는 사건·spec·보고서·실행 상태 원본 | 이 주제에서 무엇이 돌고 있나 |
+| 검토 (시도마다 하나) | 바뀐 파일. 소유한 task별로 묶습니다. 가운데에 그 파일의 diff가 나오고, 보고서가 어떤 줄에 대해 한 말(위험, 검토 메모, 먼저 볼 곳)은 그 줄 아래에 붙습니다. 오른쪽은 보고서입니다: 요약, 증거가 달린 기준, 위험, 사람만 할 수 있는 확인. 파일을 읽음으로 표시하면 남은 줄 수가 줄고, 줄 번호를 누르면 메모를 남길 수 있으며 Give feedback이 메모를 모읍니다 | 승인해도 되나 |
+| 비용과 이력 | 주제. 시도, 비용, 예산 대비 비율, 시간, 가장 많이 쓴 역할 | 시간과 돈이 어디에 들었나 |
+
+끝난 task의 행에는 View changes가 있어, 보고서가 나오기 전에도 지금까지 병합된 변경을 그 task로 걸러서 검토 화면으로 엽니다. 탭 제목에 당신을 기다리는 일의 수가 붙고, 대기함에서 브라우저 알림을 켜면 탭이 뒤에 있을 때 새 항목을 알려 줍니다.
+
+모두 실행이 이미 쓰는 파일(`spec.md`, `STATE.md`, `LOG.md`, planner의 work 파일, task별 work 파일, `attempts/`, `usage.jsonl`)과 `rex`에서 읽고, 변경 내용은 보고서가 적은 커밋 기준으로 git 읽기 전용 명령으로 읽습니다. 모델이 요약하는 내용은 없고, 파일에 없는 항목은 빈칸으로 둡니다. diff 사본은 저장하지 않습니다. 파일 목록은 `git diff --numstat`이고, 파일의 diff는 열 때 읽으며, 파일은 `owns`가 맞는 task에 속합니다. 읽음 표시와 메모는 브라우저에만 남습니다. 파일이 바뀌면 화면도 스스로 갱신됩니다. hook을 쓰지 않고 factory 파일도 쓰지 않습니다. Approve와 Give feedback은 답할 문장을 복사하고 orchestrator pane으로 포커스를 옮길 뿐입니다. 결정은 여전히 당신이 그 세션에 직접 입력해야 하기 때문입니다. 본체는 `skills/dashboard/server.py`이며 Python 표준 라이브러리만 쓰고 127.0.0.1에서만 열립니다. verifier가 도는 동안에는 지금까지 판정한 기준 수를 보여 줍니다. 결정을 기다리는 보고서는 오케스트레이터가 쓰는 것과 같은 `report` 게이트로 검사해, verifier 결과나 현재 코드와 어긋나면 검토 화면에 알립니다. 화면이 10분 동안 바뀌지 않은 pane과, 작업 단계인데 `pane-timeout-minutes` 동안 기록 변화가 없는 주제는 당신을 기다리는 일로 셉니다.
 
 #### 시간과 비용
 
@@ -76,7 +93,7 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 
 비용은 `usage.py`의 목록 가격(확인 날짜 포함)으로 응답마다 한 번씩 계산한 추정치입니다. 끝난 pane 세션은 Claude Code 자체 합계를 대신 씁니다. 이 값에는 제목 생성이나 웹 페이지 요약 같은 부가 호출도 들어가는데, 이런 호출은 transcript에 사용량이 남지 않아 추정치가 0~5% 낮게 나옵니다. 어느 쪽이든 청구액은 아니며, 구독 요금제라면 같은 토큰을 API로 썼을 때의 값입니다. `usage.py`에 아직 없는 Claude 모델은 실행을 기록할 때 공식 [가격 페이지](https://platform.claude.com/docs/en/about-claude/pricing)에서 찾습니다. 이 요청에는 사용자나 실행에 관한 정보가 들어가지 않으며, 가격은 `~/.cache/the-factory/prices.json`에 캐시됩니다. 조회에 실패하거나 그래도 가격을 모르는 모델은 토큰만 더하고 비용은 더하지 않으며, 화면에 그렇게 표시됩니다.
 
-대시보드는 주제의 추정 비용, 에이전트 시간, 첫 실행부터 마지막 실행까지의 시간, 토큰, 역할별·모델별 분해, 작업마다의 시간과 비용(재시도한 작업은 실행을 합산)을 보여 줍니다. 에이전트 시간은 나란히 돈 실행을 더한 값이라 병렬 작업이 있으면 실제 경과 시간보다 깁니다. 그래서 둘을 함께 보여 줍니다. 보고서의 `시간과 비용` 절에 같은 합계가 들어가고, 주제 목록에는 주제별 합계가 나옵니다. `usage.jsonl`은 `/the-factory:ship` 뒤에도 남습니다.
+비용과 이력 화면은 주제마다 추정 비용, 에이전트 시간, 첫 실행부터 마지막 실행까지의 시간을 보여 주고, 주제를 펼치면 역할별·모델별 분해가 나옵니다. 주제 화면의 task 행에는 그 task의 시간과 비용이 나옵니다(재시도한 작업은 실행을 합산). 에이전트 시간은 나란히 돈 실행을 더한 값이라 병렬 작업이 있으면 실제 경과 시간보다 깁니다. 그래서 둘을 함께 보여 줍니다. `PROJECT.md`에 `topic-budget-usd`를 정하면 주제마다 그 예산 대비 비율을 보여 주고 80%와 초과를 표시합니다. 예산은 알리기만 하고 아무것도 멈추지 않습니다. 보고서의 `시간과 비용` 절에 같은 합계가 들어갑니다. `usage.jsonl`은 `/the-factory:ship` 뒤에도 남습니다.
 
 ### 기억
 
@@ -199,7 +216,7 @@ claude plugin install the-factory@nic-marketplace --scope user
 ## 한도와 알려진 빈틈
 
 - 모델과 추론 수준의 기본값은 각 에이전트의 frontmatter에 있습니다. planner가 작업별로 implementer를 opus로 올릴 수 있습니다.
-- `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다. `large-change-lines`(기본 1000)를 넘으면 보고서 요약이 한 번에 리뷰하기에 큰 변경이라고 알립니다.
+- `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다. `large-change-lines`(기본 1000)를 넘으면 보고서 요약이 한 번에 리뷰하기에 큰 변경이라고 알립니다. `topic-budget-usd`(기본값 없음)는 대시보드가 주제마다 비용을 견주는 예산입니다.
 - 범용 코드 리뷰 에이전트는 의도적으로 두지 않습니다. 판정은 실행 결과로만 내립니다. verifier가 읽어서 본 것은 `Consider:`, `Nit:`, `FYI:` 메모로 보고서에 실리고 fix round를 만들지 않습니다. 라벨과 변경 크기 기준은 Google [eng-practices](https://github.com/google/eng-practices)를 따랐습니다.
 - rex pane 모드와 librarian은 아직 처음부터 끝까지 돌려 보지 못했습니다. 권한 프롬프트에서 멈춘 pane 에이전트는 사람이 먼저 보지 않는 한 대기 시간(`pane-timeout-minutes`)이 끝나야 알아챕니다.
 - 위키에는 아직 점검·통합 단계가 없습니다. librarian은 페이지를 제자리에서 고치고, 한 번 기록할 때 최대 다섯 페이지만 바꿉니다.

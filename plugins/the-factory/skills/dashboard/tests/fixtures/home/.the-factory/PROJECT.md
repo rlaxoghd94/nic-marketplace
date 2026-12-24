@@ -24,3 +24,4 @@ max-fix-rounds: 2
 ship-squash: yes
 panes: auto
 pane-timeout-minutes: 30
+topic-budget-usd: 10

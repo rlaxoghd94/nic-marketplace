@@ -1,0 +1,121 @@
+{
+ "topic": "checkout-retry",
+ "attempt": null,
+ "repos": [
+  {
+   "repo": "api",
+   "base": "main",
+   "head": "factory/checkout-retry",
+   "sha": "9ed719762e66",
+   "files": [
+    {
+     "path": "api/README.md",
+     "added": 1,
+     "deleted": 1,
+     "task": null
+    },
+    {
+     "path": "api/src/payments/idempotency.ts",
+     "added": 20,
+     "deleted": 0,
+     "task": "t2"
+    },
+    {
+     "path": "api/src/payments/retry.ts",
+     "added": 50,
+     "deleted": 6,
+     "task": "t1"
+    },
+    {
+     "path": "api/test/payments/retry.test.ts",
+     "added": 22,
+     "deleted": 0,
+     "task": "t4"
+    }
+   ],
+   "more": 0
+  },
+  {
+   "repo": "web",
+   "base": "main",
+   "head": "factory/checkout-retry",
+   "sha": "7334d541b00d",
+   "files": [
+    {
+     "path": "web/src/checkout/CheckoutPage.tsx",
+     "added": 9,
+     "deleted": 2,
+     "task": "t3"
+    },
+    {
+     "path": "web/src/checkout/RetryBanner.tsx",
+     "added": 18,
+     "deleted": 0,
+     "task": "t3"
+    },
+    {
+     "path": "web/src/checkout/useRetry.ts",
+     "added": 18,
+     "deleted": 0,
+     "task": "t3"
+    }
+   ],
+   "more": 0
+  }
+ ],
+ "problems": [],
+ "tasks": [
+  {
+   "id": "t1",
+   "title": "Retry endpoint for a failed payment",
+   "repo": "api",
+   "reqs": "R1-AC1, R1-AC2, R1-AC3",
+   "requirements": [
+    {
+     "id": "R1",
+     "title": "Retry endpoint"
+    }
+   ],
+   "status": "done"
+  },
+  {
+   "id": "t2",
+   "title": "Charge once however often the shopper retries",
+   "repo": "api",
+   "reqs": "R2-AC1, R2-AC2",
+   "requirements": [
+    {
+     "id": "R2",
+     "title": "Idempotency"
+    }
+   ],
+   "status": "done"
+  },
+  {
+   "id": "t3",
+   "title": "Retry button on the checkout page",
+   "repo": "web",
+   "reqs": "R3-AC1, R3-AC2",
+   "requirements": [
+    {
+     "id": "R3",
+     "title": "Retry button on the checkout page"
+    }
+   ],
+   "status": "done"
+  },
+  {
+   "id": "t4",
+   "title": "API tests for the retry limit",
+   "repo": "api",
+   "reqs": "R4-AC1",
+   "requirements": [
+    {
+     "id": "R4",
+     "title": "Payment tests"
+    }
+   ],
+   "status": "done"
+  }
+ ]
+}

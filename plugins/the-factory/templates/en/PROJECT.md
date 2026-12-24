@@ -45,7 +45,10 @@ ship-squash: yes
 panes: auto
 pane-timeout-minutes: 30
 large-change-lines: 1000
+topic-budget-usd: -
 
 `large-change-lines` is the total of added and deleted lines above which a report says the change is larger than one review usually holds.
+
+`topic-budget-usd` is what one topic may cost, in dollars, such as `10`. The dashboard shows each topic against it and marks 80 percent and over. It warns and stops nothing; `-` means no budget.
 
 `panes: auto` runs each agent in its own rex pane when the session is inside rex; `off` always uses in-process subagents.

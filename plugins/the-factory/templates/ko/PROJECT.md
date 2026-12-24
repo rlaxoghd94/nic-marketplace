@@ -45,7 +45,10 @@ ship-squash: yes
 panes: auto
 pane-timeout-minutes: 30
 large-change-lines: 1000
+topic-budget-usd: -
 
 `large-change-lines`는 추가·삭제 줄 수의 합이 이 값을 넘으면 보고서가 한 번에 리뷰하기에 큰 변경이라고 알리는 기준입니다.
+
+`topic-budget-usd`는 주제 하나에 쓸 수 있는 비용(달러)입니다. 예: `10`. 대시보드가 주제마다 이 예산 대비 비율을 보여 주고 80%와 초과를 표시합니다. 알리기만 하고 아무것도 멈추지 않습니다. `-`는 예산 없음입니다.
 
 `panes: auto`는 세션이 rex 안에서 돌 때 에이전트마다 rex pane을 따로 띄웁니다. `off`는 항상 프로세스 내 서브에이전트를 씁니다.
