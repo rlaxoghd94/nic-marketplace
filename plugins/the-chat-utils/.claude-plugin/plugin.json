@@ -1,0 +1,7 @@
+{
+  "name": "the-chat-utils",
+  "version": "0.1.0",
+  "description": "어느 프로젝트에서든 한 번 부르고 끝나는 작은 대화 보조 스킬 모음: 요청 다듬기(improve), 세션 인계 문서(handoff)",
+  "author": { "name": "nic" },
+  "keywords": ["prompt", "handoff", "session", "utilities"]
+}
