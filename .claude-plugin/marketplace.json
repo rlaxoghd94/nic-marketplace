@@ -12,6 +12,11 @@
       "name": "repo-diagrams",
       "source": "./plugins/repo-diagrams",
       "description": "Documents a local repository's modules and per-app flows as code-evidenced diagrams under docs/diagrams"
+    },
+    {
+      "name": "the-chat-utils",
+      "source": "./plugins/the-chat-utils",
+      "description": "Small one-shot conversation helpers for any project: improve a rough request into a full prompt, and write a handoff file for a new session"
     }
   ]
 }
