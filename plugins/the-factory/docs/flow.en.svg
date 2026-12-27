@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1"
-     width="2100" height="696" viewBox="0 0 2100 696" xml:lang="en" role="img" aria-labelledby="flow-en-title flow-en-desc"
+     width="2260" height="696" viewBox="0 0 2260 696" xml:lang="en" role="img" aria-labelledby="flow-en-title flow-en-desc"
      font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif"
      font-size="17" fill="#17283f">
-  <title id="flow-en-title">the-factory — From request to PR with parallel risk and UI reviews</title>
-  <desc id="flow-en-desc">After spec confirmation, the planner names entry points and the plan gate checks task order. When the topic branch is created, repositories with a configured UI also get a one-time screen baseline at the base commit. In wave 1, T1 (test-writer) writes failing acceptance tests for R1 while T3 (implementer) writes acceptance tests, code and detail tests for R2. Both tasks pass their own gates and merge into the topic branch. Only then does wave 2 start. T2 (implementer) runs T1’s tests for R1, confirms they fail, writes code to pass them and adds detail tests. Each implementer’s code and detail tests merge together after its task gate. After wave 2 merges, the integration check and simplifier run, followed by parallel reviews. The verifier always runs, the risk-reviewer runs when risk is flagged, and the ui-reviewer runs nine screen checks only when UI paths change. The verify and ui gates validate the respective verdicts before the orchestrator writes the report. Report approval, separate push and PR confirmations, and a wiki update follow.</desc>
+  <title id="flow-en-title">the-factory — From request to PR with screen design and mock review</title>
+  <desc id="flow-en-desc">For screen changes, the designer describes screens and builds mocks after the spec author drafts the spec. On small changes, the designer runs only on request. The human can pick a mock before the spec-critic reviews the draft. After spec confirmation, the planner names entry points and the plan gate checks task order. When the topic branch is created, repositories with a configured UI also get a one-time screen baseline at the base commit. In wave 1, T1 (test-writer) writes failing acceptance tests for R1 while T3 (implementer) writes acceptance tests, code and detail tests for R2. Both tasks pass their own gates and merge into the topic branch. Only then does wave 2 start. T2 (implementer) runs T1’s tests for R1, confirms they fail, writes code to pass them and adds detail tests. Each implementer’s code and detail tests merge together after its task gate. After wave 2 merges, the integration check and simplifier run, followed by parallel reviews. The verifier always runs, the risk-reviewer runs when risk is flagged, and the ui-reviewer runs ten screen checks only when UI paths change. U10 compares the built screens with the approved mock for elements, states and flow. It is skipped if no mock was chosen. The verify and ui gates validate the respective verdicts before the orchestrator writes the report. Report approval, separate push and PR confirmations, and a wiki update follow.</desc>
   <defs>
     <g id="step">
       <circle r="11" fill="#3059c9" stroke="#f8fafc" stroke-width="3"/>
@@ -24,29 +24,29 @@
   </defs>
 
   <!-- Command ribbon -->
-  <rect x="1" y="1" width="2098" height="694" rx="24" fill="#f8fafc" stroke="#c8d3e1" stroke-width="2"/>
-  <path d="M0 76 V24 Q0 0 24 0 H2076 Q2100 0 2100 24 V76 Z" fill="#152940"/>
-  <path d="M380 0 H1660 L1682 38 1660 76 H380 L402 38 Z" fill="#233c5b"/>
-  <path d="M380 1 402 38 380 75 M1660 1 1682 38 1660 75" stroke="#59718c" stroke-width="1.5" fill="none"/>
+  <rect x="1" y="1" width="2258" height="694" rx="24" fill="#f8fafc" stroke="#c8d3e1" stroke-width="2"/>
+  <path d="M0 76 V24 Q0 0 24 0 H2236 Q2260 0 2260 24 V76 Z" fill="#152940"/>
+  <path transform="translate(160 0)" d="M380 0 H1660 L1682 38 1660 76 H380 L402 38 Z" fill="#233c5b"/>
+  <path transform="translate(160 0)" d="M380 1 402 38 380 75 M1660 1 1682 38 1660 75" stroke="#59718c" stroke-width="1.5" fill="none"/>
   <g fill="none" stroke="#afcaff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
     <path d="M47 23 H64 L72 31 V53 H47 Z M63 23 V32 H72 M53 38 H66 M53 45 H62"/>
-    <path d="M450 27 H459 Q466 27 466 34 V42 Q466 49 473 49 H480 M450 49 H459 Q466 49 466 42 V34 Q466 27 473 27 H480 M474 21 480 27 474 33 M474 43 480 49 474 55"/>
-    <path d="M1736 23 V44 M1727 32 1736 23 1745 32 M1722 42 V53 H1750 V42"/>
+    <path transform="translate(160 0)" d="M450 27 H459 Q466 27 466 34 V42 Q466 49 473 49 H480 M450 49 H459 Q466 49 466 42 V34 Q466 27 473 27 H480 M474 21 480 27 474 33 M474 43 480 49 474 55"/>
+    <path transform="translate(160 0)" d="M1736 23 V44 M1727 32 1736 23 1745 32 M1722 42 V53 H1750 V42"/>
   </g>
   <g fill="#fff" font-size="23" font-weight="700">
     <text x="89" y="34">/the-factory:spec</text>
-    <text x="498" y="34">/the-factory:run</text>
-    <text x="1768" y="34">/the-factory:ship</text>
+    <text x="658" y="34">/the-factory:run</text>
+    <text x="1928" y="34">/the-factory:ship</text>
   </g>
   <g fill="#d4e0f2" font-size="16" font-weight="500">
     <text x="89" y="58">Main session · spec author</text>
-    <text x="498" y="58">Main session · orchestrator</text>
-    <text x="1768" y="58">Main session · orchestrator</text>
+    <text x="658" y="58">Main session · orchestrator</text>
+    <text x="1928" y="58">Main session · orchestrator</text>
   </g>
 
   <!-- Conditional reviews -->
   <g fill="none" stroke="#cbd6e2" stroke-width="1.5" stroke-dasharray="3 6">
-    <path d="M282 532 H1251 M282 620 H1251"/>
+    <path d="M282 532 H404 M424 532 H1411 M282 620 H390"/>
   </g>
   <g font-size="19" font-weight="650">
     <path d="M54 518 66 523 V531 Q66 539 54 546 Q42 539 42 531 V523 Z M49 531 53 535 60 527" fill="none" stroke="#ac316e" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
@@ -59,21 +59,32 @@
     <text x="82" y="649">Only when UI paths change</text>
   </g>
 
+  <!-- The selected mock becomes the reference for U10. -->
+  <path d="M414 375 V596 Q414 620 438 620 H1458" fill="none" stroke="#087f96" stroke-width="2.5" stroke-dasharray="2 7" stroke-linecap="round"/>
+  <text x="1411" y="604" text-anchor="end" font-size="16" font-weight="600" fill="#05687e">U10 · Compare screens with the approved mock</text>
+
+  <!-- Screen changes only: design and mock selection precede critique. -->
+  <g fill="none" stroke="#087f96" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M238 194 Q268 194 268 224 V292 Q268 316 292 316 H384 Q408 316 408 292 V218 Q408 194 431 194" stroke-width="5"/>
+    <path d="M354 309 362 316 354 323" stroke-width="3.5"/>
+  </g>
+
   <!-- Parallel reviews branch after simplification and rejoin after the verify gate. -->
-  <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(160 0)" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
     <path d="M1284 194 Q1300 194 1300 218 V508 Q1300 532 1324 532 H1414 Q1438 532 1438 508 V218 Q1438 194 1454 194" stroke="#bc397b"/>
     <path d="M1262 194 Q1281 194 1281 218 V596 Q1281 620 1305 620 H1441 Q1453 620 1453 608 V218 Q1453 194 1473 194" stroke="#087f96"/>
     <path d="M1402 613 1410 620 1402 627" stroke="#087f96" stroke-width="3.5"/>
-    <path d="M34 194 H2040" stroke="#3059c9"/>
+    <path d="M-126 194 H2040" stroke="#3059c9"/>
     <path d="M365 187 373 194 365 201 M1208 190 1213 194 1208 198 M1664 187 1672 194 1664 201" stroke="#3059c9" stroke-width="4"/>
   </g>
   <!-- Short leaders associate alternating captions with their commits. -->
   <g stroke="#96a8c1" stroke-width="1.6" fill="none">
-    <path d="M34 191 V142 M74 204 V219 M143 184 V164 M206 204 V219 M271 184 V164 M336 209 V219"/>
-    <path d="M410 184 V164 M472 209 V219 M536 184 V176 L566 158 M865 184 V164 M1195 184 V176 L1165 158 M1228 204 V219"/>
-    <path transform="translate(420 0)" d="M842 184 V164 M920 204 V219 M997 179 V164"/>
-    <path transform="translate(420 0)" d="M1053 204 L1084 219 M1107 179 V141 M1165 209 L1184 219 M1220 179 V164"/>
-    <path transform="translate(420 0)" d="M1280 204 V219 M1340 179 V164 M1402 209 V219 M1464 184 V164 M1517 209 V219 M1578 184 V164 M1620 204 V219"/>
+    <path d="M34 191 V142 M74 204 V219 M143 184 V164 M206 204 V219 M431 184 V164 M496 209 V219"/>
+    <path d="M296 326 L264 341 M380 331 L406 341"/>
+    <path transform="translate(160 0)" d="M410 184 V164 M472 209 V219 M536 184 V176 L566 158 M865 184 V164 M1195 184 V176 L1165 158 M1228 204 V219"/>
+    <path transform="translate(580 0)" d="M842 184 V164 M920 204 V219 M997 179 V164"/>
+    <path transform="translate(580 0)" d="M1053 204 L1084 219 M1107 179 V141 M1165 209 L1184 219 M1220 179 V164"/>
+    <path transform="translate(580 0)" d="M1280 204 V219 M1340 179 V164 M1402 209 V219 M1464 184 V164 M1517 209 V219 M1578 184 V164 M1620 204 V219"/>
   </g>
 
   <!-- spec -->
@@ -81,24 +92,33 @@
   <use xlink:href="#step" x="74" y="194"/>
   <use xlink:href="#step" x="143" y="194"/>
   <use xlink:href="#step" x="206" y="194"/>
-  <use xlink:href="#step" x="271" y="194"/>
-  <use xlink:href="#human" x="336" y="194"/>
+  <circle cx="296" cy="316" r="11" fill="#087f96" stroke="#f8fafc" stroke-width="3"/>
+  <use xlink:href="#human" x="380" y="316"/>
+  <use xlink:href="#step" x="431" y="194"/>
+  <use xlink:href="#human" x="496" y="194"/>
   <g text-anchor="middle" font-weight="650">
     <text x="74" y="240">librarian</text>
     <text x="143" y="128">explorer</text>
     <text x="206" y="240">spec author</text>
-    <text x="271" y="128">spec-critic</text>
-    <text x="336" y="240" fill="#a63816">Interview</text>
+    <text x="252" y="362" fill="#05687e">designer</text>
+    <text x="414" y="362" fill="#a63816">Pick a mock</text>
+    <text x="431" y="128">spec-critic</text>
+    <text x="496" y="240" fill="#a63816">Interview</text>
   </g>
   <g fill="#455971" text-anchor="middle" font-size="16">
     <text x="74" y="261">Recalls wiki</text>
     <text x="143" y="150">Scouts code</text>
     <text x="206" y="261">Drafts spec</text>
-    <text x="271" y="150">Finds gaps</text>
-    <text x="336" y="261">Answer questions</text>
-    <text x="336" y="282">Confirm spec</text>
+    <text x="338" y="240" fill="#05687e">Only when</text>
+    <text x="338" y="261" fill="#05687e">screens change</text>
+    <text x="252" y="383">Describes screens</text>
+    <text x="252" y="404">Builds mocks</text>
+    <text x="431" y="150">Finds gaps</text>
+    <text x="496" y="261">Answer questions</text>
+    <text x="496" y="282">Confirm spec</text>
   </g>
 
+  <g transform="translate(160 0)">
   <!-- run: plan, wave merges and integration -->
   <use xlink:href="#step" x="410" y="194"/>
   <use xlink:href="#gate" x="472" y="194"/>
@@ -220,7 +240,7 @@
     <text x="1340" y="655" fill="#05687e">ui-reviewer</text>
     <text x="1428" y="655">ui gate</text>
   </g>
-  <text x="1340" y="676" text-anchor="middle" fill="#455971" font-size="16">9 screen checks</text>
+  <text x="1340" y="676" text-anchor="middle" fill="#455971" font-size="16">10 screen checks</text>
 
   <g transform="translate(420 0)">
   <!-- run: verification, report, approval and recheck -->
@@ -285,6 +305,7 @@
       <text x="323" y="86">Automated gate</text>
       <text x="490" y="86">Human</text>
     </g>
+  </g>
   </g>
   </g>
 </svg>
