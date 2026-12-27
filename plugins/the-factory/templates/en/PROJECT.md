@@ -19,6 +19,13 @@ Per repository: the commit message convention seen in `git log` (or a rule file 
 
 - <repo>: <commit convention>; <instruction files>
 
+## UI
+
+One row per repository that has screens; leave the table empty when none has. A change under `ui-paths` (globs, comma-separated) calls the ui-reviewer. `serve` starts the app locally and `url` is where it then answers. `pages` are the paths it opens and `widths` the viewport widths, both comma-separated. The repository needs Playwright installed (`playwright` or `@playwright/test`); without it the screen checks are reported as not verified.
+
+| repo | ui-paths | serve | url | pages | widths |
+| --- | --- | --- | --- | --- | --- |
+
 ## Integrations
 
 `skill` is matched against installed skill names (the part after the last `:`). Set it to `off` to disable a slot; put any other skill name to swap the tool.

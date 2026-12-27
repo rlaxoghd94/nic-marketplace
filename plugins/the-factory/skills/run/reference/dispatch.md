@@ -15,6 +15,7 @@ Used by both `/the-factory:spec` (librarian, explorer, spec-critic) and `/the-fa
 | simplifier | sonnet / medium | files in one repository's topic diff, commits |
 | verifier | opus / high | work file |
 | risk-reviewer | opus / high | work file |
+| ui-reviewer | sonnet / high | work file; screenshots under `work/ui/`, through the probe |
 
 Pass `model` and `effort` to the Agent tool only where the task row or this table differs from the agent's own default (the planner at scale L; an implementer the planner raised to opus). This instruction is your authority to set them. Do not use the Agent tool's own worktree isolation: you create task worktrees yourself (`build.md`, step 3), so that it works the same in a single repository and in a workspace.
 
@@ -35,7 +36,7 @@ Work file: H/.the-factory/<topic>/work/<id>-<role>.md
 Repo: <name from the profile>    Work dir: <the repository, or the task's worktree>
 ```
 
-Agents that change or run code get exactly one `Repo` and `Work dir`. The planner, spec-critic, verifier and risk-reviewer get a table of every repository instead: name, path, and for the last two, `base` and `head`.
+Agents that change or run code get exactly one `Repo` and `Work dir`. The planner, spec-critic, verifier and risk-reviewer get a table of every repository instead: name, path, and for the last two, `base` and `head`. The ui-reviewer gets that table for the repositories whose UI paths changed only.
 
 Give each role exactly these inputs:
 
@@ -50,6 +51,7 @@ Give each role exactly these inputs:
 | simplifier | one repository's `base` and `head`; the spec's Constraints; the public interfaces the spec names, including those other repositories depend on; `Simplify skill: <resolved name or none>` | - |
 | verifier | path to `spec.md`; every repository's `base` and `head`; `Baseline: <path>` for a repository that has a baseline file | every work file, every earlier verdict, `attempts/`, the wiki, your own opinion of the result |
 | risk-reviewer | every repository's `base` and `head`; the spec's Goal and Constraints | implementers' and the verifier's work files |
+| ui-reviewer | path to `spec.md`; per repository whose UI paths changed: `base`, `head` and its row of PROJECT.md's UI table; `Probe: node <absolute path of scripts/ui_probe.cjs>`; `Shots: H/.the-factory/<topic>/work/ui/`; `Baseline: H/.the-factory/<topic>/ui-baseline-<repo>/probe.json` where that file exists | every work file, every earlier verdict, `attempts/`, the wiki, your own opinion of the screens |
 
 The verifier's value is that it has not heard the builders' account. Keep it that way even when it would save time. The wiki is part of that account: it is written from earlier builds, so neither the verifier nor the test-writer is ever pointed at it.
 

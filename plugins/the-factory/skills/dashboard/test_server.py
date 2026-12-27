@@ -527,6 +527,54 @@ class HttpTests(unittest.TestCase):
         c.close()
 
 
+class ScreenReviewTests(HttpTests):
+    """The ui-reviewer's part of a report, and the screenshots its probe left in work/ui/."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = os.path.join(tmp.name, "home")
+        shutil.copytree(HOME, self.home)
+        self.ui = os.path.join(self.home, ".the-factory", "checkout-retry", "work", "ui")
+        os.makedirs(self.ui)
+        with open(os.path.join(self.ui, "checkout-390.png"), "wb") as f:
+            f.write(b"\x89PNG fake")
+        with open(os.path.join(self.ui, "probe.json"), "w") as f:
+            f.write("{}")
+        super().setUp()
+
+    def test_state(self):
+        pass  # the inherited one reads the unchanged fixture home
+
+    def test_the_report_carries_checks_findings_and_what_was_noticed(self):
+        code, r = self.req("GET", "/api/topics/checkout-retry/attempts/2")
+        self.assertEqual(code, 200)
+        ui = r["ui"]
+        self.assertEqual([c["id"] for c in ui["checks"]], ["U%d" % i for i in range(1, 10)])
+        self.assertEqual((ui["checks"][1]["name"], ui["checks"][1]["verdict"]), ("overflow", "FAIL"))
+        self.assertEqual(len(ui["findings"]), 3)   # two findings and one pre-existing line
+        self.assertEqual(len(ui["looks"]), 2)
+        self.assertEqual(r["shots"], ["checkout-390.png"])
+        _code, s = self.req("GET", "/api/state")
+        a = next(t for t in s["topics"] if t["name"] == "checkout-retry")["attempts"][0]
+        self.assertEqual((a["ui_total"], a["ui_fail"], a["ui_unverified"], a["ui_looks"]), (9, 2, 0, 2))
+
+    def test_a_report_without_the_section_has_no_checks_and_an_older_attempt_lists_no_shots(self):
+        code, r = self.req("GET", "/api/topics/checkout-retry/attempts/1")
+        self.assertEqual(code, 200)
+        self.assertEqual(r["ui"], {"checks": [], "findings": [], "looks": []})
+        self.assertEqual(r["shots"], [])
+
+    def test_only_a_png_of_that_folder_is_served(self):
+        code, body = self.req("GET", "/api/topics/checkout-retry/shots/checkout-390.png")
+        self.assertEqual((code, body), (200, b"\x89PNG fake"))
+        for name in ("probe.json", "..%2F..%2FSTATE.md", "..%2Fplan-planner.md", "missing.png", ".png"):
+            code, _ = self.req("GET", "/api/topics/checkout-retry/shots/" + name)
+            self.assertEqual(code, 404, name)
+        code, _ = self.req("GET", "/api/topics/nope/shots/checkout-390.png")
+        self.assertEqual(code, 404)
+
+
 class MalformedHomeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

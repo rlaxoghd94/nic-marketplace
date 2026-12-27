@@ -17,7 +17,7 @@
 | 2 | Attack the spec, then interview the human | spec-critic, spec author |
 | 3 | Split the work and assign agents, models and effort | planner |
 | 4 | Build: acceptance tests for each AC first, then the code that passes them, in parallel worktrees where the plan allows | test-writer, implementer |
-| 5 | Reduce the merged change, then verify it against the spec | simplifier, verifier, risk-reviewer |
+| 5 | Reduce the merged change, then verify it against the spec | simplifier, verifier, risk-reviewer, ui-reviewer |
 | 6 | Report with evidence and ask for approval | orchestrator |
 | 7 | Classify feedback as a spec change or an implementation defect | orchestrator |
 | 8 | Repeat 3 to 7 until approved or a limit is reached | |
@@ -95,7 +95,7 @@ The dashboard has five screens, and each counts one kind of thing, because tasks
 | Sidebar | a topic, under the most urgent state in it: Waiting on you, Working or Shipped; a topic you gave up with `/the-factory:drop` sits under Dropped and counts as neither waiting nor working. Inside a topic, the tabs under its name (Tasks, Review, Cost and history) change what is shown below and leave the head as it is. Its second line says what is mixed inside, such as `1 waiting · 2 working · 2/6 done` | which topic to look at |
 | Inbox (the first screen) | something that needs your answer, from every topic: a permission prompt with what the pane shows, a report to decide on, a blocked task, an open spec interview, an approved topic that is not shipped, a run with no recorded progress | what you have to do now |
 | Topic | a task, under Waiting on you, Working, Next or Done. A running task shows the newest line of its pane; a row opens to its brief, the requirements it serves, the files it owns and its result. Above them: the six steps, the attempts as bars, the budget. Below: when each agent ran and when the topic waited on you, on one time axis. Beside them: events, the spec, the reports, and the run's raw state | what is going on in this topic |
-| Review (one per attempt) | a changed file, grouped by the task that owns it. The middle shows that file's diff, with what the report says about a line (risks, review notes, where to look first) under that line. The right holds the report: summary, criteria with their evidence, risks, the checks only you can do. Mark files as read to see how many lines are left; click a line number to leave a note, and Give feedback collects the notes | whether to approve |
+| Review (one per attempt) | a changed file, grouped by the task that owns it. The middle shows that file's diff, with what the report says about a line (risks, review notes, where to look first) under that line. The right holds the report: summary, criteria with their evidence, risks, the checks only you can do, and, when the change touched screens, Screens: the ui-reviewer's nine checks, its findings, what it noticed, and the screenshots it took. Mark files as read to see how many lines are left; click a line number to leave a note, and Give feedback collects the notes | whether to approve |
 | Cost and history | a topic: its attempts, cost, share of the budget, time and the role that cost most | where time and money went |
 
 A done task's row has View changes, which opens the review screen on what is merged so far, filtered to that task, before any report exists. The tab title counts what waits on you, and the inbox can turn on browser notifications for new items while the tab is in the background.
@@ -138,6 +138,7 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | simplifier | Smaller diff, same behaviour | topic diff | sonnet / medium |
 | verifier | Verdict per acceptance criterion, by execution; up to five labelled review notes from reading, which change no verdict | work file | opus / high |
 | risk-reviewer | Security, data, deployment and dependency risk | work file | opus / high |
+| ui-reviewer | Opens the running app in a headless browser at each configured width when a change touches a repository's UI paths, and checks a fixed list: errors, sideways scroll, states, keyboard, contrast, target size, clipped text, names, tokens. A new finding opens a fix task; what it merely notices does not | work file, screenshots in `work/ui/` | sonnet / high |
 
 None of them can spawn other agents, talk to the human, or reach the remote.
 
@@ -158,6 +159,7 @@ None of them can spawn other agents, talk to the human, or reach the remote.
 | A task changes only the files it owns | `scripts/check.py <home> <topic> task <id> --since <commit>` must exit 0 before a task counts as done and is merged: the work file says `DONE`, there is a commit, nothing owned is left uncommitted, and every changed file matches the task's `owns`. A fix task must also name its root cause |
 | A verdict is acted on only when it is complete and current | `scripts/check.py <home> <topic> verify` must exit 0 before the orchestrator acts on a verifier's result: every AC of the spec has exactly one verdict, every `PASS` and `FAIL` carries evidence, `STATUS` agrees with the rows, and each repository's judged head is the current tip of its topic branch, read by name so a branch checked out in another worktree needs no extra registration |
 | The report says what the verifier said, about the code as it is | `scripts/check.py <home> <topic> report` must exit 0 after the report is written and again before an approval is recorded: the AC table equals the verifier's, and `head` and `tree` are current |
+| A screen review is acted on only when it is complete and current | `scripts/check.py <home> <topic> ui` must exit 0 before the orchestrator acts on a ui-reviewer's result: each of the nine checks has exactly one verdict, every `PASS` and `FAIL` carries evidence, every `FAIL` has a finding that says what was seen, `STATUS` agrees with the rows, and the judged heads are the current tips. The `report` gate then requires the report to carry that table unchanged |
 | In a pane, an agent is finished only when its work file says so | `scripts/await_work.py` waits for a work file newer than the brief with a `STATUS` that ends that role's work; a file that merely exists, says `RUNNING`, or is left from an earlier round does not count |
 | Test independence, no behaviour change in simplification | agent instructions only |
 

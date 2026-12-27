@@ -55,6 +55,11 @@
   "none"
  ],
  "review_notes": [],
+ "ui": {
+  "checks": [],
+  "findings": [],
+  "looks": []
+ },
  "change": "api 6 files +212 -48",
  "simplification": "simplifier ran once: nothing to reduce.",
  "decision": "approved",

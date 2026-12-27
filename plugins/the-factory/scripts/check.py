@@ -4,6 +4,7 @@
     python3 check.py <home> <topic> plan
     python3 check.py <home> <topic> task <id> --since <commit> [--fix]
     python3 check.py <home> <topic> verify|report [--verifier <path>]
+    python3 check.py <home> <topic> ui
 
 <home> is the folder that contains .the-factory/. Reads files and `git rev-parse`; writes nothing.
 Exit 0 and `ok` when the gate holds. Exit 1 with one line per problem otherwise. Exit 2 on a usage
@@ -18,7 +19,11 @@ task:   the task's work file says DONE (with a root cause when --fix), it commit
 verify: the verifier's work file is finished, accounts for every AC of the spec exactly once with a
         valid verdict and evidence behind every PASS and FAIL, its STATUS agrees with its rows, and its Ranges end at the tip of each repository's topic branch.
 report: verify holds, and attempts/<attempt>.md carries the verifier's table unchanged and the
-        current head and tree of every repository.
+        current head and tree of every repository. When a ui-reviewer wrote a work file, the report
+        carries its Checks table unchanged too.
+ui:     the ui-reviewer's work file is finished, gives each of U1..U9 exactly one verdict with
+        evidence behind every PASS and FAIL and a finding behind every FAIL, its STATUS agrees with
+        its rows, and the Ranges it names end at the tip of those repositories' topic branches.
 
 Tables are found by their header row and IDs by their shape, so files written from the ko
 templates (translated headings) are read the same way.
@@ -29,7 +34,9 @@ import re
 import subprocess
 import sys
 
-GATES = ("plan", "task", "verify", "report")
+GATES = ("plan", "task", "verify", "report", "ui")
+UI_CHECKS = tuple("U%d" % i for i in range(1, 10))
+UI_VERDICTS = ("PASS", "FAIL", "UNVERIFIED", "N/A")
 TASK_COLUMNS = ("id", "repo", "reqs", "agent", "model/effort", "owns", "after", "parallel", "status", "merged", "work")
 TASK_ID = re.compile(r"[A-Za-z]+[0-9]+[A-Za-z]?")
 VERIFIER_STATUS = ("PASS", "FAIL", "INCOMPLETE")
@@ -135,6 +142,24 @@ def ac_rows(text):
     if rows is None:
         return None
     return [tuple(squash(c) for c in r[:4]) for r in rows if not blank(r[0])]
+
+
+def ui_rows(text):
+    """The `| check | verdict | evidence |` table as [(check id, verdict cell, evidence)], or None."""
+    rows = table(text, ("check", "verdict"), limit=3)
+    if rows is None:
+        return None
+    out = []
+    for r in rows:
+        m = re.match(r"[`*]*(U\d+)\b", r[0].strip())
+        if m:
+            out.append((m.group(1), squash(r[1]), squash(r[2])))
+    return out
+
+
+def ui_verdict_of(cell):
+    m = re.match(r"(PASS|FAIL|UNVERIFIED|N/A)(?![\w/])", cell.strip().strip("*`"))
+    return m.group(1) if m else None
 
 
 def ranges_of(text):
@@ -270,6 +295,7 @@ class Topic:
         self.verifier_path = verifier_path or self.latest_verifier()
         self.repos = []                      # [(name, head, tree)] for every row of STATE.md's Repos table
         self.verifier_rows = None
+        self.ui_path = self.latest("ui-reviewer")
 
     def name(self, path):
         rel = os.path.relpath(path, self.dir)
@@ -278,9 +304,12 @@ class Topic:
     def add(self, where, what):
         self.problems.append("%s: %s" % (where, what))
 
-    def latest_verifier(self):
-        found = glob.glob(os.path.join(glob.escape(self.dir), "work", "*-verifier.md"))
+    def latest(self, role):
+        found = glob.glob(os.path.join(glob.escape(self.dir), "work", "*-%s.md" % role))
         return max(found, key=os.path.getmtime) if found else None
+
+    def latest_verifier(self):
+        return self.latest("verifier")
 
     def state_repos(self):
         state = read(os.path.join(self.dir, "STATE.md"))
@@ -561,17 +590,69 @@ class Topic:
                 if v == "FAIL":
                     self.add(vf, "STATUS is %s but %s is FAIL; a FAIL row requires STATUS: FAIL" % (status, ac))
 
-    def check_ranges(self, vf, text):
+    def check_ranges(self, vf, text, every=True):
         ranges = ranges_of(text)
-        if ranges is None:
+        if not ranges:
             self.add(vf, "no Ranges: line")
             return
         for name, head, _tree in self.repos:
             if name not in ranges:
-                self.add(vf, "Ranges does not name repository %s" % name)
+                if every:
+                    self.add(vf, "Ranges does not name repository %s" % name)
             elif not sha_matches(ranges[name], head):
                 self.add(vf, "Ranges head for %s is %s but %s is at %s; the verdict is for another commit"
                          % (name, ranges[name], self.refs[name], head[:12]))
+
+    # ---- gate: ui ----
+
+    def ui(self):
+        self.repos = self.state_repos()
+        if self.ui_path is None:
+            self.add("work/", "no ui-reviewer work file (*-ui-reviewer.md); the ui-reviewer has not written one")
+            return
+        text = read(self.ui_path)
+        uf = self.name(self.ui_path)
+        if text is None:
+            self.add(uf, "ui-reviewer work file cannot be read")
+            return
+        status = status_of(text)
+        if status is None:
+            self.add(uf, "no STATUS: line")
+        elif status == "RUNNING":
+            self.add(uf, "STATUS is RUNNING; the ui-reviewer did not finish")
+        elif status not in VERIFIER_STATUS:
+            self.add(uf, "STATUS is %r; expected one of %s" % (status, " | ".join(VERIFIER_STATUS)))
+        rows = ui_rows(text)
+        if rows is None:
+            self.add(uf, "no `| check | verdict | evidence |` table")
+        else:
+            seen = [r[0] for r in rows]
+            for check in UI_CHECKS:
+                if seen.count(check) != 1:
+                    self.add(uf, "%s has %d rows; each check gets exactly one" % (check, seen.count(check)))
+            verdicts = {}
+            for check, cell, evidence in rows:
+                v = ui_verdict_of(cell)
+                verdicts.setdefault(check, v)
+                if check not in UI_CHECKS:
+                    self.add(uf, "%s is not one of %s..%s" % (check, UI_CHECKS[0], UI_CHECKS[-1]))
+                elif v is None:
+                    self.add(uf, "%s verdict is %r; it must start with one of %s" % (check, cell, " | ".join(UI_VERDICTS)))
+                elif v in ("PASS", "FAIL") and blank(evidence):
+                    self.add(uf, "%s is %s with no evidence" % (check, v))
+                if v == "FAIL" and not re.search(r"^###\s+F\d+\s+%s\b" % check, text, flags=re.M):
+                    self.add(uf, "%s is FAIL but no `### F<n> %s ...` finding says what was seen" % (check, check))
+            failed = [c for c, v in verdicts.items() if v == "FAIL"]
+            open_ = [c for c, v in verdicts.items() if v == "UNVERIFIED"]
+            if status == "FAIL" and not failed:
+                self.add(uf, "STATUS is FAIL but no check is FAIL")
+            elif status in ("PASS", "INCOMPLETE") and failed:
+                self.add(uf, "STATUS is %s but %s is FAIL; a FAIL row requires STATUS: FAIL" % (status, failed[0]))
+            elif status == "PASS" and open_:
+                self.add(uf, "STATUS is PASS but %s is UNVERIFIED" % open_[0])
+            elif status == "INCOMPLETE" and not open_:
+                self.add(uf, "STATUS is INCOMPLETE but no check is UNVERIFIED")
+        self.check_ranges(uf, text, every=False)
 
     # ---- gate: report ----
 
@@ -592,6 +673,9 @@ class Topic:
             self.add(rel, "no `| AC | repo | verdict | evidence |` table")
         elif self.verifier_rows is not None:
             self.compare_rows(rel, rows)
+
+        if self.ui_path is not None:
+            self.compare_ui(rel, text)
 
         header = table(text, ("repo", "branch", "base", "head", "tree"))
         if header is None:
@@ -633,6 +717,25 @@ class Topic:
             self.add(rel, "an AC has more than one row in the report")
 
 
+    def compare_ui(self, rel, text):
+        theirs = ui_rows(read(self.ui_path) or "")
+        uf = self.name(self.ui_path)
+        mine = ui_rows(text)
+        if theirs is None:
+            return
+        if mine is None:
+            self.add(rel, "%s exists but the report has no `| check | verdict | evidence |` table" % uf)
+            return
+        got = {r[0]: r for r in mine}
+        for want in theirs:
+            row = got.get(want[0])
+            if row is None:
+                self.add(rel, "%s is in %s but has no row in the report" % (want[0], uf))
+            elif row[1:] != want[1:]:
+                self.add(rel, "%s differs from %s: report has %r, ui-reviewer has %r"
+                         % (want[0], uf, " | ".join(row[1:]), " | ".join(want[1:])))
+
+
 def problems(home, topic, gate, verifier_path=None, task=None, since=None, fix=False):
     """Why `gate` does not hold for the topic, one string per problem. Empty when it holds."""
     if gate not in GATES:
@@ -644,6 +747,8 @@ def problems(home, topic, gate, verifier_path=None, task=None, since=None, fix=F
         if not task or not since:
             raise ValueError("the task gate needs a task id and --since <commit>")
         t.task(task, since, fix)
+    elif gate == "ui":
+        t.ui()
     else:
         t.verify()
         if gate == "report":
@@ -652,7 +757,7 @@ def problems(home, topic, gate, verifier_path=None, task=None, since=None, fix=F
 
 
 USAGE = ("usage: check.py <home> <topic> plan | task <id> --since <commit> [--fix] | "
-         "verify|report [--verifier <path>]")
+         "verify|report [--verifier <path>] | ui")
 
 
 def main(argv):

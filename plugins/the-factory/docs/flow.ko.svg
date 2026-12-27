@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1"
-     width="2100" height="588" viewBox="0 0 2100 588" xml:lang="ko" role="img" aria-labelledby="flow-ko-title flow-ko-desc"
+     width="2100" height="696" viewBox="0 0 2100 696" xml:lang="ko" role="img" aria-labelledby="flow-ko-title flow-ko-desc"
      font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif"
      font-size="17" fill="#17283f">
-  <title id="flow-ko-title">the-factory — 요청부터 PR 생성까지 두 wave로 나누어 빌드하는 흐름</title>
-  <desc id="flow-ko-desc">spec 확정 후 planner가 입구를 지정하고 plan 게이트가 작업 순서를 확인합니다. wave 1에서 T1의 test-writer는 R1의 실패하는 인수 테스트를 작성하고, 동시에 T3의 implementer는 R2의 인수 테스트와 코드, 세부 테스트를 작성합니다. 두 작업이 각자의 task 게이트를 통과해 토픽 브랜치에 병합되면 wave 2가 시작됩니다. T2의 implementer는 T1의 R1 테스트를 실행해 실패를 확인하고, 테스트를 통과하는 코드를 작성한 뒤 세부 테스트를 추가합니다. 각 구현 작업의 코드와 세부 테스트는 task 게이트 통과 후 함께 병합됩니다. wave 2 병합 후 통합 검사, 검증과 위험 검토, 보고서 승인을 거쳐 push와 PR 생성을 따로 확인하고 위키를 갱신합니다.</desc>
+  <title id="flow-ko-title">the-factory — 요청부터 PR 생성까지 위험 검토와 화면 검토를 병렬로 진행하는 흐름</title>
+  <desc id="flow-ko-desc">spec 확정 후 planner가 입구를 지정하고 plan 게이트가 작업 순서를 확인합니다. UI가 설정된 저장소에서는 토픽 브랜치를 만들 때 기준 커밋에서 화면 기준선도 한 번 측정합니다. wave 1에서 T1의 test-writer는 R1의 실패하는 인수 테스트를 작성하고, 동시에 T3의 implementer는 R2의 인수 테스트와 코드, 세부 테스트를 작성합니다. 두 작업이 각자의 task 게이트를 통과해 토픽 브랜치에 병합되면 wave 2가 시작됩니다. T2의 implementer는 T1의 R1 테스트를 실행해 실패를 확인하고, 테스트를 통과하는 코드를 작성한 뒤 세부 테스트를 추가합니다. 각 구현 작업의 코드와 세부 테스트는 task 게이트 통과 후 함께 병합됩니다. wave 2 병합 후 통합 검사와 simplifier 작업을 마치면 검토를 병렬로 진행합니다. verifier는 항상 실행하며, 위험이 감지되면 risk-reviewer가 검토하고 UI 경로가 변경된 경우에만 ui-reviewer가 화면에서 9가지 항목을 점검합니다. verify 게이트와 ui 게이트가 각각 판정 결과를 확인한 뒤 orchestrator가 보고서를 작성합니다. 보고서 승인 후 push와 PR 생성을 따로 확인하고 위키를 갱신합니다.</desc>
   <defs>
     <g id="step">
       <circle r="11" fill="#3059c9" stroke="#f8fafc" stroke-width="3"/>
@@ -24,7 +24,7 @@
   </defs>
 
   <!-- Command ribbon -->
-  <rect x="1" y="1" width="2098" height="586" rx="24" fill="#f8fafc" stroke="#c8d3e1" stroke-width="2"/>
+  <rect x="1" y="1" width="2098" height="694" rx="24" fill="#f8fafc" stroke="#c8d3e1" stroke-width="2"/>
   <path d="M0 76 V24 Q0 0 24 0 H2076 Q2100 0 2100 24 V76 Z" fill="#152940"/>
   <path d="M380 0 H1660 L1682 38 1660 76 H380 L402 38 Z" fill="#233c5b"/>
   <path d="M380 1 402 38 380 75 M1660 1 1682 38 1660 75" stroke="#59718c" stroke-width="1.5" fill="none"/>
@@ -44,27 +44,35 @@
     <text x="1768" y="58">메인 세션 · orchestrator</text>
   </g>
 
-  <!-- Risk review -->
+  <!-- Conditional reviews -->
   <g fill="none" stroke="#cbd6e2" stroke-width="1.5" stroke-dasharray="3 6">
-    <path d="M282 532 H1251"/>
+    <path d="M282 532 H1251 M282 620 H1251"/>
   </g>
   <g font-size="19" font-weight="650">
     <path d="M54 518 66 523 V531 Q66 539 54 546 Q42 539 42 531 V523 Z M49 531 53 535 60 527" fill="none" stroke="#ac316e" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
     <text x="82" y="538" fill="#9c255e">위험 검토</text>
+    <path d="M43 609 H65 Q68 609 68 612 V625 Q68 628 65 628 H43 Q40 628 40 625 V612 Q40 609 43 609 Z M54 628 V633 M47 633 H61" fill="none" stroke="#087f96" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="82" y="626" fill="#05687e">화면 검토</text>
+  </g>
+  <g fill="#455971" font-size="16">
+    <text x="82" y="561">위험 감지 시</text>
+    <text x="82" y="649">UI 경로 변경 시에만</text>
   </g>
 
-  <!-- Topic branch and concurrent risk review -->
+  <!-- Parallel reviews branch after simplification and rejoin after the verify gate. -->
   <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
-    <path transform="translate(240 0)" d="M1022 194 Q1041 194 1041 224 V501 Q1041 532 1072 532 H1127 Q1158 532 1158 501 V224 Q1158 194 1177 194" stroke="#bc397b"/>
+    <path d="M1284 194 Q1300 194 1300 218 V508 Q1300 532 1324 532 H1414 Q1438 532 1438 508 V218 Q1438 194 1454 194" stroke="#bc397b"/>
+    <path d="M1262 194 Q1281 194 1281 218 V596 Q1281 620 1305 620 H1441 Q1453 620 1453 608 V218 Q1453 194 1473 194" stroke="#087f96"/>
+    <path d="M1402 613 1410 620 1402 627" stroke="#087f96" stroke-width="3.5"/>
     <path d="M34 194 H2040" stroke="#3059c9"/>
     <path d="M365 187 373 194 365 201 M1208 190 1213 194 1208 198 M1664 187 1672 194 1664 201" stroke="#3059c9" stroke-width="4"/>
   </g>
   <!-- Short leaders associate alternating captions with their commits. -->
   <g stroke="#96a8c1" stroke-width="1.6" fill="none">
     <path d="M34 191 V142 M74 204 V219 M143 184 V164 M206 204 V219 M271 184 V164 M336 209 V219"/>
-    <path d="M410 184 V164 M472 209 V219 M536 184 V164 M865 184 V164 M1195 184 V176 L1165 158 M1228 204 V219"/>
+    <path d="M410 184 V164 M472 209 V219 M536 184 V176 L566 158 M865 184 V164 M1195 184 V176 L1165 158 M1228 204 V219"/>
     <path transform="translate(420 0)" d="M842 184 V164 M920 204 V219 M997 179 V164"/>
-    <path transform="translate(420 0)" d="M1053 204 V219 M1107 179 V141 M1165 209 V219 M1220 179 V164"/>
+    <path transform="translate(420 0)" d="M1053 204 L1084 219 M1107 179 V141 M1165 209 L1184 219 M1220 179 V164"/>
     <path transform="translate(420 0)" d="M1280 204 V219 M1340 179 V164 M1402 209 V219 M1464 184 V164 M1517 209 V219 M1578 184 V164 M1620 204 V219"/>
   </g>
 
@@ -101,7 +109,7 @@
   <g text-anchor="middle" font-weight="650">
     <text x="410" y="106">planner</text>
     <text x="472" y="240">plan 게이트</text>
-    <text x="536" y="128">토픽 브랜치</text>
+    <text x="596" y="106">토픽 브랜치</text>
     <text x="865" y="128">wave 1 병합</text>
     <text x="1138" y="128">wave 2 병합</text>
     <text x="1228" y="240">통합 검사</text>
@@ -110,7 +118,8 @@
     <text x="410" y="128">작업 분할,</text>
     <text x="410" y="150">입구 지정</text>
     <text x="472" y="261">test-writer 우선</text>
-    <text x="536" y="150">기준 상태 검사</text>
+    <text x="596" y="128">기준 상태 검사</text>
+    <text x="596" y="150">화면 기준선 (UI 저장소)</text>
     <text x="865" y="150">토픽 브랜치로</text>
     <text x="1138" y="150">토픽 브랜치로</text>
   </g>
@@ -202,9 +211,18 @@
     </g>
   </g>
 
-  <circle cx="1340" cy="532" r="11" fill="#bc397b" stroke="#f8fafc" stroke-width="3"/>
+  <circle cx="1369" cy="532" r="11" fill="#bc397b" stroke="#f8fafc" stroke-width="3"/>
+  <circle cx="1340" cy="620" r="11" fill="#087f96" stroke="#f8fafc" stroke-width="3"/>
+  <use xlink:href="#gate" x="1428" y="620"/>
+  <g text-anchor="middle" font-weight="650">
+    <text x="1369" y="567" fill="#9c255e">risk-reviewer</text>
+    <text x="1340" y="655" fill="#05687e">ui-reviewer</text>
+    <text x="1428" y="655">ui 게이트</text>
+  </g>
+  <text x="1340" y="676" text-anchor="middle" fill="#455971" font-size="16">화면 점검 9개</text>
+
   <g transform="translate(420 0)">
-  <!-- run: concurrent review joins at verification, then approval and recheck -->
+  <!-- run: verification, report, approval and recheck -->
   <use xlink:href="#step" x="842" y="194"/>
   <use xlink:href="#step" x="920" y="194"/>
   <use xlink:href="#gate" x="997" y="194"/>
@@ -215,16 +233,16 @@
   <g text-anchor="middle" font-weight="650">
     <text x="842" y="150">simplifier</text>
     <text x="920" y="240">verifier</text>
-    <text x="920" y="567" fill="#9c255e">risk-reviewer</text>
     <text x="997" y="150">verify 게이트</text>
-    <text x="1053" y="240">orchestrator</text>
+    <text x="1094" y="240">orchestrator</text>
     <text x="1107" y="128">report 게이트</text>
-    <text x="1165" y="240" fill="#a63816">보고서</text>
+    <text x="1188" y="240" fill="#a63816">보고서</text>
     <text x="1220" y="106">report 게이트</text>
   </g>
   <g fill="#455971" text-anchor="middle" font-size="16">
-    <text x="1053" y="261">보고서 작성</text>
-    <text x="1165" y="261">승인</text>
+    <text x="920" y="261">항상 실행</text>
+    <text x="1094" y="261">보고서 작성</text>
+    <text x="1188" y="261">승인</text>
     <text x="1220" y="128">재검사</text>
     <text x="1220" y="150">승인 트리 기록</text>
   </g>
