@@ -83,6 +83,75 @@ class ProbeTests(unittest.TestCase):
         self.assertIn('/index.html @390 html > body > p.faint "Too faint to read"', run.stdout)
         self.assertEqual(sum(line.endswith("(known)") for line in run.stdout.splitlines()), len(self.findings("/index.html", 390)))
 
+    def states(self, *states):
+        path = os.path.join(self.out, "states.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(list(states), f)
+        return path
+
+    def result(self, name, width=390):
+        with open(os.path.join(self.out, "probe.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        return next(r for r in data["results"] if r.get("state") == name and r["width"] == width)
+
+    def test_a_state_behind_an_action_or_a_failed_request_is_reached_measured_and_shot(self):
+        path = self.states(
+            {"name": "saved", "page": "/states.html", "steps": [{"fill": "#name", "value": "Ada"}, {"click": "#save"}], "wait": "#note"},
+            {"name": "invalid", "page": "/states.html", "steps": [{"click": "text=Save"}], "wait": "#note"},
+            {"name": "error", "page": "/states.html", "fail": ["**/data.json"], "wait": "#failed"},
+            {"name": "none", "page": "/states.html", "respond": {"**/data.json": {"json": []}}, "wait": "#none"},
+            {"name": "down", "page": "/states.html", "respond": {"**/data.json": {"status": 500}}, "wait": "#failed"})
+        run = probe(self.out, "--pages", "/states.html", "--widths", "390,1440", "--states", path)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("probed 12 loads", run.stdout)
+        for name in ("saved", "invalid", "error", "none", "down"):
+            r = self.result(name)
+            self.assertTrue(r["reached"], r)
+            self.assertEqual(r["shot"], "states-html-%s-390.png" % name)
+            self.assertTrue(os.path.getsize(os.path.join(self.out, r["shot"])) > 0)
+            self.assertIn("STATE %s /states.html @1440: reached, states-html-%s-1440.png" % (name, name), run.stdout)
+        # the page as loaded is clean; the faint text exists only after the action
+        self.assertEqual(self.findings("/states.html", 390), [])
+        self.assertEqual([(f["check"], f["text"]) for f in self.result("invalid")["findings"]], [("U5", "A name is needed")])
+        self.assertIn('U5 /states.html [invalid] @390', run.stdout)
+        # a request the state fails or answers on purpose is not an error of the page
+        for name in ("saved", "error", "none", "down"):
+            self.assertEqual(self.result(name)["findings"], [], name)
+
+    def test_a_state_that_cannot_be_reached_says_why_and_is_not_measured(self):
+        path = self.states(
+            {"name": "gone", "page": "/states.html", "steps": [{"click": "#no-such-button"}]},
+            {"name": "silent", "page": "/states.html", "steps": [{"click": "#save"}], "wait": "#never"},
+            {"name": "unasked", "page": "/states.html", "fail": ["**/other.json"]})
+        run = probe(self.out, "--pages", "/states.html", "--widths", "390", "--states", path)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        for name, why in (("gone", "step 1"), ("silent", "nothing visible matches #never"), ("unasked", "no request matched **/other.json")):
+            r = self.result(name)
+            self.assertFalse(r["reached"])
+            self.assertIn(why, r["why"])
+            self.assertEqual(r["findings"], [])
+            self.assertTrue(os.path.exists(os.path.join(self.out, r["shot"])))
+            self.assertIn("STATE %s /states.html @390: NOT REACHED: " % name, run.stdout)
+
+    def test_a_finding_of_a_state_is_known_only_when_the_baseline_saw_that_state(self):
+        path = self.states({"name": "invalid", "page": "/states.html", "steps": [{"click": "#save"}], "wait": "#note"})
+        base = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, base, True)
+        self.assertEqual(probe(base, "--pages", "/states.html", "--widths", "390", "--states", path, "--no-shots").returncode, 0)
+        run = probe(self.out, "--pages", "/states.html", "--widths", "390", "--states", path, "--baseline", os.path.join(base, "probe.json"))
+        self.assertEqual([f["known"] for f in self.result("invalid")["findings"]], [True])
+        other = self.states({"name": "again", "page": "/states.html", "steps": [{"click": "#save"}], "wait": "#note"})
+        run = probe(self.out, "--pages", "/states.html", "--widths", "390", "--states", other, "--baseline", os.path.join(base, "probe.json"))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual([f["known"] for f in self.result("again")["findings"]], [False])
+
+    def test_a_states_file_with_a_mistake_is_a_usage_error(self):
+        for bad in ({"name": "x y", "page": "/"}, {"name": "x"}, {"name": "x", "page": "/", "steps": [{"tap": "#a"}]},
+                    {"name": "x", "page": "/"}, {"name": "x", "page": "/", "steps": [{"click": "#a"}], "when": 1}):
+            run = probe(self.out, "--states", self.states(bad), serve=False)
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertIn("--states", run.stderr)
+
     def test_it_refuses_a_port_something_else_is_already_serving(self):
         port = free_port()
         other = subprocess.Popen(["python3", "-m", "http.server", str(port), "--bind", "127.0.0.1"], cwd=PAGES,
