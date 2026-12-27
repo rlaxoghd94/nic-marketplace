@@ -131,7 +131,7 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | --- | --- | --- | --- |
 | explorer | Repository facts with evidence | work file | haiku / low |
 | librarian | Recall from and file into the wiki | work file, wiki | haiku / low |
-| designer | When a topic changes what a person sees: each screen's elements, states and flow for the spec, and one to three static HTML mocks that follow the repository's own screens, `DESIGN.md` and tokens, with screenshots. The human picks one; it is kept in the topic folder as `mock/` | work file, `work/mock/` | opus / high |
+| designer | When a topic changes what a person sees: each screen's elements, states and flow for the spec, and one to three static HTML mocks that follow the repository's own screens, `DESIGN.md` and tokens, with screenshots. Where the repository has no precedent, six layout defaults decide (one main action, related things together, details folded away, choices shown, forgiving input, progress shown). The human picks one; it is kept in the topic folder as `mock/` | work file, `work/mock/` | opus / high |
 | spec-critic | Gaps and unverifiable criteria in the spec, including documentation a requirement leaves stale and a screen change with no screen description or mock | work file | fable / high |
 | planner | Tasks, file ownership, agent and model assignment | work file | opus / medium; fable / high at scale L |
 | implementer | One task in one repository, inside the files it owns: acceptance tests first when no test-writer wrote them, the code, then detail tests | owned files | sonnet / high |
