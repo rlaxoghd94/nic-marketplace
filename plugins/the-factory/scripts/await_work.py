@@ -27,6 +27,7 @@ TERMINAL = {
     "librarian": ("DONE", "PARTIAL"),
     "simplifier": ("DONE", "PARTIAL"),
     "spec-critic": ("DONE",),
+    "designer": ("DONE", "PARTIAL", "BLOCKED"),
     "risk-reviewer": ("DONE",),
     "ui-reviewer": ("PASS", "FAIL", "INCOMPLETE"),
 }

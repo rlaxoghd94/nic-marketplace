@@ -1,6 +1,6 @@
 # Dispatching agents
 
-Used by both `/the-factory:spec` (librarian, explorer, spec-critic) and `/the-factory:run` (the rest). Agents are addressed as `the-factory:<role>`. They share nothing with you or with each other except the brief you write and the files you point to. What you leave out of a brief is as deliberate as what you put in.
+Used by both `/the-factory:spec` (librarian, explorer, designer, spec-critic) and `/the-factory:run` (the rest). Agents are addressed as `the-factory:<role>`. They share nothing with you or with each other except the brief you write and the files you point to. What you leave out of a brief is as deliberate as what you put in.
 
 ## Roster
 
@@ -8,6 +8,7 @@ Used by both `/the-factory:spec` (librarian, explorer, spec-critic) and `/the-fa
 | --- | --- | --- |
 | explorer | haiku / low | work file |
 | librarian | haiku / low | work file, and the wiki in ingest mode |
+| designer | opus / high | work file; mocks and their screenshots under `work/mock/` |
 | spec-critic | fable / high | work file |
 | planner | opus / medium (fable / `high` when scale is L) | work file |
 | implementer | sonnet / high, or as the task row says | owned files in its work dir, commits |
@@ -44,14 +45,15 @@ Give each role exactly these inputs:
 | --- | --- | --- |
 | librarian | `Wiki: <absolute path>` and `Mode`. Query: the request and the questions it raises. Ingest: `Sources` (the topic's `spec.md` and every `attempts/` file) and `As-of: <repo>=<short sha>` per repository | work files; anything not approved by the human |
 | explorer | numbered questions about one repository; the librarian's `Leads`, marked `Leads to confirm` | the spec draft's intended answers |
-| spec-critic | path to `spec.md`; paths to the explorers' and the librarian's work files | - |
+| designer | path to `spec.md` (the draft); the explorers' work files; per repository with screens its row of PROJECT.md's UI table; `Mock dir: H/.the-factory/<topic>/work/mock/`; `Probe: node <absolute path of scripts/ui_probe.cjs>`. On a change: the human's words and the variant they refer to | the wiki; other topics' mocks |
+| spec-critic | path to `spec.md`; paths to the explorers' and the librarian's work files; the designer's work file if one exists | - |
 | planner | path to `spec.md`; explorers' work files; the librarian's work file if one exists; scale; the repository table. On a re-plan also: the current task table, and the feedback items or merge conflict that caused it | implementers' work files |
-| implementer | from the planner: its task brief (with its entry points) and the contracts it is party to. From the spec, pasted as text: the Constraints section and its own requirement sections. When a test-writer task covered its ACs: `Acceptance tests:` the `AC -> tests` lines of that test-writer's work file, already merged into its branch. For a fix task: per failure the AC text, the verifier's command, expected vs actual, location; and the previous fix's work file when the same AC failed before | the whole spec; other tasks' briefs or work files; the verifier's full report |
+| implementer | from the planner: its task brief (with its entry points) and the contracts it is party to. From the spec, pasted as text: the Constraints section and its own requirement sections. When a test-writer task covered its ACs: `Acceptance tests:` the `AC -> tests` lines of that test-writer's work file, already merged into its branch. For a fix task: per failure the AC text, the verifier's command, expected vs actual, location; and the previous fix's work file when the same AC failed before. When the spec has a Screens section and the task's requirements are named in one of its screens: that screen's description, pasted, and `Mock: H/.the-factory/<topic>/mock/` when the spec names one | the whole spec; other tasks' briefs or work files; the verifier's full report |
 | test-writer | its task brief (with its entry points), contracts, pasted Constraints and requirement sections, owned test paths | anything written by an implementer of this topic; the wiki |
 | simplifier | one repository's `base` and `head`; the spec's Constraints; the public interfaces the spec names, including those other repositories depend on; `Simplify skill: <resolved name or none>` | - |
 | verifier | path to `spec.md`; every repository's `base` and `head`; `Baseline: <path>` for a repository that has a baseline file | every work file, every earlier verdict, `attempts/`, the wiki, your own opinion of the result |
 | risk-reviewer | every repository's `base` and `head`; the spec's Goal and Constraints | implementers' and the verifier's work files |
-| ui-reviewer | path to `spec.md`; per repository whose UI paths changed: `base`, `head` and its row of PROJECT.md's UI table; `Probe: node <absolute path of scripts/ui_probe.cjs>`; `Shots: H/.the-factory/<topic>/work/ui/`; `Baseline: H/.the-factory/<topic>/ui-baseline-<repo>/probe.json` where that file exists | every work file, every earlier verdict, `attempts/`, the wiki, your own opinion of the screens |
+| ui-reviewer | path to `spec.md`; per repository whose UI paths changed: `base`, `head` and its row of PROJECT.md's UI table; `Probe: node <absolute path of scripts/ui_probe.cjs>`; `Shots: H/.the-factory/<topic>/work/ui/`; `Baseline: H/.the-factory/<topic>/ui-baseline-<repo>/probe.json` where that file exists; `Mock: H/.the-factory/<topic>/mock/` when the spec's `Mock:` line names one | every work file, every earlier verdict, `attempts/`, the wiki, your own opinion of the screens |
 
 The verifier's value is that it has not heard the builders' account. Keep it that way even when it would save time. The wiki is part of that account: it is written from earlier builds, so neither the verifier nor the test-writer is ever pointed at it.
 
