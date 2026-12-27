@@ -550,14 +550,14 @@ class ScreenReviewTests(HttpTests):
         code, r = self.req("GET", "/api/topics/checkout-retry/attempts/2")
         self.assertEqual(code, 200)
         ui = r["ui"]
-        self.assertEqual([c["id"] for c in ui["checks"]], ["U%d" % i for i in range(1, 10)])
+        self.assertEqual([c["id"] for c in ui["checks"]], ["U%d" % i for i in range(1, 11)])
         self.assertEqual((ui["checks"][1]["name"], ui["checks"][1]["verdict"]), ("overflow", "FAIL"))
         self.assertEqual(len(ui["findings"]), 3)   # two findings and one pre-existing line
         self.assertEqual(len(ui["looks"]), 2)
         self.assertEqual(r["shots"], ["checkout-390.png"])
         _code, s = self.req("GET", "/api/state")
         a = next(t for t in s["topics"] if t["name"] == "checkout-retry")["attempts"][0]
-        self.assertEqual((a["ui_total"], a["ui_fail"], a["ui_unverified"], a["ui_looks"]), (9, 2, 0, 2))
+        self.assertEqual((a["ui_total"], a["ui_fail"], a["ui_unverified"], a["ui_looks"]), (10, 2, 0, 2))
 
     def test_a_report_without_the_section_has_no_checks_and_an_older_attempt_lists_no_shots(self):
         code, r = self.req("GET", "/api/topics/checkout-retry/attempts/1")

@@ -13,7 +13,7 @@
 
 | # | Step | Who |
 | --- | --- | --- |
-| 1 | Draft a spec with testable acceptance criteria | spec author (`/the-factory:spec`), explorer |
+| 1 | Draft a spec with testable acceptance criteria; when the topic changes a screen, describe it and build mocks for the human to pick from | spec author (`/the-factory:spec`), explorer, designer |
 | 2 | Attack the spec, then interview the human | spec-critic, spec author |
 | 3 | Split the work and assign agents, models and effort | planner |
 | 4 | Build: acceptance tests for each AC first, then the code that passes them, in parallel worktrees where the plan allows | test-writer, implementer |
@@ -131,14 +131,15 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | --- | --- | --- | --- |
 | explorer | Repository facts with evidence | work file | haiku / low |
 | librarian | Recall from and file into the wiki | work file, wiki | haiku / low |
-| spec-critic | Gaps and unverifiable criteria in the spec, including documentation a requirement leaves stale | work file | fable / high |
+| designer | When a topic changes what a person sees: each screen's elements, states and flow for the spec, and one to three static HTML mocks that follow the repository's own screens, `DESIGN.md` and tokens, with screenshots. The human picks one; it is kept in the topic folder as `mock/` | work file, `work/mock/` | opus / high |
+| spec-critic | Gaps and unverifiable criteria in the spec, including documentation a requirement leaves stale and a screen change with no screen description or mock | work file | fable / high |
 | planner | Tasks, file ownership, agent and model assignment | work file | opus / medium; fable / high at scale L |
 | implementer | One task in one repository, inside the files it owns: acceptance tests first when no test-writer wrote them, the code, then detail tests | owned files | sonnet / high |
 | test-writer | Acceptance tests from the spec, before the code exists | owned test paths | sonnet / medium |
 | simplifier | Smaller diff, same behaviour | topic diff | sonnet / medium |
 | verifier | Verdict per acceptance criterion, by execution; up to five labelled review notes from reading, which change no verdict | work file | opus / high |
 | risk-reviewer | Security, data, deployment and dependency risk | work file | opus / high |
-| ui-reviewer | Opens the running app in a headless browser at each configured width when a change touches a repository's UI paths, and checks a fixed list: errors, sideways scroll, states, keyboard, contrast, target size, clipped text, names, tokens. A new finding opens a fix task; what it merely notices does not | work file, screenshots in `work/ui/` | sonnet / high |
+| ui-reviewer | Opens the running app in a headless browser at each configured width when a change touches a repository's UI paths, and checks a fixed list: errors, sideways scroll, states, keyboard, contrast, target size, clipped text, names, tokens, and whether the built screens hold what the approved mock holds, where it holds it. A new finding opens a fix task; what it merely notices does not | work file, screenshots in `work/ui/` | sonnet / high |
 
 None of them can spawn other agents, talk to the human, or reach the remote.
 
@@ -155,11 +156,11 @@ None of them can spawn other agents, talk to the human, or reach the remote.
 | Only the librarian writes the wiki, and it writes nothing else | the hook allows its writes under the `wiki:` folder and denies the rest |
 | Only the approved content ships | the hook denies a push or pull request from a topic branch unless the topic is `approved` and the branch's tree hash is the one recorded at approval; `ship` checks the same before it starts. In a workspace the hook finds the repository from `git -C <repo>` or a leading `cd <repo>`; when it cannot tell which repository a push or pull request runs in, it denies |
 | Task branches are never pushed, topic branches never force-pushed | the hook returns `deny` |
-| The plan covers the spec before anything is built | `scripts/check.py <home> <topic> plan` must exit 0 after planning and every re-plan: every AC is covered by a task, every task names one registered repository and the files it owns, no two parallel tasks of a repository may own the same file, and an implementer that shares an AC with a test-writer comes after it and owns none of its tests |
+| The plan covers the spec before anything is built | `scripts/check.py <home> <topic> plan` must exit 0 after planning and every re-plan: every AC is covered by a task, every task names one registered repository and the files it owns, no two parallel tasks of a repository may own the same file, and an implementer that shares an AC with a test-writer comes after it and owns none of its tests. A mock the spec names as approved must be in the topic folder |
 | A task changes only the files it owns | `scripts/check.py <home> <topic> task <id> --since <commit>` must exit 0 before a task counts as done and is merged: the work file says `DONE`, there is a commit, nothing owned is left uncommitted, and every changed file matches the task's `owns`. A fix task must also name its root cause |
 | A verdict is acted on only when it is complete and current | `scripts/check.py <home> <topic> verify` must exit 0 before the orchestrator acts on a verifier's result: every AC of the spec has exactly one verdict, every `PASS` and `FAIL` carries evidence, `STATUS` agrees with the rows, and each repository's judged head is the current tip of its topic branch, read by name so a branch checked out in another worktree needs no extra registration |
 | The report says what the verifier said, about the code as it is | `scripts/check.py <home> <topic> report` must exit 0 after the report is written and again before an approval is recorded: the AC table equals the verifier's, and `head` and `tree` are current |
-| A screen review is acted on only when it is complete and current | `scripts/check.py <home> <topic> ui` must exit 0 before the orchestrator acts on a ui-reviewer's result: each of the nine checks has exactly one verdict, every `PASS` and `FAIL` carries evidence, every `FAIL` has a finding that says what was seen, `STATUS` agrees with the rows, and the judged heads are the current tips. The `report` gate then requires the report to carry that table unchanged |
+| A screen review is acted on only when it is complete and current | `scripts/check.py <home> <topic> ui` must exit 0 before the orchestrator acts on a ui-reviewer's result: each of the ten checks has exactly one verdict, the screens were compared with the approved mock when the spec names one, every `PASS` and `FAIL` carries evidence, every `FAIL` has a finding that says what was seen, `STATUS` agrees with the rows, and the judged heads are the current tips. The `report` gate then requires the report to carry that table unchanged |
 | In a pane, an agent is finished only when its work file says so | `scripts/await_work.py` waits for a work file newer than the brief with a `STATUS` that ends that role's work; a file that merely exists, says `RUNNING`, or is left from an earlier round does not count |
 | Test independence, no behaviour change in simplification | agent instructions only |
 

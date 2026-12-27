@@ -22,6 +22,18 @@ status: draft
 
 - R1-AC1: <observable result> — verify (<repo>): `<command or check>` -> <expected>
 
+## Screens
+
+<Only when this topic changes what a person sees; delete the section otherwise. The description comes from the designer; the mock is the variant the human picked. The ui-reviewer compares the built screens with both.>
+
+Mock: <mock/ (variant, date approved) | none (why)>
+
+### S1 <name> — <repo> <address> (<requirement IDs>)
+
+- Elements: <name> (<region>), ...
+- States: empty: <what shows>; loading: <...>; error: <...>; no permission: <...>
+- Flow: <where one arrives from; where each action leads>
+
 ## Open questions
 
 - <Removed as they are answered. The spec cannot be confirmed while any remain.>
@@ -31,4 +43,5 @@ status: draft
 - <date> <interview | critic | human-feedback>: <what changed> (<IDs>)
 
 <!-- `verify (<repo>)` names the repository the check runs in; omit it when there is only one.
-IDs are permanent: never renumber, never reuse a deleted ID. `status` is draft | confirmed. -->
+IDs are permanent: never renumber, never reuse a deleted ID. `status` is draft | confirmed.
+`Mock:` is a path inside the topic folder, or `none`; keep the key as written. What a screen must do is still an AC under its requirement. -->
