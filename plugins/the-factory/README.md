@@ -193,6 +193,7 @@ In single mode `init` keeps this folder out of git through `.git/info/exclude` u
 | interview | `grilling` (mattpocock-skills) | spec interview | numbered questions with recommended answers |
 | pr-body | `pr` (mattpocock-skills) | pull request description | repository PR template or a fixed outline |
 | simplify | `ponytail-review` (ponytail) | simplifier | built-in five-step ladder |
+| design | `impeccable` | the designer's mocks; implementer tasks the planner marks `UI: yes` | the repository's own screens, `DESIGN.md` and tokens only |
 | prose | `humanizer` (humanizer) | report narrative, commit message, PR body | drafts used as written |
 
 Nothing from those projects is copied into this repository.

@@ -193,6 +193,7 @@ single 모드에서 `init`은 추적을 선택하지 않는 한 `.git/info/exclu
 | interview | `grilling` (mattpocock-skills) | spec 인터뷰 | 권장 답을 붙인 번호 질문 |
 | pr-body | `pr` (mattpocock-skills) | PR 설명 | 저장소 PR 템플릿 또는 고정 개요 |
 | simplify | `ponytail-review` (ponytail) | simplifier | 내장 5단계 기준 |
+| design | `impeccable` | designer의 시안, planner가 `UI: yes`로 표시한 implementer task | 저장소의 기존 화면, `DESIGN.md`, 토큰만 따름 |
 | prose | `humanizer` (humanizer) | 보고서 서술부, 커밋 메시지, PR 본문 | 초안 그대로 사용 |
 
 해당 프로젝트의 내용은 이 저장소에 복사하지 않았습니다.
