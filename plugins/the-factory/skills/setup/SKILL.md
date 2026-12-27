@@ -33,6 +33,7 @@ One table, one row per item, with `ok` or `MISSING`, and the install command onl
 | skills `grilling`, `pr` | required | spec interview, PR body | - | `/plugin install mattpocock-skills@claude-plugins-official` |
 | `gh` | recommended | `/the-factory:ship <topic> pr` | push works, pull requests do not | https://cli.github.com |
 | skill `ponytail-review` | recommended | simplifier | its built-in ladder | `/plugin marketplace add DietrichGebert/ponytail` then `/plugin install ponytail@ponytail` |
+| skill `impeccable` | recommended when a repository has screens | the designer's mocks, tasks that build a screen | they follow the repository's own screens and `DESIGN.md` only | install it as its author describes; any other design skill works too (`frontend-design`, `unslop`): write its name in the `design` row of PROJECT.md |
 | skill `humanizer` | recommended | report, commit message, PR prose | drafts are used as written | `/plugin marketplace add blader/humanizer` then `/plugin install humanizer@humanizer` |
 | `rex`, and this session inside it (`REX_BLOCK` set) | optional | one pane per agent | agents run in-process | install the Rex app and start the session in one of its terminals |
 | `node`, and Playwright in a repository that has screens (`playwright` or `@playwright/test` among its dependencies, with a browser installed) | optional | the ui-reviewer's screen checks | screen checks are reported as not verified | https://nodejs.org, then `npm i -D playwright && npx playwright install chromium` in that repository |

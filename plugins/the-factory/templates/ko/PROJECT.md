@@ -34,6 +34,7 @@ factory가 변경할 수 있는 저장소마다 한 행을 둡니다. `path`는 
 | --- | --- | --- | --- |
 | interview | spec에 대한 반문 인터뷰 | grilling | <resolved: 이름 / missing> |
 | simplify | 병합된 diff 간결화 | ponytail-review | <resolved: 이름 / missing> |
+| design | 시안 작성, 화면을 만드는 task | impeccable | <resolved: 이름 / missing> |
 | prose | 보고서, 커밋 메시지, PR 본문 | humanizer | <resolved: 이름 / missing> |
 | pr-body | PR 설명 작성 | pr | <resolved: 이름 / missing> |
 
