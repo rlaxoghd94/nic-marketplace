@@ -751,6 +751,8 @@ class Templates(unittest.TestCase):
             ui = check.table(self.template(lang, "PROJECT.md"), ("repo", "ui-paths"))
             self.assertEqual(ui, [], lang)
             self.assertEqual(check.table(attempt, ("repo", "branch", "base", "head", "tree")), [], lang)
+            slots = [r[0] for r in check.table(self.template(lang, "PROJECT.md"), ("slot",))]
+            self.assertEqual(slots, ["interview", "simplify", "design", "prose", "pr-body"], lang)
             project = check.table(self.template(lang, "PROJECT.md"), ("repo", "path"))
             self.assertEqual(len(project), 1, lang)
 

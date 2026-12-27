@@ -32,6 +32,7 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 | Acceptance tests for ACs that existing tests do not cover, when independence matters | test-writer | sonnet / medium |
 
 - Acceptance tests come before the code they judge. Use a test-writer when there are no existing tests for the area or an AC cannot be checked by a single command; otherwise the implementer writes the acceptance tests itself before building. A test-writer task shares its requirement IDs with the implementer task and owns only its acceptance test paths; the implementer task lists it in `after` and owns separate test paths for its detail tests. The plan gate refuses an implementer that runs alongside or before its test-writer, or that owns the test-writer's files.
+- Mark a task `UI: yes` in its brief when it owns a file under its repository's `ui-paths` (PROJECT.md's UI table) or serves a requirement that a screen of the spec's Screens section names. The orchestrator gives such a task the screen's description, the approved mock and the design skill. Do not split one screen across parallel tasks: two implementers cannot agree on a layout through a contract.
 - Set `risk-review: yes` when any task touches authentication or authorization, secrets, handling of external input, schemas or migrations, deployment or network configuration, or adds a dependency.
 - Do not plan simplification or verification tasks; the orchestrator always runs those after integration.
 - If the spec cannot be planned as written (an AC nobody can own, a contradiction, a missing decision), do not patch it. List it under `SPEC-GAP`; the orchestrator takes it back to the human.
@@ -57,6 +58,7 @@ risk-review: yes | no — <reason>
 ## Briefs
 ### T1 <one line: what this task makes>
 Goal: ...
+UI: yes | no
 Entry points: R1-AC1 -> <command, endpoint, page or public function>; observes <output, response, what is shown>
 Out of scope: ...
 Done when: <AC ids pass; commands>

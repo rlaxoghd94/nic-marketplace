@@ -34,6 +34,7 @@ One row per repository that has screens; leave the table empty when none has. A 
 | --- | --- | --- | --- |
 | interview | questioning the human about the spec | grilling | <resolved: name / missing> |
 | simplify | reducing the merged diff | ponytail-review | <resolved: name / missing> |
+| design | mocks, and tasks that build a screen | impeccable | <resolved: name / missing> |
 | prose | reports, commit messages, PR bodies | humanizer | <resolved: name / missing> |
 | pr-body | pull request description | pr | <resolved: name / missing> |
 
