@@ -139,7 +139,7 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | simplifier | Smaller diff, same behaviour | topic diff | sonnet / medium |
 | verifier | Verdict per acceptance criterion, by execution; up to five labelled review notes from reading, which change no verdict | work file | opus / high |
 | risk-reviewer | Security, data, deployment and dependency risk | work file | opus / high |
-| ui-reviewer | Opens the running app in a headless browser at each configured width when a change touches a repository's UI paths, and checks a fixed list: errors, sideways scroll, states, keyboard, contrast, target size, clipped text, names, tokens, and whether the built screens hold what the approved mock holds, where it holds it. A new finding opens a fix task; what it merely notices does not | work file, screenshots in `work/ui/` | sonnet / high |
+| ui-reviewer | Opens the running app in a headless browser at each configured width when a change touches a repository's UI paths, and checks a fixed list: errors, sideways scroll, states (including those behind a click, typed input or a request that fails, which it enters in the browser), keyboard, contrast, target size, clipped text, names, tokens, and whether the built screens hold what the approved mock holds, where it holds it. A new finding opens a fix task; what it merely notices does not | work file, screenshots in `work/ui/` | sonnet / high |
 
 None of them can spawn other agents, talk to the human, or reach the remote.
 

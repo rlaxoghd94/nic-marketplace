@@ -31,7 +31,7 @@ Mock: <mock/ (variant, date approved) | none (why)>
 ### S1 <name> — <repo> <address> (<requirement IDs>)
 
 - Elements: <name> (<region>), ...
-- States: empty: <what shows>; loading: <...>; error: <...>; no permission: <...>
+- States: empty: <what shows> (reach: <address, action, or the request that fails or returns nothing>); loading: <...>; error: <...>; no permission: <...>
 - Flow: <where one arrives from; where each action leads>
 
 ## Open questions
