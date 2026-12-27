@@ -522,7 +522,20 @@ function detailsTab(topic) {
     <details data-k="${esc(k)}"${openDetails.get(k) ? ' open' : ''}><summary>${ICON.chev}<span>Raw log · newest ${log.length} lines</span></summary>
       ${log.length ? `<div class="mono log">${log.map((l) => `<div class="wrap"><span>${hhmm(l.time)}</span> ${esc(l.phase)} ${esc(l.event)}</div>`).join('')}</div>` : '<p class="d">LOG.md is empty.</p>'}</details></div>`;
 }
-const tabBar = (tabs, cur, act, label) => `<div class="tabs" role="tablist" aria-label="${label}">${tabs.map(([id, text]) => `<button type="button" role="tab" aria-selected="${cur === id}" data-act="${act}" data-tab="${id}" data-k="${act}-${id}">${text}</button>`).join('')}</div>`;
+// A tab bar scrolls sideways when its tabs do not fit. An arrow at an edge says there are more that way; it is a
+// pointer shortcut only (a keyboard reaches every tab with Tab, which scrolls it into view), so it is hidden from
+// assistive technology.
+const tabMore = (dir) => `<button type="button" class="tabmore ${dir < 0 ? 'l' : 'r'}" data-act="tab-more" data-dir="${dir}" tabindex="-1" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="${dir < 0 ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'}"/></svg></button>`;
+const tabBar = (tabs, cur, act, label) => `<div class="tabwrap">${tabMore(-1)}<div class="tabs" data-sx="${act}" role="tablist" aria-label="${label}">${tabs.map(([id, text]) => `<button type="button" role="tab" aria-selected="${cur === id}" data-act="${act}" data-tab="${id}" data-k="${act}-${id}">${text}</button>`).join('')}</div>${tabMore(1)}</div>`;
+
+// Which edges of a tab bar hide tabs. Set before the first paint after a render, so nothing animates then;
+// while the reader scrolls, the arrows fade in and out.
+function syncTabs(el) {
+  const wrap = el.parentElement;
+  if (!wrap || !wrap.classList.contains('tabwrap')) return;
+  wrap.classList.toggle('more-l', el.scrollLeft > 2);
+  wrap.classList.toggle('more-r', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+}
 function checkNotice(topic) {
   const c = topic && topic.check;
   if (!c || c.ok) return '';
@@ -586,7 +599,7 @@ function topicView(name) {
       ${group('Done', groups.done.map((t) => taskRow(topic, t, 'done')).join(''), groups.done.length)}
       ${!(topic.tasks || []).length && !extra.length && !idle ? '<p class="d pad">No tasks yet. The planner writes them in the plan step.</p>' : ''}
       ${lanesCard(topic)}</div>
-    <aside class="sd" aria-label="About this topic">${tabBar([['activity', 'Activity'], ['spec', 'Spec'], ['reports', `Reports${(topic.attempts || []).length ? ` ${topic.attempts.length}` : ''}`], ['details', 'Details']], tab, 'side-tab', 'About this topic')}
+    <aside class="sd" aria-label="About this topic"><div class="rz" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the side panel. Drag to resize, press twice to reset. Arrow keys resize it; Home resets it." data-k="rz"></div>${tabBar([['activity', 'Activity'], ['spec', 'Spec'], ['reports', `Reports${(topic.attempts || []).length ? ` ${topic.attempts.length}` : ''}`], ['details', 'Details']], tab, 'side-tab', 'About this topic')}
       <div class="sdb" data-s="side-${esc(name)}-${tab}" role="tabpanel">${(tabs[tab] || activityTab)(topic)}</div></aside></div></main>`;
 }
 
@@ -850,7 +863,7 @@ function reviewView(name, n, routeTask) {
   return `<main class="main" id="main">${head}
     <div class="rp"><div class="rl" data-s="rl-${esc(vk)}">${left}</div>
       <div class="rc" data-s="rc-${esc(vk)}-${cur ? esc(fileKey(cur.repo, cur.f)) : ''}">${center}</div>
-      <aside class="ra" aria-label="${live ? 'The task of this file' : 'The report'}">${live ? `<div class="sdb">${liveAside(topic, cur)}</div>` : reviewAside(vk, name, topic, r, check)}</aside></div>${bar}</main>`;
+      <aside class="ra" aria-label="${live ? 'The task of this file' : 'The report'}"><div class="rz" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the side panel. Drag to resize, press twice to reset. Arrow keys resize it; Home resets it." data-k="rz"></div>${live ? `<div class="sdb">${liveAside(topic, cur)}</div>` : reviewAside(vk, name, topic, r, check)}</aside></div>${bar}</main>`;
 }
 
 // ---------- cost and history: topics side by side ----------
@@ -899,6 +912,7 @@ function render() {
   const rt = route();
   // Keep the reader where they were: each scrolling pane, the focus and an unsaved note survive a re-render.
   const tops = new Map([...app.querySelectorAll('[data-s]')].map((el) => [el.dataset.s, el.scrollTop]));
+  const lefts = new Map([...app.querySelectorAll('[data-sx]')].map((el) => [el.dataset.sx, el.scrollLeft]));
   const y = window.scrollY;
   const focusK = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-k]');
   const fk = focusK && app.contains(focusK) ? focusK.dataset.k : null;
@@ -907,6 +921,12 @@ function render() {
   const view = rt.view === 'topic' ? topicView(rt.topic) : rt.view === 'review' ? reviewView(rt.topic, rt.n, rt.task) : rt.view === 'tcost' ? topicCostView(rt.topic) : rt.view === 'cost' ? costView() : inboxView();
   app.innerHTML = sidebar(rt) + view;
   app.querySelectorAll('[data-s]').forEach((el) => { if (tops.has(el.dataset.s)) el.scrollTop = tops.get(el.dataset.s); });
+  app.querySelectorAll('[data-sx]').forEach((el) => {
+    el.scrollLeft = lefts.get(el.dataset.sx) || 0;
+    const on = el.querySelector('[aria-selected="true"]');
+    if (on && (on.offsetLeft < el.scrollLeft || on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth)) el.scrollLeft = Math.max(0, on.offsetLeft - 44);
+    syncTabs(el);
+  });
   const ta2 = $('#note-ta');
   if (ta2 && draft) { ta2.value = draft.text; ta2.setSelectionRange(draft.a, draft.b); }
   if (fk) { const el = app.querySelector(`[data-k="${CSS.escape(fk)}"]`); if (el) el.focus({ preventScroll: true }); }
@@ -1135,6 +1155,10 @@ document.addEventListener('click', async (ev) => {
   const act = el.dataset.act;
   if (act === 'scrim') { if (ev.target === el) closeModal(); return; }
   if (act === 'skip') return focusHeading();
+  if (act === 'tab-more') {
+    const bar = el.parentElement.querySelector('.tabs');
+    return bar.scrollBy({ left: Number(el.dataset.dir) * Math.max(120, bar.clientWidth * 0.6), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
   if (act === 'theme') return toggleTheme();
   if (act === 'focus') return focusPane(el.dataset.id, el.dataset.name);
   if (act === 'approve') return approveModal(el.dataset.topic, el.dataset.n);
@@ -1262,6 +1286,41 @@ function focusHeading() {
 }
 $('#toast').addEventListener('click', hideToast);
 
+// The side panel's width: dragged at its left edge, or with the arrow keys on that edge, and kept in this browser.
+const SIDE = { min: 300, base: 340, key: 'tf-side-width' };
+function setSide(w, keep) {
+  const max = Math.max(SIDE.min, Math.min(760, window.innerWidth - 760));
+  const px = Math.round(Math.max(SIDE.min, Math.min(max, w)));
+  document.documentElement.style.setProperty('--side-w', `${px}px`);
+  if (keep) store.set(SIDE.key, String(px));
+  document.querySelectorAll('.tabs').forEach(syncTabs);
+  return px;
+}
+const sideNow = () => { const el = document.querySelector('.sd,.ra'); return el ? el.getBoundingClientRect().width : SIDE.base; };
+if (Number(store.get(SIDE.key))) setSide(Number(store.get(SIDE.key)));
+let sideDrag = null;   // while dragging: how far the pointer is from the panel's edge
+let sideDown = 0;      // when the edge was last pressed: a second press soon after resets the width
+document.addEventListener('pointerdown', (ev) => {
+  if (!ev.target.classList || !ev.target.classList.contains('rz') || ev.button) return;
+  ev.preventDefault();
+  if (ev.timeStamp - sideDown < 400) { sideDown = 0; return setSide(SIDE.base, true); }
+  sideDown = ev.timeStamp;
+  sideDrag = window.innerWidth - ev.clientX - sideNow();
+  document.body.classList.add('rzing');
+});
+document.addEventListener('pointermove', (ev) => { if (sideDrag !== null) setSide(window.innerWidth - ev.clientX - sideDrag); });
+document.addEventListener('pointerup', (ev) => {
+  if (sideDrag === null) return;
+  setSide(window.innerWidth - ev.clientX - sideDrag, true);
+  sideDrag = null; document.body.classList.remove('rzing');
+});
+document.addEventListener('keydown', (ev) => {
+  if (!ev.target.classList || !ev.target.classList.contains('rz')) return;
+  const step = { ArrowLeft: 24, ArrowRight: -24 }[ev.key];
+  if (step) { ev.preventDefault(); setSide(sideNow() + step, true); } else if (ev.key === 'Home') { ev.preventDefault(); setSide(SIDE.base, true); }
+});
+document.addEventListener('scroll', (ev) => { if (ev.target.classList && ev.target.classList.contains('tabs')) syncTabs(ev.target); }, true);
+window.addEventListener('resize', () => { if (Number(store.get(SIDE.key))) setSide(Number(store.get(SIDE.key))); else document.querySelectorAll('.tabs').forEach(syncTabs); });
 window.addEventListener('hashchange', () => {
   if ($('#modal-root').innerHTML) closeModal();
   ui.noteAt = null;
