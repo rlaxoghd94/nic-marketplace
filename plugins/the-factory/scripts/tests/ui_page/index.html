@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>probe fixture</title>
+<style>
+  body { margin: 0; font: 16px/1.5 sans-serif; background: #fff; color: #111; }
+  .wide { width: 900px; height: 20px; background: #ddd; }
+  .faint { color: #bbb; }
+  .cut { width: 80px; white-space: nowrap; overflow: hidden; }
+  .tiny { width: 12px; height: 12px; padding: 0; border: 0; display: block; }
+  .flat:focus { outline: none; }
+  .ok { padding: 8px 16px; }
+</style></head>
+<body>
+  <h1>Fixture</h1>
+  <div class="wide"></div>
+  <p class="faint">Too faint to read</p>
+  <p class="cut">This sentence is longer than its box</p>
+  <button class="tiny" aria-label="Close"></button>
+  <button class="ok"></button>
+  <button class="ok flat">No focus ring</button>
+  <button class="ok" id="good">Fine</button>
+  <img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" width="20" height="20">
+  <input type="text" placeholder="no label">
+  <script>console.error('boom from fixture')</script>
+</body></html>

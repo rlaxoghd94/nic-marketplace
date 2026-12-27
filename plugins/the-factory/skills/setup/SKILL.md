@@ -35,6 +35,7 @@ One table, one row per item, with `ok` or `MISSING`, and the install command onl
 | skill `ponytail-review` | recommended | simplifier | its built-in ladder | `/plugin marketplace add DietrichGebert/ponytail` then `/plugin install ponytail@ponytail` |
 | skill `humanizer` | recommended | report, commit message, PR prose | drafts are used as written | `/plugin marketplace add blader/humanizer` then `/plugin install humanizer@humanizer` |
 | `rex`, and this session inside it (`REX_BLOCK` set) | optional | one pane per agent | agents run in-process | install the Rex app and start the session in one of its terminals |
+| `node`, and Playwright in a repository that has screens (`playwright` or `@playwright/test` among its dependencies, with a browser installed) | optional | the ui-reviewer's screen checks | screen checks are reported as not verified | https://nodejs.org, then `npm i -D playwright && npx playwright install chromium` in that repository |
 | Obsidian app | optional | browsing the wiki | the wiki is plain Markdown; any editor reads it | https://obsidian.md |
 | skill `obsidian-markdown` | optional | editing wiki pages by hand with Claude | the librarian does not need it | `/plugin marketplace add kepano/obsidian-skills` then `/plugin install obsidian@obsidian-skills` |
 

@@ -28,6 +28,19 @@ change: <repo> <N> files +<added> -<deleted>; ...
 Checks only you can do:
 - <...>
 
+## UI review
+
+<The ui-reviewer's Checks table, copied without edits, or "not triggered" when the change touches no UI path. Under it: each finding, what was there before the change, and what the reviewer noticed that no check measures. Screenshots are in `work/ui/` until the decision is recorded.>
+
+| check | verdict | evidence |
+| --- | --- | --- |
+
+Findings:
+- <F1 U2 page @width> — <element: saw, expected> (<shot>)
+
+Looks (not verdicts):
+- <shot> — <what the reviewer sees; what it would change>
+
 ## Where to look first
 
 1. <path:line> — <why this deserves your eyes>

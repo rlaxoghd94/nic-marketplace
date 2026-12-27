@@ -338,6 +338,80 @@ class KoreanReportGate(ReportGate):
     LANG = "ko"
 
 
+class UiGate(Home):
+    """The ui-reviewer's work file: nine checks, one verdict each, a finding behind every FAIL."""
+
+    CHECKS = ("errors", "overflow", "states", "keyboard", "contrast", "targets", "clipping", "names", "tokens")
+
+    def ui(self, status="PASS", verdicts=None, findings="", head=None, evidence="2 pages at 390 and 1440", drop=()):
+        verdicts = verdicts or {}
+        rows = ["| U%d %s | %s | %s |" % (i, n, verdicts.get(i, "PASS"), evidence)
+                for i, n in enumerate(self.CHECKS, 1) if i not in drop]
+        text = "STATUS: %s\nRanges: api %s..%s\nShots: work/ui\n## Checks\n| check | verdict | evidence |\n%s\n## Findings\n%s## Looks\nnone\n" % (
+            status, self.base[:7], (head or self.head)[:7], "\n".join(rows), findings)
+        self.put(os.path.join(self.topic, "work", "u1-ui-reviewer.md"), text)
+        return rows
+
+    def test_no_ui_reviewer_file(self):
+        self.one("ui", "no ui-reviewer work file")
+
+    def test_a_finished_file_with_nine_verdicts_holds(self):
+        self.ui(verdicts={6: "N/A", 9: "N/A"})
+        self.assertEqual(self.problems("ui"), [])
+        self.assertEqual(self.cli(self.home, TOPIC, "ui"), (0, "ok"))
+
+    def test_a_check_left_out(self):
+        self.ui(drop=(3,))
+        self.one("ui", "U3 has 0 rows")
+
+    def test_fail_needs_a_finding_and_status_fail(self):
+        self.ui(status="FAIL", verdicts={2: "FAIL"})
+        self.one("ui", "U2 is FAIL but no")
+        self.ui(status="PASS", verdicts={2: "FAIL"}, findings="### F1 U2 api / @390\nSaw: scrolls sideways\n")
+        self.one("ui", "STATUS is PASS but U2 is FAIL")
+        self.ui(status="FAIL", verdicts={2: "FAIL"}, findings="### F1 U2 api / @390\nSaw: scrolls sideways\n")
+        self.assertEqual(self.problems("ui"), [])
+
+    def test_unverified_means_incomplete(self):
+        self.ui(status="PASS", verdicts={3: "UNVERIFIED"})
+        self.one("ui", "STATUS is PASS but U3 is UNVERIFIED")
+        self.ui(status="INCOMPLETE", verdicts={3: "UNVERIFIED"})
+        self.assertEqual(self.problems("ui"), [])
+        self.ui(status="INCOMPLETE")
+        self.one("ui", "no check is UNVERIFIED")
+
+    def test_running_bad_verdict_and_empty_evidence(self):
+        self.ui(status="RUNNING")
+        self.one("ui", "STATUS is RUNNING")
+        self.ui(verdicts={4: "looks fine"})
+        self.one("ui", "U4 verdict is")
+        self.ui(evidence="-")
+        self.one("ui", "U1 is PASS with no evidence")
+
+    def test_a_verdict_for_another_commit(self):
+        self.ui(head="0" * 40)
+        self.one("ui", "Ranges head for api")
+
+    def test_the_report_must_carry_the_checks_table_unchanged(self):
+        rows = self.ui(verdicts={9: "N/A"})
+        self.one("report", "has no `| check | verdict | evidence |` table")
+        path = os.path.join(self.topic, "attempts", "2.md")
+        with open(path, encoding="utf-8") as f:
+            report = f.read()
+        table = "## UI review\n\n| check | verdict | %s |\n| --- | --- | --- |\n%s\n\n" % (HEADINGS[self.LANG]["evidence"], "\n".join(rows))
+        self.put(path, report.replace("## Decision", table + "## Decision"))
+        self.assertEqual(self.problems("report"), [])
+        self.put(path, report.replace("## Decision", table.replace("| U9 tokens | N/A |", "| U9 tokens | PASS |") + "## Decision"))
+        self.one("report", "U9 differs")
+
+    def test_without_a_ui_reviewer_file_the_report_gate_asks_for_no_table(self):
+        self.assertEqual(self.problems("report"), [])
+
+
+class KoreanUiGate(UiGate):
+    LANG = "ko"
+
+
 class TopicBranch(Home):
     """The topic's code is the branch named in STATE.md, not whatever the registered path has checked out."""
 
@@ -632,6 +706,9 @@ class Templates(unittest.TestCase):
         for lang in ("en", "ko"):
             attempt = check.strip_comments(self.template(lang, "attempt.md"))
             self.assertEqual(check.ac_rows(attempt), [], lang)
+            self.assertEqual(check.ui_rows(attempt), [], lang)
+            ui = check.table(self.template(lang, "PROJECT.md"), ("repo", "ui-paths"))
+            self.assertEqual(ui, [], lang)
             self.assertEqual(check.table(attempt, ("repo", "branch", "base", "head", "tree")), [], lang)
             project = check.table(self.template(lang, "PROJECT.md"), ("repo", "path"))
             self.assertEqual(len(project), 1, lang)
