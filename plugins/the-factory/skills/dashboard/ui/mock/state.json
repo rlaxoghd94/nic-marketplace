@@ -362,7 +362,7 @@
      "feedback": null,
      "change": "api 9 files +214 -38; web 4 files +127 -19",
      "summary": "Failed card payments are retried up to three times with backoff, and the idempotency key is now stored before the provider call. Nine of ten criteria pass; the webhook replay criterion could not be run without provider sandbox credentials.",
-     "mtime": "2026-12-16T02:32:33Z",
+     "mtime": "2026-12-25T03:53:16Z",
      "risks": {
       "high": 0,
       "medium": 1,
@@ -386,7 +386,11 @@
      "ac_total": 10,
      "ac_pass": 9,
      "ac_fail": 0,
-     "ac_unverified": 1
+     "ac_unverified": 1,
+     "ui_total": 9,
+     "ui_fail": 2,
+     "ui_unverified": 0,
+     "ui_looks": 2
     },
     {
      "n": 1,
@@ -412,7 +416,11 @@
      "ac_total": 10,
      "ac_pass": 8,
      "ac_fail": 2,
-     "ac_unverified": 0
+     "ac_unverified": 0,
+     "ui_total": null,
+     "ui_fail": 0,
+     "ui_unverified": 0,
+     "ui_looks": 0
     }
    ],
    "log": [
@@ -835,7 +843,11 @@
      "ac_total": 4,
      "ac_pass": 4,
      "ac_fail": 0,
-     "ac_unverified": 0
+     "ac_unverified": 0,
+     "ui_total": null,
+     "ui_fail": 0,
+     "ui_unverified": 0,
+     "ui_looks": 0
     }
    ],
    "log": [
@@ -1559,7 +1571,11 @@
      "ac_total": 10,
      "ac_pass": 8,
      "ac_fail": 2,
-     "ac_unverified": 0
+     "ac_unverified": 0,
+     "ui_total": null,
+     "ui_fail": 0,
+     "ui_unverified": 0,
+     "ui_looks": 0
     },
     {
      "n": 1,
@@ -1585,7 +1601,11 @@
      "ac_total": 9,
      "ac_pass": 7,
      "ac_fail": 2,
-     "ac_unverified": 0
+     "ac_unverified": 0,
+     "ui_total": null,
+     "ui_fail": 0,
+     "ui_unverified": 0,
+     "ui_looks": 0
     }
    ],
    "log": [

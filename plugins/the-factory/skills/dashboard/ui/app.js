@@ -25,7 +25,7 @@ const ui = {
   pick: null,              // inbox: key of the chosen item
   openTasks: new Set(),    // "topic/task" rows that are expanded
   sideTab: new Map(),      // topic -> activity | spec | reports | details
-  revTab: new Map(),       // review key -> summary | criteria | risks | checks
+  revTab: new Map(),       // review key -> summary | criteria | risks | screens | checks
   file: new Map(),         // review key -> "repo\tpath" of the open file
   filter: new Map(),       // review key -> task id whose files are listed, '' for all
   shut: new Set(),         // "review key/group" file groups that are folded
@@ -323,6 +323,7 @@ function inboxDetail(w) {
     if (a.ac_unverified) items.push(item('!', `${plural(a.ac_unverified, 'criterion', 'criteria')} could not be verified`, md((a.not_verified || [])[0] || '')));
     const risky = (risks.high || 0) + (risks.medium || 0);
     if (risky) items.push(item(risks.high ? '✕' : '!', `${[risks.high ? `${risks.high} high` : null, risks.medium ? `${risks.medium} medium` : null].filter(Boolean).join(', ')} ${risky === 1 ? 'risk' : 'risks'}`, 'Listed in the review, under Risks.'));
+    if (a.ui_total) items.push(item(a.ui_fail ? '✕' : a.ui_unverified ? '!' : '✓', a.ui_fail ? `${plural(a.ui_fail, 'screen check')} failed` : a.ui_unverified ? `${plural(a.ui_unverified, 'screen check')} could not be run` : `All ${a.ui_total} screen checks pass`, `${a.ui_looks ? `${plural(a.ui_looks, 'thing')} the reviewer noticed. ` : ''}Listed in the review, under Screens.`));
     if (a.human_checks) items.push(item('!', `${plural(a.human_checks, 'check')} only you can do`, 'Listed in the review, under Checks.'));
     return `${head(w.check_failed ? `Attempt ${w.attempt} is ready to read, not to approve` : `Attempt ${w.attempt} is ready for your decision`, [esc(w.topic), w.change ? esc(w.change) : null].filter(Boolean).join(' · '))}
       <ul class="ck">${items.join('')}</ul>
@@ -729,6 +730,7 @@ function reviewAside(vk, name, topic, r, check) {
   const cmp = compareOn.has(vk);
   const prev = r.n > 1 ? reports.get(`${name}/${r.n - 1}`) : null;
   const notes = noteItems(r.review_notes);
+  const scr = { checks: [], findings: [], looks: [], ...(r.ui || {}) };
   const was = (ac) => {
     if (!cmp || !prev || prev.error) return '';
     const p = (prev.acs || []).find((x) => x.id === ac.id);
@@ -750,8 +752,13 @@ function reviewAside(vk, name, topic, r, check) {
     risks: () => `<div class="pad stack"><div><h3>Risks</h3>${listOr(riskItems(r.risks), 'No risks reported.', riskRender)}</div>
       <div><h3>Where to look first</h3>${listOr(r.look_first, 'Nothing listed.', (x) => `<span class="mono">${dash(x.location)}</span><br><span class="d">${md(x.why || '')}</span>`)}</div></div>`,
     checks: () => `<div class="pad stack"><div><h3>Checks only you can do</h3>${listOr(r.human_checks, 'None listed.')}</div></div>`,
+    screens: () => `${scr.checks.map((c) => `<div class="ac">${/^N\/A/i.test(normVerdict(c.verdict)) ? '<span class="d">–</span>' : verdictMark(c.verdict)}<span class="mono">${esc(c.id)}</span><span class="wrap"><b>${esc(c.name || '')}</b> ${md(c.evidence)}${/^PASS/i.test(normVerdict(c.verdict)) ? '' : `<span class="d"> · ${/^N\/A/i.test(normVerdict(c.verdict)) ? 'does not apply' : esc(c.verdict || 'no verdict')}</span>`}</span></div>`).join('')}
+      <p class="d pad">Copied from the ui-reviewer, unedited. It opened the app in a browser at each width.</p>
+      <div class="pad stack"><div><h3>Findings</h3>${listOr(scr.findings, 'Nothing new was found.')}</div>
+      <div><h3>Noticed <span class="d">not verdicts</span></h3>${listOr(scr.looks, 'Nothing noted.')}</div>
+      <div><h3>Screenshots</h3>${(r.shots || []).length ? `<div class="shots">${r.shots.map((f) => `<a href="/api/topics/${encodeURIComponent(name)}/shots/${encodeURIComponent(f)}" target="_blank" rel="noopener"><img loading="lazy" alt="${esc(f)}" src="/api/topics/${encodeURIComponent(name)}/shots/${encodeURIComponent(f)}"><span class="d mono">${esc(f)}</span></a>`).join('')}</div>` : '<p class="d">None on disk. They are kept in work/ui/ until the decision is recorded.</p>'}</div></div>`,
   };
-  return `${tabBar([['summary', 'Summary'], ['criteria', `Criteria ${pass}/${(r.acs || []).length}`], ['risks', `Risks ${(r.risks || []).length}`], ['checks', `Checks ${(r.human_checks || []).length}`]], tab, 'rev-tab', 'The report')}
+  return `${tabBar([['summary', 'Summary'], ['criteria', `Criteria ${pass}/${(r.acs || []).length}`], ['risks', `Risks ${(r.risks || []).length}`], ...(scr.checks.length ? [['screens', `Screens ${scr.checks.filter((c) => /^(PASS|N\/A)/i.test(normVerdict(c.verdict))).length}/${scr.checks.length}`]] : []), ['checks', `Checks ${(r.human_checks || []).length}`]], tab, 'rev-tab', 'The report')}
     <div class="sdb" data-s="rev-${esc(vk)}-${tab}" role="tabpanel">${(body[tab] || body.summary)()}</div>`;
 }
 function liveAside(topic, cur) {

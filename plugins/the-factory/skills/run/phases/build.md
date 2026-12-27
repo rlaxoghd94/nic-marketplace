@@ -27,6 +27,14 @@ For each repository that has a task and no row in the Repos table yet: its worki
 
 **Baseline.** Before any task runs in that repository, run its profile `lint`, `test` and `build` commands once at `base`, each with its output sent to a file under `work/` so that it stays out of your context; you need only the exit codes. If all pass, there is no baseline file. If any fails, write `<topic>/baseline-<repo>.md`: one line per failing command, and under it the names of the failing tests or the last 20 lines of output. Tell the human in one line that the repository was already failing there, and go on. The baseline is written once and never updated.
 
+**Screen baseline.** If the repository has a row in PROJECT.md's UI table with a `serve` command and a `url`, also record what its screens already get wrong, so that the ui-reviewer can tell old findings from new ones:
+
+```sh
+node "${CLAUDE_PLUGIN_ROOT}/scripts/ui_probe.cjs" --cwd <repo> --serve "<serve>" --url <url> --pages <pages> --widths <widths> --out H/.the-factory/<topic>/ui-baseline-<repo> --no-shots
+```
+
+It starts the app, measures, and stops it. Exit 0 leaves `ui-baseline-<repo>/probe.json`; you do not read it. Exit 3 (no Playwright or browser) or 4 (the app did not come up): put the printed line in `LOG.md` and go on without a screen baseline. Like the other baseline, it is taken once.
+
 Set `phase: build`.
 
 ## 3. Build in waves
@@ -57,7 +65,9 @@ Record each repository's current HEAD. In one message, dispatch:
 - one verifier, always, with every repository's range;
 - one risk-reviewer, if the planner said `risk-review: yes`, or `git -C <repo> diff --name-only <base>..HEAD` in any repository shows auth, secrets, input handling, schema or migration, deployment or network configuration, or dependency manifests.
 
-Give them only what `dispatch.md` allows. Each verification uses a new verifier; never continue an earlier one.
+- one ui-reviewer, if `git -C <repo> diff --name-only <base>..HEAD -- <ui-paths>` prints a file for any repository with a row in PROJECT.md's UI table. Write each glob of `ui-paths` as its own `':(glob)<pattern>'` pathspec. It gets only the repositories whose UI paths changed.
+
+Give them only what `dispatch.md` allows. Each verification uses a new verifier and a new ui-reviewer; never continue an earlier one.
 
 ## 6. Act on the verdict
 
@@ -69,18 +79,26 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> verify
 
 It prints `ok` and exits 0 when the verifier's file is finished, gives every AC of the spec exactly one verdict, carries a `STATUS` that agrees with its rows, and judged the current tip of each repository's topic branch (the branch in `STATE.md`'s Repos table, wherever it is checked out). Any other exit means the verifier's result is not usable, whatever its `STATUS` says; each printed line names one reason. Then dispatch one fresh verifier with the same inputs and run the gate again. If it fails a second time, stop and put the printed lines to the human. This spends no fix round, and you never edit the verifier's file to make the gate pass.
 
-With the gate passing:
+If a ui-reviewer was dispatched, run its gate too:
 
-- Verifier `PASS` and no `HIGH` risk finding: set `phase: report` and read `report.md`.
-- Any `FAIL`, scope creep, or `HIGH` risk finding: first label each item, and write the labels to `LOG.md`.
+```sh
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> ui
+```
+
+It exits 0 when the ui-reviewer's file is finished, gives each of its nine checks one verdict, has a finding behind every `FAIL`, and judged the current tip of the branches it names. On any other exit, dispatch one fresh ui-reviewer and run it again; a second failure goes into the report as "screen review not usable" with the printed lines, and the verifier's verdict stands on its own.
+
+With the gates passing:
+
+- Verifier `PASS`, no `HIGH` risk finding and no ui-reviewer `FAIL`: set `phase: report` and read `report.md`.
+- Any `FAIL`, scope creep, `HIGH` risk finding, or ui-reviewer finding: first label each item, and write the labels to `LOG.md`. A ui-reviewer finding is one `F<n>` entry of its `Findings`; its `Pre-existing` and `Looks` lines are never items.
   - `SPEC`: the spec's verify method cannot run or contradicts another requirement, or the item can only be settled by a decision the spec does not contain. No fix round is spent. Set `phase: interview`, name the items in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>`, and stop.
   - `TEST`: the failing check is a test a test-writer wrote, and it is the test that disagrees with the spec. It becomes a fix task for the test-writer.
   - `IMPL`: everything else. It becomes a fix task for an implementer.
   When you cannot tell, it is `IMPL`.
-- With `TEST` or `IMPL` items and `fix-round` below `max-fix-rounds`: increment `fix-round`. Group the items into fix tasks by repository and by the files they name, so that one cause is fixed once. A fix task is a row in the Tasks table like any other, with a new ID and the files its items name as `owns`. The `LOG.md` line that adds it reads `fix task <id>: <one line saying what is wrong>`; the dashboard shows that line as the task's name. Return to step 3 for those tasks; their task gate runs with `--fix`. A fix brief is marked `Fix` and carries, per item, the AC text, the verifier's command, expected against actual, and the location, and nothing else from the verifier. An AC that also failed in the previous round gets the next model tier up and the path of the previous fix's work file. After the fixes merge, go to step 5 for a full verification with a fresh verifier. Do not simplify again.
+- With `TEST` or `IMPL` items and `fix-round` below `max-fix-rounds`: increment `fix-round`. Group the items into fix tasks by repository and by the files they name, so that one cause is fixed once. A fix task is a row in the Tasks table like any other, with a new ID and the files its items name as `owns`. The `LOG.md` line that adds it reads `fix task <id>: <one line saying what is wrong>`; the dashboard shows that line as the task's name. Return to step 3 for those tasks; their task gate runs with `--fix`. A fix brief is marked `Fix` and carries, per item, the AC text, the verifier's command, expected against actual, and the location, and nothing else from the verifier. For a ui-reviewer finding it carries the check, the page and width, the element, what was seen against what was expected, and the screenshot's path. An AC that also failed in the previous round gets the next model tier up and the path of the previous fix's work file. After the fixes merge, go to step 5 for a full verification with a fresh verifier, and a fresh ui-reviewer if one ran. Do not simplify again.
 - `fix-round` has reached the limit: stop fixing. Set `phase: report`; the failures go to the human as they are.
 - `UNVERIFIED` items never trigger a fix round and never disappear. They go to the report.
 
 ## Done when
 
-`check.py <H> <topic> verify` exits 0, a baseline was taken for every repository in the Repos table, every task is `done` or `retired`, every topic branch contains its task branches, no worktree remains under `wt/`, and `phase` is `report`.
+`check.py <H> <topic> verify` exits 0 (and `ui`, when a ui-reviewer ran, exits 0 or was given up on after two tries), a baseline was taken for every repository in the Repos table, every task is `done` or `retired`, every topic branch contains its task branches, no worktree remains under `wt/`, and `phase` is `report`.

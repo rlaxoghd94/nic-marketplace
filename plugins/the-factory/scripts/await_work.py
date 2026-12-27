@@ -28,6 +28,7 @@ TERMINAL = {
     "simplifier": ("DONE", "PARTIAL"),
     "spec-critic": ("DONE",),
     "risk-reviewer": ("DONE",),
+    "ui-reviewer": ("PASS", "FAIL", "INCOMPLETE"),
 }
 RUNNING = "RUNNING"
 
