@@ -17,7 +17,7 @@ The **home** `H` is the folder that will hold `.the-factory/`. It is either a gi
    - `single`: the folder must be inside a git repository. `H` is that repository's root. If it is not in a repository, say so, mention `/the-factory:init workspace`, and stop.
    - `workspace`: `H` is the folder itself, even when the folder is a git repository of its own. Look at its immediate children, following symlinks, and keep those where `git -C <child> rev-parse --show-toplevel` succeeds and resolves to the child itself, not to `H`. Those are its repositories. If there are none, say so and stop.
 
-2. **Existing setup.** If `H/.the-factory/PROJECT.md` exists and `refresh` was not given, show it, mention `/the-factory:init refresh`, and stop. On `refresh`, keep `language`, `tracked-in-git`, Limits and every command a human filled in; redo steps 5 to 7. A repository that appeared since last time is added; one that disappeared is reported, not silently dropped.
+2. **Existing setup.** If `H/.the-factory/PROJECT.md` exists and `refresh` was not given, show it, mention `/the-factory:init refresh`, and stop. On `refresh`, keep `language`, `tracked-in-git`, Limits and every command a human filled in; redo steps 5 to 7. A slot or a table the template has and this PROJECT.md lacks (the `design` row, the UI table) is added with the template's default. A repository that appeared since last time is added; one that disappeared is reported, not silently dropped.
 
 3. **Ask the human** with one AskUserQuestion call, each question in both English and Korean:
    - Working language / 작업 언어: `English` or `한국어`. It decides the language of every question, spec, report and commit message draft.
