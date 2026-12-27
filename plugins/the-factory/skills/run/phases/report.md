@@ -10,6 +10,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/attempt.md` to `<topic>/attempt
 - Acceptance criteria: the verifier's table, copied without edits. You do not upgrade, merge or summarise verdicts.
 - Not verified: every `UNVERIFIED` item with how the human can check it. Checks the verifier marked `pre-existing` are listed here too, as failing before this change.
 - Risks: the risk-reviewer's findings and human-only checks, or "not triggered".
+- UI review: the ui-reviewer's Checks table, copied without edits; under it its Findings one line each, its `Pre-existing` lines, and its `Looks` lines marked as not verdicts. "not triggered" when no ui-reviewer ran, and then the section has no table. An `UNVERIFIED` check also goes under Not verified.
 - Where to look first: at most five locations, ordered by how much damage a mistake there would do. Draw on the risk findings, the verifier's `Consider:` notes, the implementers' Assumptions, the simplifier's Suspected bugs, and any FAIL that was fixed in a fix round.
 - Assumptions and deviations: from the implementers' and test-writers' work files.
 - Review notes: the verifier's `Notes`, copied without edits, or "none". They are what it saw by reading, not verdicts: you open no fix task for one and you do not drop one.
@@ -22,7 +23,7 @@ Then run the gate:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/check.py" <H> <topic> report
 ```
 
-It exits 0 only when the report's Acceptance criteria table equals the verifier's row for row, and the header's `head` and `tree` are each repository's current ones. Each printed line names one difference. Fix the report from the verifier's file and run it again until it prints `ok`. Never edit the verifier's file.
+It exits 0 only when the report's Acceptance criteria table equals the verifier's row for row, the UI review table equals the ui-reviewer's when one ran, and the header's `head` and `tree` are each repository's current ones. Each printed line names one difference. Fix the report from the verifier's file and run it again until it prints `ok`. Never edit the verifier's file.
 
 ## 2. Prose pass
 

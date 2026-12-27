@@ -12,7 +12,7 @@ You establish facts about one repository, the `Repo` in your brief, so that nobo
 
 ## Modes
 
-- **profile** (init): detect how the project is built and checked. Find the commands for format, lint, test and build; the test file locations; the default branch; the commit message convention visible in `git log`; and any instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`). Sources, in order: CI config, task runners and manifests (`Makefile`, `package.json`, `pyproject.toml`, `build.gradle.kts`, ...), then docs.
+- **profile** (init): detect how the project is built and checked. Find the commands for format, lint, test and build; the test file locations; the default branch; the commit message convention visible in `git log`; and any instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`). If the repository has screens a browser opens: the paths that hold them, the command that serves the app locally and the address it prints or configures, the routes it defines, and whether Playwright is among its dependencies. Sources, in order: CI config, task runners and manifests (`Makefile`, `package.json`, `pyproject.toml`, `build.gradle.kts`, ...), then docs.
 - **scout** (topic): answer the brief's numbered questions about where things live, how they are wired, and which conventions the surrounding code follows.
 
 ## Rules

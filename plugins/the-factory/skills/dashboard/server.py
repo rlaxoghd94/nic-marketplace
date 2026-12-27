@@ -124,9 +124,11 @@ KO = {
     "저장소": "repos", "요약": "summary", "인수 기준": "acceptance criteria", "검증하지 못한 항목": "not verified",
     "위험": "risks", "먼저 보실 곳": "where to look first", "가정과 spec과의 차이": "assumptions and deviations",
     "간결화": "simplification", "결정": "decision", "근거": "evidence", "검토 메모": "review notes",
-    "목표": "goal", "범위 밖": "non-goals",
+    "목표": "goal", "범위 밖": "non-goals", "화면 검토": "ui review",
 }
 HUMAN_CHECKS = ("checks only you", "사람만 할 수 있는 확인")
+UI_LOOKS = ("looks", "눈에 띈 점")
+SHOT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.png")
 
 
 def sections(text):
@@ -495,6 +497,33 @@ def split_dash(item):
     return item.strip(), None
 
 
+def parse_ui(lines):
+    """The report's UI review section -> the ui-reviewer's checks, its findings and what it noticed.
+    `checks` is empty when no ui-reviewer ran."""
+    checks = []
+    for r in parse_table(lines):
+        m = re.match(r"[`*]*(U\d+)\b[`*]*\s*(.*)$", (r.get("check") or "").strip())
+        if m:
+            checks.append({"id": m.group(1), "name": m.group(2) or None,
+                           "verdict": none_if_blank(r.get("verdict")), "evidence": none_if_blank(r.get("evidence"))})
+    cut = next((i for i, l in enumerate(lines) if l.strip().lower().startswith(UI_LOOKS)), len(lines))
+    return {"checks": checks, "findings": bullets(lines[:cut]), "looks": bullets(lines[cut:])}
+
+
+def ui_counts(ui):
+    verdicts = [(c["verdict"] or "").strip("*`").upper() for c in ui["checks"]]
+    return {"ui_total": len(verdicts) or None, "ui_fail": sum(v.startswith("FAIL") for v in verdicts),
+            "ui_unverified": sum(v.startswith("UNVERIFIED") for v in verdicts), "ui_looks": len(ui["looks"])}
+
+
+def shots(tdir):
+    """Screenshot file names the ui-reviewer's probe left in work/ui/. They go when the decision is recorded."""
+    try:
+        return sorted(f for f in os.listdir(os.path.join(tdir, "work", "ui")) if SHOT_NAME.fullmatch(f))
+    except OSError:
+        return []
+
+
 def parse_attempt(text):
     """attempts/<N>.md -> report dict."""
     sec = sections(strip_comments(text))
@@ -527,7 +556,7 @@ def parse_attempt(text):
         "not_verified": bullets(sec.get("not verified", [])),
         "risks": bullets(risk_lines[:cut]), "human_checks": bullets(risk_lines[cut:]),
         "look_first": look, "assumptions": bullets(sec.get("assumptions and deviations", [])),
-        "review_notes": bullets(sec.get("review notes", [])), "change": none_if_blank(head.get("change")),
+        "review_notes": bullets(sec.get("review notes", [])), "ui": parse_ui(sec.get("ui review", [])), "change": none_if_blank(head.get("change")),
         "simplification": paragraph(sec.get("simplification", [])),
         "decision": none_if_blank(decision.get("decision")),
         "approved_trees": none_if_blank(decision.get("approved-trees")),
@@ -952,7 +981,7 @@ def build_topic(factory, name, project, blocks, rex, now=None):
                               "look_first": rep["look_first"][:5], "human_checks": len(rep["human_checks"]),
                               "not_verified": [x for x in rep["not_verified"]
                                                if not re.fullmatch(r"(none|없음)\.?", x.strip(), re.I)][:10]},
-                             **ac_counts(rep["acs"])))
+                             **ac_counts(rep["acs"]), **ui_counts(rep["ui"])))
     topic = {
         "name": name, "phase": st["phase"], "scale": st["scale"],
         "attempt": st["attempt"], "max_attempts": project.get("max_attempts"),
@@ -1295,6 +1324,9 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/topics/([^/]+)/attempts/([^/]+)", path)
             if m:
                 return self.attempt(unquote(m.group(1)), m.group(2))
+            m = re.fullmatch(r"/api/topics/([^/]+)/shots/([^/]+)", path)
+            if m:
+                return self.shot(unquote(m.group(1)), unquote(m.group(2)))
             m = re.fullmatch(r"/api/topics/([^/]+)/(changes|diff)", path)
             if m:
                 return self.changes(unquote(m.group(1)), m.group(2), parse_qs(urlparse(self.path).query))
@@ -1328,7 +1360,27 @@ class Handler(BaseHTTPRequestHandler):
         if not os.path.isfile(path):
             return self.send_json({"error": f"no attempt {int(n)} for {topic}"}, 404)
         text = read(path)
-        self.send_json(dict({"topic": topic, "n": int(n)}, **parse_attempt(text), markdown=text))
+        tdir = os.path.join(factory, topic)
+        latest = max((k for k, _p in attempt_files(tdir)), default=None) == int(n)
+        self.send_json(dict({"topic": topic, "n": int(n)}, **parse_attempt(text), markdown=text,
+                            shots=shots(tdir) if latest else []))
+
+    def shot(self, topic, name):
+        """One screenshot from the topic's work/ui/. The name is a bare file name; nothing else is served."""
+        factory = os.path.join(self.server.home, ".the-factory")
+        if topic not in topic_names(factory) or not SHOT_NAME.fullmatch(name):
+            return self.send_json({"error": "not found"}, 404)
+        full = os.path.join(factory, topic, "work", "ui", name)
+        if not os.path.isfile(full):
+            return self.send_json({"error": "not found"}, 404)
+        with open(full, "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def changes(self, topic, what, query):
         """The files a topic changed, or one file's diff. `attempt=<n>` reads the range that attempt's report
