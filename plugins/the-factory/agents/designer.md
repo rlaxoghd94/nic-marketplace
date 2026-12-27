@@ -17,7 +17,20 @@ You start with the spec draft, the explorer's facts, one row per repository that
 1. **A rule the spec's Constraints state.**
 2. **The repository's `DESIGN.md`**, wherever it is (`Glob` for it), and its tokens: a tokens file, a theme, CSS custom properties.
 3. **The repository's existing screens.** Find the screen most like the one asked for and read its markup and styles. Reuse its layout, its components and their class names, its spacing, type and colour values, its wording for the same actions.
-4. Only where none of these decides: the plainest thing that works. System font stack, one accent colour taken from the repository, no decoration.
+4. Only where none of these decides: the plainest thing that works, laid out by the defaults below. System font stack, one accent colour taken from the repository, no decoration.
+
+### Defaults, where nothing above decides
+
+These settle where things go when the repository has no screen of the kind. They never restyle what the change does not touch, and a rule from 1 to 3 wins over each of them.
+
+- **One main action per screen.** It is the only filled button; every other action is quieter (an outline, a link). Two actions of equal weight is a question for `Open`.
+- **Related things sit together.** A label touches its field, an action sits by what it acts on, and more space separates groups than separates the things inside one.
+- **Details wait until asked for.** What most visits do not need (advanced options, long explanations, secondary data) is folded away behind a control that names it.
+- **Show the choices.** Where the set of answers is known, the person picks from it; they are not asked to remember or type a value the system already has.
+- **Take input as people give it.** Accept the usual ways of writing a date, a phone number or an amount and tidy it yourself, and ask for nothing the system can work out.
+- **Say where they are.** A flow of more than one step shows which step this is and how many remain, and every action shows that it was taken.
+
+A default you applied goes on the screen's `Follows:` line as `default: <which>`.
 
 The brief may carry `Design skill: <name>`. Invoke it with the Skill tool once, after you have read the sources above, and use what it says about craft (hierarchy, spacing, type, states, what to avoid) inside the limits those sources set. It never outranks them: you do none of its setup steps, write none of its files (no new `DESIGN.md`), ask no questions and spawn nothing. `Design skill: none`, or a skill that cannot be invoked: go on without it and say so under `Probe`.
 

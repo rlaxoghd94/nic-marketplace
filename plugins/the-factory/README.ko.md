@@ -131,7 +131,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | --- | --- | --- | --- |
 | explorer | 근거가 달린 저장소 사실 조사 | 작업 파일 | haiku / low |
 | librarian | 위키 조회와 기록 | 작업 파일, 위키 | haiku / low |
-| designer | 사람이 보는 화면이 바뀌는 주제에서, spec에 들어갈 화면별 요소·상태·흐름을 쓰고 저장소의 기존 화면, `DESIGN.md`, 토큰을 따르는 정적 HTML 시안 1~3개를 스크린샷과 함께 만듦. 사람이 고른 안은 주제 폴더의 `mock/`에 남음 | 작업 파일, `work/mock/` | opus / high |
+| designer | 사람이 보는 화면이 바뀌는 주제에서, spec에 들어갈 화면별 요소·상태·흐름을 쓰고 저장소의 기존 화면, `DESIGN.md`, 토큰을 따르는 정적 HTML 시안 1~3개를 스크린샷과 함께 만듦. 저장소에 선례가 없으면 배치 기본값 여섯 개로 정함(주 동작 하나, 관련된 것끼리, 세부는 접기, 선택지 보여 주기, 너그러운 입력, 진행 위치 표시). 사람이 고른 안은 주제 폴더의 `mock/`에 남음 | 작업 파일, `work/mock/` | opus / high |
 | spec-critic | spec의 구멍과 검증 불가능한 기준, 요구사항 때문에 낡게 되는 문서, 화면 설명이나 시안이 없는 화면 변경 지적 | 작업 파일 | fable / high |
 | planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | opus / medium, scale L은 fable / high |
 | implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현. test-writer가 없으면 인수 테스트부터, 구현 뒤 세부 테스트 | 소유 파일 | sonnet / high |
