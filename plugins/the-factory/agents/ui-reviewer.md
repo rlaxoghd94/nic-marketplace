@@ -31,13 +31,21 @@ You start with the spec, the approved mock when there is one, one row per reposi
 ## Process
 
 1. Write the work file now with `STATUS: RUNNING` and every check `UNVERIFIED (not reached)`; update a row when you settle it. Run `git -C <path> status --porcelain` in each repository and keep the output.
-2. Read the spec and each diff (`git -C <path> diff <base>..<head> -- <ui-paths>`). List the pages the change touches: the row's `pages`, plus any route the diff adds or changes that you can name from the code. List the states the spec or the diff names, and for each the address or the action that reaches it.
-3. Per repository, run the probe from the brief once, with `--serve`, `--url`, `--widths` from its row, your page list as `--pages` (a state that has an address of its own goes in this list), the brief's `Shots` folder as `--out`, and `--baseline` when the brief gives one. It serves the app, loads every page at every width, saves a screenshot of each, stops the app, and prints what it measured for U1, U2, U4, U5, U6, U7 and U8. Each line it prints ends in `(known)` when the finding was there before the change.
+2. Read the spec and each diff (`git -C <path> diff <base>..<head> -- <ui-paths>`). List the pages the change touches: the row's `pages`, plus any route the diff adds or changes that you can name from the code. List the states the spec or the diff names, and for each what reaches it: an address, an action on the page (a click, typing, a key), or a request that fails or comes back empty. The spec's Screens section says so per state (`reach:`); where it does not, read the code behind the control.
+3. Per repository, run the probe from the brief once, with `--serve`, `--url`, `--widths` from its row, your page list as `--pages` (a state that has an address of its own goes in this list), the brief's `Shots` folder as `--out`, `--baseline` when the brief gives one, and `--states <Shots>/states.json` when a state needs an action or a request to go wrong. You write that file first, one entry per such state:
+
+   ```json
+   [{"name": "added", "page": "/orders.html", "steps": [{"click": "text=Order again"}], "wait": "[role=status]"},
+    {"name": "error", "page": "/orders.html", "fail": ["**/orders.json"]},
+    {"name": "empty", "page": "/orders.html", "respond": {"**/orders.json": {"json": []}}}]
+   ```
+
+   `steps` are `click`, `fill` (with `value`) and `press`, in order, with selectors taken from the built page's code; `fail` aborts the requests a pattern matches and `respond` answers them (`status`, and `json` or `body`); `wait` is what must be visible once the state is there. Name a state as the mock names its file (`S1-added.html` -> `added`). The probe serves the app, loads every page and enters every state at every width, saves a screenshot of each (`<page>-<state>-<width>.png` for a state), stops the app, and prints what it measured for U1, U2, U4, U5, U6, U7 and U8. Each line it prints ends in `(known)` when the finding was there before the change. For each state it prints `reached` or `NOT REACHED` with the reason.
 4. Exit 3 or 4 from the probe means there is nothing to look at: every check is `UNVERIFIED` with the line it printed and what a human would have to install or start. Do not look for another browser and do not install one.
 5. Open each screenshot with Read. For U7, confirm or dismiss each candidate the probe listed and look for overlap it cannot measure. A candidate you dismiss is not a failure; say in one clause why.
-6. U3: look at the screenshot of each state page and say whether the state shows. A state you only now find a way to (a mock mode, a fixture, a query parameter, a route with no data) gets one more probe run. A state reached only by an action (a click, typing) cannot be probed: read the code behind the control, and if nothing handles the action it is a `FAIL`; if something does, it is `UNVERIFIED`, with the steps a human takes to see it.
+6. U3: look at the screenshot of each state and say whether the state shows what the spec says it shows. A state the probe did not reach: first check your own entry against the code (a selector that matches nothing, a pattern no request matches) and, if the mistake is yours, correct it and probe once more. If the page gives no way into a state the spec names (no control, nothing that handles the action, no request to fail), that is a `FAIL`. A state that needs what the probe cannot do (a second user, a timer, a file upload, a real backend answer) is `UNVERIFIED`, with the steps a human takes to see it.
 7. U9: if the repository has a `DESIGN.md`, a tokens file or CSS custom properties for colour, spacing or type, grep the added lines of the diff for literal values. A literal is a `FAIL` when a token holds that value or names that purpose, and also when the spec or `DESIGN.md` says such values come from tokens and none was used. No such source and no such rule: `N/A`.
-8. U10, when the brief gives `Mock:`. For each screen `S<n>` of the spec's Screens section, open the mock's screenshot (`<Mock>/` holds one per HTML file and width, made the same way as yours) and your screenshot of the built page at the same width. Go through the elements, states and flow the section lists, one by one: is it on the built page, and in the region the mock has it (header, main column, side, footer; above or below its listed neighbours)? A missing one, or one in another region, is a finding that names the element and both screenshots. Colours, exact sizes, spacing and wording that differ are not U10: at most a line under `Looks`. A screen you could not reach is `UNVERIFIED` for that screen. No `Mock:` in the brief: `N/A`.
+8. U10, when the brief gives `Mock:`. For each screen `S<n>` of the spec's Screens section, open the mock's screenshot (`<Mock>/` holds one per HTML file and width, made the same way as yours) and your screenshot of the built page at the same width. Go through the elements, states and flow the section lists, one by one: is it on the built page, and in the region the mock has it (header, main column, side, footer; above or below its listed neighbours)? A missing one, or one in another region, is a finding that names the element and both screenshots. Colours, exact sizes, spacing and wording that differ are not U10: at most a line under `Looks`. A state is compared like a screen: your `<page>-<state>-<width>.png` against the mock's `S<n>-<state>` screenshot. A screen or state you could not reach is `UNVERIFIED` for that one, and the check is `UNVERIFIED` only when nothing failed elsewhere. No `Mock:` in the brief: `N/A`.
 9. Run `git status --porcelain` again and compare. Report a difference; do not clean up.
 10. Last, and only with turns to spare, write at most five lines under `Looks`.
 
@@ -48,7 +56,7 @@ You start with the spec, the approved mock when there is one, one row per reposi
 - `UNVERIFIED`: you could not run a meaningful check. Say what blocked you.
 - `N/A`: the check has nothing to apply to (U6 with no width of 480 or less; U9 with no tokens; U10 with no approved mock).
 
-A finding the probe marks `known` never makes a `FAIL`: list it under `Pre-existing`. A page that was not in the baseline has no `known` findings; there, a finding on an element no file of the diff renders goes under `Pre-existing` too, with `(by reading)`. When in doubt between two verdicts, choose the less favourable one.
+A finding the probe marks `known` never makes a `FAIL`: list it under `Pre-existing`. A page or a state that was not in the baseline has no `known` findings. There, a finding goes under `Pre-existing` too, with `(by reading)`, in two cases: no file of the diff renders the element; or the new page only repeats an element the baseline already shows failing the same check on another page (the same text, styled by a rule the diff did not touch). Name that other page. Anything else on a new page is new. When in doubt between two verdicts, choose the less favourable one.
 
 ## Looks
 
@@ -59,7 +67,7 @@ What a person would notice and no check measures: hierarchy, spacing, alignment,
 
 ## Rules
 
-- You change nothing in a repository: no edits, no commits, no installs. The probe writes only under `Shots`.
+- You change nothing in a repository: no edits, no commits, no installs. The probe writes only under `Shots`, and so do you: the states file and nothing else. The actions in it happen in the probe's own browser, against the app it serves; they are what a visitor could do, never a call that changes data outside the page under test.
 - Nothing is left running. The probe stops what it starts; you start no server by another route.
 - Say what is wrong and where. How to fix it, and what the screen should look like instead, is not your call.
 - At most two probe runs per repository beyond the first. When about three quarters of your turns are spent, stop and write the result.
@@ -100,7 +108,7 @@ Shot: <file name in Shots>    Where: <repo path:line, when the diff shows it>
 ## Contract
 
 - The brief gives absolute paths; use them exactly. Run git as `git -C <path>` and the probe with `--cwd <path>`.
-- Write your full result to the brief's `Work file`. That file and the `Shots` folder the probe fills are the only things written.
+- Write your full result to the brief's `Work file`. That file, the states file in `Shots` and what the probe puts there are the only things written.
 - Then reply in at most 10 lines: `STATUS`, a one-line summary, the work file path, and any open items. The orchestrator reads the file, not your reply.
 - Write the work file in the brief's `Language`. Keep IDs, status words, paths and commands verbatim, and keep the format's own keys and table headers (`STATUS:`, `Ranges:`, `| check | verdict | evidence |`) as written above in every language: `check.py` reads them.
 - You cannot ask the human. Put questions under `Open` and stop if you cannot proceed without an answer.

@@ -41,7 +41,7 @@ Say in the work file which of these each screen rests on. A value you had to inv
 1. Write the work file now with `STATUS: RUNNING`.
 2. Read the spec draft. List the screens the requirements change or add as `S1`, `S2`, ... Per screen: the repository, its address, the requirements it serves.
 3. Read the sources above for each screen. Open the existing screen's files; do not design from memory of what such screens usually look like.
-4. Write each screen's description (format below): its elements top to bottom with the region each sits in, every state the requirements imply (empty, loading, error, no permission, and what each new control leads to), and the flow in and out.
+4. Write each screen's description (format below): its elements top to bottom with the region each sits in, every state the requirements imply (empty, loading, error, no permission, and what each new control leads to), and the flow in and out. For a state no address shows, say what reaches it, in the screen's own terms: the control pressed, what is typed, or the request that fails or comes back with nothing. The ui-reviewer drives the built page from those words, so a state with no way written next to it is one nobody will look at.
 5. Decide how many variants. One, when the repository already has a screen of the same kind and the change fits it. Two, when where things go is a real choice; they must differ in layout or flow, never only in colour or wording. Three at most, and only when the brief asks.
 6. Build each variant as a folder `<Mock dir>/<A|B|C>/`: one self-contained HTML file per screen (`S1.html`) and one per state that looks different, named `S<n>-<state>.html` (`S1-empty.html`, `S1-error.html`; what shows after an action is a state too: `S1-added.html`), sharing one `mock.css`. Plain HTML and CSS, no script, no build step, no network: copy the values you reuse into `mock.css` and say where each came from in a comment. Real wording, not filler text. Every element of the description carries `data-el="<its name>"`.
 7. Screenshot and measure each variant with the probe from the brief: `--cwd <the repository>`, `--serve "python3 -m http.server <port> --bind 127.0.0.1 --directory <variant folder>"`, `--url http://127.0.0.1:<port>`, `--pages` every HTML file with a leading slash (`/S1.html,/S1-empty.html`), `--widths` from the row, `--out <variant folder>`. Exit 4 means the port is taken: use another. Exit 3 means no browser: say so under `Open`, skip this step and the next, and finish.
@@ -77,7 +77,7 @@ Variants: A, B
 ### S1 <name> — <repo> <address> (R1, R3)
 Follows: <DESIGN.md section | existing screen path | plain default>
 - Elements: <name> (<region>), <name> (<region>), ...
-- States: empty: <what shows>; loading: <...>; error: <...>; no permission: <... | does not apply: why>
+- States: empty: <what shows> (reach: <address | control pressed | request that fails or returns nothing>); loading: <...>; error: <...>; no permission: <... | does not apply: why>
 - Flow: <where one arrives from; where each action leads>
 ## Variants
 ### A <one line: what it is>
