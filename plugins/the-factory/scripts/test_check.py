@@ -339,9 +339,9 @@ class KoreanReportGate(ReportGate):
 
 
 class UiGate(Home):
-    """The ui-reviewer's work file: nine checks, one verdict each, a finding behind every FAIL."""
+    """The ui-reviewer's work file: ten checks, one verdict each, a finding behind every FAIL."""
 
-    CHECKS = ("errors", "overflow", "states", "keyboard", "contrast", "targets", "clipping", "names", "tokens")
+    CHECKS = ("errors", "overflow", "states", "keyboard", "contrast", "targets", "clipping", "names", "tokens", "mock")
 
     def ui(self, status="PASS", verdicts=None, findings="", head=None, evidence="2 pages at 390 and 1440", drop=()):
         verdicts = verdicts or {}
@@ -355,8 +355,8 @@ class UiGate(Home):
     def test_no_ui_reviewer_file(self):
         self.one("ui", "no ui-reviewer work file")
 
-    def test_a_finished_file_with_nine_verdicts_holds(self):
-        self.ui(verdicts={6: "N/A", 9: "N/A"})
+    def test_a_finished_file_with_ten_verdicts_holds(self):
+        self.ui(verdicts={6: "N/A", 9: "N/A", 10: "N/A"})
         self.assertEqual(self.problems("ui"), [])
         self.assertEqual(self.cli(self.home, TOPIC, "ui"), (0, "ok"))
 
@@ -403,6 +403,31 @@ class UiGate(Home):
         self.assertEqual(self.problems("report"), [])
         self.put(path, report.replace("## Decision", table.replace("| U9 tokens | N/A |", "| U9 tokens | PASS |") + "## Decision"))
         self.one("report", "U9 differs")
+
+    def approve_mock(self, files=("S1.html",)):
+        path = os.path.join(self.topic, "spec.md")
+        with open(path, encoding="utf-8") as f:
+            spec = f.read()
+        self.put(path, spec + "\n## Screens\n\nMock: mock/ (variant A, approved 2026-12-27)\n")
+        os.makedirs(os.path.join(self.topic, "mock"), exist_ok=True)
+        for name in files:
+            self.put(os.path.join(self.topic, "mock", name), "<p>mock</p>\n")
+
+    def test_an_approved_mock_must_be_compared(self):
+        self.approve_mock()
+        self.ui(verdicts={10: "N/A"})
+        self.one("ui", "U10 is N/A but spec.md names an approved mock")
+        self.ui()
+        self.assertEqual(self.problems("ui"), [])
+
+    def test_mock_none_or_no_line_leaves_u10_free(self):
+        self.ui(verdicts={10: "N/A"})
+        self.assertEqual(self.problems("ui"), [])
+        path = os.path.join(self.topic, "spec.md")
+        with open(path, encoding="utf-8") as f:
+            spec = f.read()
+        self.put(path, spec + "\n## Screens\n\nMock: none (scale S)\n")
+        self.assertEqual(self.problems("ui"), [])
 
     def test_without_a_ui_reviewer_file_the_report_gate_asks_for_no_table(self):
         self.assertEqual(self.problems("report"), [])
@@ -472,6 +497,21 @@ class Planned(Home):
 
 
 class PlanGate(Planned):
+    def test_a_named_mock_must_be_in_the_topic_folder(self):
+        self.tasks(self.row("T1", "R1, R2", "src/**"))
+        path = os.path.join(self.topic, "spec.md")
+        with open(path, encoding="utf-8") as f:
+            spec = f.read()
+        self.put(path, spec + "\nMock: mock/ (variant B, approved 2026-12-27)\n")
+        self.one("plan", "Mock: names mock/", "no HTML file")
+        os.makedirs(os.path.join(self.topic, "mock"))
+        self.put(os.path.join(self.topic, "mock", "S1.html"), "<p>mock</p>\n")
+        self.assertEqual(self.problems("plan"), [])
+        self.put(path, spec + "\nMock: ../other/mock/\n")
+        self.one("plan", "Mock: names ../other/mock/")
+        self.put(path, spec + "\nMock: none (the human said no mock)\n")
+        self.assertEqual(self.problems("plan"), [])
+
     def test_requirement_id_covers_its_acs(self):
         self.tasks(self.row("T1", "R1, R2", "src/**"))
         self.assertEqual(self.problems("plan"), [])
@@ -701,6 +741,7 @@ class Templates(unittest.TestCase):
     def test_spec_templates(self):
         for lang in ("en", "ko"):
             self.assertEqual(check.spec_acs(self.template(lang, "spec.md")), ["R1-AC1"], lang)
+            self.assertIsNone(check.spec_mock(self.template(lang, "spec.md")), lang)
 
     def test_attempt_and_project_templates(self):
         for lang in ("en", "ko"):

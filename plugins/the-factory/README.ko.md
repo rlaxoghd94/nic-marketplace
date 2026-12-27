@@ -13,7 +13,7 @@
 
 | # | 단계 | 담당 |
 | --- | --- | --- |
-| 1 | 검증 가능한 인수 기준을 갖춘 spec 초안 작성 | spec 작성자(`/the-factory:spec`), explorer |
+| 1 | 검증 가능한 인수 기준을 갖춘 spec 초안 작성. 화면이 바뀌는 주제면 화면을 설명하고 사람이 고를 시안을 만듦 | spec 작성자(`/the-factory:spec`), explorer, designer |
 | 2 | spec의 허점을 찾고 사람에게 반문 인터뷰 | spec-critic, spec 작성자 |
 | 3 | 작업 분할과 에이전트·모델·추론 수준 배정 | planner |
 | 4 | 구현. AC마다 인수 테스트를 먼저 쓰고, 그 테스트를 통과하는 코드를 작성. 계획이 허용하면 worktree에서 병렬 실행 | test-writer, implementer |
@@ -131,14 +131,15 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | --- | --- | --- | --- |
 | explorer | 근거가 달린 저장소 사실 조사 | 작업 파일 | haiku / low |
 | librarian | 위키 조회와 기록 | 작업 파일, 위키 | haiku / low |
-| spec-critic | spec의 구멍과 검증 불가능한 기준, 요구사항 때문에 낡게 되는 문서 지적 | 작업 파일 | fable / high |
+| designer | 사람이 보는 화면이 바뀌는 주제에서, spec에 들어갈 화면별 요소·상태·흐름을 쓰고 저장소의 기존 화면, `DESIGN.md`, 토큰을 따르는 정적 HTML 시안 1~3개를 스크린샷과 함께 만듦. 사람이 고른 안은 주제 폴더의 `mock/`에 남음 | 작업 파일, `work/mock/` | opus / high |
+| spec-critic | spec의 구멍과 검증 불가능한 기준, 요구사항 때문에 낡게 되는 문서, 화면 설명이나 시안이 없는 화면 변경 지적 | 작업 파일 | fable / high |
 | planner | 작업 단위, 파일 소유, 에이전트·모델 배정 | 작업 파일 | opus / medium, scale L은 fable / high |
 | implementer | 저장소 하나에서 소유 파일 안의 작업 하나 구현. test-writer가 없으면 인수 테스트부터, 구현 뒤 세부 테스트 | 소유 파일 | sonnet / high |
 | test-writer | 코드가 생기기 전에 spec에서 인수 테스트 작성 | 소유 테스트 경로 | sonnet / medium |
 | simplifier | 동작은 그대로 두고 diff 축소 | 주제 diff | sonnet / medium |
 | verifier | 인수 기준을 실행해 항목별 판정. 읽어서 본 것은 라벨을 붙인 검토 메모 최대 다섯 개로 남기며 판정을 바꾸지 않음 | 작업 파일 | opus / high |
 | risk-reviewer | 보안·데이터·배포·의존성 위험 검토 | 작업 파일 | opus / high |
-| ui-reviewer | 변경이 저장소의 UI 경로를 건드리면 실행 중인 앱을 headless 브라우저로 정해진 폭마다 열어 고정 목록을 점검: 오류, 가로 넘침, 상태, 키보드, 명암비, 터치 영역 크기, 글자 잘림, 이름, 토큰. 새로 발견한 문제는 fix task가 되고, 눈에 띈 점은 되지 않음 | 작업 파일, `work/ui/`의 스크린샷 | sonnet / high |
+| ui-reviewer | 변경이 저장소의 UI 경로를 건드리면 실행 중인 앱을 headless 브라우저로 정해진 폭마다 열어 고정 목록을 점검: 오류, 가로 넘침, 상태, 키보드, 명암비, 터치 영역 크기, 글자 잘림, 이름, 토큰, 그리고 승인한 시안에 있는 것이 만들어진 화면의 같은 자리에 있는지. 새로 발견한 문제는 fix task가 되고, 눈에 띈 점은 되지 않음 | 작업 파일, `work/ui/`의 스크린샷 | sonnet / high |
 
 어느 에이전트도 다른 에이전트를 소환하거나, 사람과 대화하거나, 원격에 접근하지 못합니다.
 
@@ -155,11 +156,11 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 위키는 librarian만 쓰고, librarian은 위키 외에 쓰지 못함 | hook이 `wiki:` 폴더 아래 쓰기만 허용하고 나머지는 거부 |
 | 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함. 워크스페이스에서는 `git -C <repo>`나 명령 앞의 `cd <repo>`로 저장소를 찾고, push나 PR이 어느 저장소에서 실행되는지 알 수 없으면 거부함 |
 | 작업 브랜치는 push 불가, 토픽 브랜치는 강제 push 불가 | hook이 `deny` 반환 |
-| 빌드 전에 계획이 spec을 빠짐없이 덮음 | 계획과 재계획 뒤에 `scripts/check.py <home> <topic> plan`이 0으로 끝나야 함: 모든 AC를 task가 담당, 각 task에 등록된 저장소 하나와 소유 파일, 같은 저장소의 병렬 task끼리 소유 파일이 겹치지 않음, test-writer와 AC를 공유하는 implementer는 그 뒤에 실행되고 그 테스트 파일을 소유하지 않음 |
+| 빌드 전에 계획이 spec을 빠짐없이 덮음 | 계획과 재계획 뒤에 `scripts/check.py <home> <topic> plan`이 0으로 끝나야 함: 모든 AC를 task가 담당, 각 task에 등록된 저장소 하나와 소유 파일, 같은 저장소의 병렬 task끼리 소유 파일이 겹치지 않음, test-writer와 AC를 공유하는 implementer는 그 뒤에 실행되고 그 테스트 파일을 소유하지 않음. spec이 승인된 시안을 지정했으면 그 시안이 주제 폴더에 있어야 함 |
 | task는 자기 소유 파일만 변경 | task를 완료로 보고 병합하기 전에 `scripts/check.py <home> <topic> task <id> --since <commit>`이 0으로 끝나야 함: 작업 파일이 `DONE`, 커밋이 있음, 소유 파일에 미커밋 변경 없음, 바뀐 파일이 모두 `owns`에 해당. 수정 task는 원인도 적어야 함 |
 | 판정은 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 verifier 결과로 움직이기 전에 `scripts/check.py <home> <topic> verify`가 0으로 끝나야 함: spec의 모든 AC에 판정이 정확히 하나, 모든 `PASS`와 `FAIL`에 근거, `STATUS`가 표와 일치, 판정한 head가 각 저장소 토픽 브랜치의 현재 끝 커밋(브랜치 이름으로 읽으므로 다른 worktree에 체크아웃되어 있어도 따로 등록할 필요 없음) |
 | 보고서는 verifier가 말한 그대로, 지금 코드 기준 | 보고서를 쓴 뒤와 승인을 기록하기 전에 `scripts/check.py <home> <topic> report`가 0으로 끝나야 함: AC 표가 verifier 표와 같고 `head`와 `tree`가 현재 값 |
-| 화면 검토는 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 ui-reviewer 결과로 움직이기 전에 `scripts/check.py <home> <topic> ui`가 0으로 끝나야 함: 점검 9개에 판정이 정확히 하나씩, 모든 `PASS`와 `FAIL`에 근거, 모든 `FAIL`에 무엇을 봤는지 적은 발견 항목, `STATUS`가 표와 일치, 판정한 head가 현재 끝 커밋. 이후 `report` 게이트는 보고서가 그 표를 그대로 싣고 있는지 확인 |
+| 화면 검토는 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 ui-reviewer 결과로 움직이기 전에 `scripts/check.py <home> <topic> ui`가 0으로 끝나야 함: 점검 10개에 판정이 정확히 하나씩, spec이 시안을 지정했으면 화면을 그 시안과 대조했을 것, 모든 `PASS`와 `FAIL`에 근거, 모든 `FAIL`에 무엇을 봤는지 적은 발견 항목, `STATUS`가 표와 일치, 판정한 head가 현재 끝 커밋. 이후 `report` 게이트는 보고서가 그 표를 그대로 싣고 있는지 확인 |
 | pane의 에이전트는 작업 파일이 끝났다고 할 때만 완료 | `scripts/await_work.py`가 brief보다 새 작업 파일과 그 역할의 종료 `STATUS`를 기다림. 파일이 있기만 하거나, `RUNNING`이거나, 이전 회차에서 남은 파일은 완료로 보지 않음 |
 | 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |
 

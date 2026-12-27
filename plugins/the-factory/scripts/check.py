@@ -21,9 +21,10 @@ verify: the verifier's work file is finished, accounts for every AC of the spec 
 report: verify holds, and attempts/<attempt>.md carries the verifier's table unchanged and the
         current head and tree of every repository. When a ui-reviewer wrote a work file, the report
         carries its Checks table unchanged too.
-ui:     the ui-reviewer's work file is finished, gives each of U1..U9 exactly one verdict with
+ui:     the ui-reviewer's work file is finished, gives each of U1..U10 exactly one verdict with
         evidence behind every PASS and FAIL and a finding behind every FAIL, its STATUS agrees with
         its rows, and the Ranges it names end at the tip of those repositories' topic branches.
+        When the spec names an approved mock, U10 is not N/A.
 
 Tables are found by their header row and IDs by their shape, so files written from the ko
 templates (translated headings) are read the same way.
@@ -35,7 +36,7 @@ import subprocess
 import sys
 
 GATES = ("plan", "task", "verify", "report", "ui")
-UI_CHECKS = tuple("U%d" % i for i in range(1, 10))
+UI_CHECKS = tuple("U%d" % i for i in range(1, 11))
 UI_VERDICTS = ("PASS", "FAIL", "UNVERIFIED", "N/A")
 TASK_COLUMNS = ("id", "repo", "reqs", "agent", "model/effort", "owns", "after", "parallel", "status", "merged", "work")
 TASK_ID = re.compile(r"[A-Za-z]+[0-9]+[A-Za-z]?")
@@ -123,6 +124,15 @@ def spec_acs(text):
             break
     body = lines[start:end] if start is not None else lines
     return [m.group(1) for m in (AC_LINE.match(l) for l in body) if m]
+
+
+def spec_mock(text):
+    """The path the spec's `Mock:` line names, relative to the topic folder, or None for `none`, a placeholder or no line."""
+    value = kv(strip_comments(text or ""), "Mock")
+    if blank(value):
+        return None
+    first = value.split()[0].strip("`")
+    return None if first.lower().rstrip(".,;:") == "none" else first
 
 
 def status_of(text):
@@ -381,6 +391,7 @@ class Topic:
             self.add("spec.md", "file is missing")
         elif not wanted:
             self.add("spec.md", "no acceptance criterion (`- R1-AC1: ...`) found")
+        self.mock_exists(spec)
         tasks = self.tasks(with_log=True)
         if tasks is None:
             return
@@ -430,6 +441,23 @@ class Topic:
                              "both parallel in %s and both may own the same file (%s and %s); order them with `after` or merge them"
                              % (a["repo"], hit[0], hit[1]))
         self.tests_first(tasks, live, wanted)
+
+    def mock_dir(self, spec):
+        """The approved mock's folder when the spec names one, else None. A path that leaves the topic folder is no mock."""
+        rel = spec_mock(spec)
+        if rel is None:
+            return None
+        path = os.path.normpath(os.path.join(self.dir, rel))
+        return path if (path + os.sep).startswith(self.dir + os.sep) else ""
+
+    def mock_exists(self, spec):
+        path = self.mock_dir(spec)
+        if path is None:
+            return
+        found = glob.glob(os.path.join(glob.escape(path), "*.html")) if path else []
+        if not found:
+            self.add("spec.md", "Mock: names %s but the topic folder has no HTML file there; the approved mock was not saved"
+                     % spec_mock(spec))
 
     def tests_first(self, tasks, live, wanted):
         """The acceptance tests come first: an implementer that is not done yet and shares an AC with a
@@ -652,6 +680,8 @@ class Topic:
                 self.add(uf, "STATUS is PASS but %s is UNVERIFIED" % open_[0])
             elif status == "INCOMPLETE" and not open_:
                 self.add(uf, "STATUS is INCOMPLETE but no check is UNVERIFIED")
+            if verdicts.get("U10") == "N/A" and self.mock_dir(read(os.path.join(self.dir, "spec.md"))) is not None:
+                self.add(uf, "U10 is N/A but spec.md names an approved mock; the screens were not compared with it")
         self.check_ranges(uf, text, every=False)
 
     # ---- gate: report ----
