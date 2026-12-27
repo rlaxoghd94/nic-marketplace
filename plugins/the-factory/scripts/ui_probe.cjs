@@ -2,11 +2,24 @@
 /* the-factory screen probe: open pages in a headless browser and report what can be measured.
 
     node ui_probe.cjs --cwd <repo> --url http://127.0.0.1:5173 [--serve "<command>"]
-        [--pages /,/settings] [--widths 390,1440] --out <dir> [--baseline <probe.json>] [--no-shots]
+        [--pages /,/settings] [--widths 390,1440] --out <dir> [--baseline <probe.json>] [--states <states.json>]
+        [--no-shots]
 
 Starts the app with --serve when given (and stops it afterwards), loads every page at every width, saves a
 full-page screenshot per load and writes <out>/probe.json. With --baseline, a finding that is also in that
 file is marked `known`: it was there before the change.
+
+--states names a JSON file listing states no address reaches, each probed at every width like a page:
+
+    [{"name": "added", "page": "/orders.html", "steps": [{"click": "text=Order again"}], "wait": "[role=status]"},
+     {"name": "error", "page": "/orders.html", "fail": ["**orders.json"]},
+     {"name": "none",  "page": "/orders.html", "respond": {"**orders.json": {"json": []}}}]
+
+`fail` aborts the requests a glob matches and `respond` answers them (`status`, and `json` or `body`), both
+before the page loads. `steps` then run in order: {"click": <selector>}, {"fill": <selector>, "value": <text>},
+{"press": <key>}; selectors are Playwright's. `wait` is a selector that must be visible afterwards. A state
+whose step or `wait` finds nothing, or whose glob matches no request, is recorded as not reached, with a
+screenshot of where it stopped and no measurements. Its screenshot is <page>-<name>-<width>.png.
 
 Checks, by the IDs agents/ui-reviewer.md uses:
   U1 errors    console errors, uncaught exceptions, failed requests
@@ -36,6 +49,45 @@ function args(argv) {
     else return null;
   }
   return o.url && o.out ? o : null;
+}
+
+// The states file, checked: a mistake in it is a usage error, not a state that was not reached.
+function readStates(file) {
+  const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(list)) throw new Error('the file must hold a list');
+  const seen = new Set();
+  for (const s of list) {
+    if (!s || !/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(s.name || '')) throw new Error(`a state needs a "name" of letters, digits and hyphens: ${JSON.stringify(s)}`);
+    if (typeof s.page !== 'string' || !s.page) throw new Error(`state ${s.name} needs a "page"`);
+    if (seen.has(`${s.page} ${s.name}`)) throw new Error(`state ${s.name} is listed twice for ${s.page}`);
+    seen.add(`${s.page} ${s.name}`);
+    for (const k of Object.keys(s)) if (!['name', 'page', 'steps', 'wait', 'fail', 'respond'].includes(k)) throw new Error(`state ${s.name}: unknown key "${k}"`);
+    for (const st of s.steps || []) {
+      const kind = ['click', 'fill', 'press'].filter((k) => typeof st[k] === 'string');
+      if (kind.length !== 1 || (kind[0] === 'fill' && typeof st.value !== 'string')) throw new Error(`state ${s.name}: a step is {"click": sel}, {"fill": sel, "value": text} or {"press": key}, not ${JSON.stringify(st)}`);
+    }
+    if (!(s.steps || []).length && !(s.fail || []).length && !Object.keys(s.respond || {}).length) throw new Error(`state ${s.name} has no steps, fail or respond: an address alone belongs in --pages`);
+  }
+  return list;
+}
+
+// Brings an opened page into a state. Returns why it was not reached, or null.
+async function enter(page, state, hit) {
+  for (const glob of [...(state.fail || []), ...Object.keys(state.respond || {})]) if (!hit.has(glob)) return `no request matched ${glob}`;
+  let n = 0;
+  for (const st of state.steps || []) {
+    n++;
+    try {
+      if (st.click) await page.click(st.click, { timeout: 5000 });
+      else if (st.fill) await page.fill(st.fill, st.value, { timeout: 5000 });
+      else await page.keyboard.press(st.press);
+    } catch (e) { return `step ${n} ${JSON.stringify(st)}: ${String(e.message).split('\n')[0]}`; }
+  }
+  if (state.wait) {
+    try { await page.waitForSelector(state.wait, { state: 'visible', timeout: 5000 }); } catch (e) { return `nothing visible matches ${state.wait}`; }
+  }
+  await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+  return null;
 }
 
 function loadPlaywright(cwd) {
@@ -185,7 +237,11 @@ async function keyboard(page) {
 
 async function main() {
   const o = args(process.argv.slice(2));
-  if (!o) { console.error('usage: ui_probe.cjs --cwd <repo> --url <url> [--serve "<cmd>"] [--pages /,/x] [--widths 390,1440] --out <dir> [--baseline <probe.json>] [--no-shots]'); return 2; }
+  if (!o) { console.error('usage: ui_probe.cjs --cwd <repo> --url <url> [--serve "<cmd>"] [--pages /,/x] [--widths 390,1440] --out <dir> [--baseline <probe.json>] [--states <states.json>] [--no-shots]'); return 2; }
+  let states = [];
+  if (o.states) {
+    try { states = readStates(o.states); } catch (e) { console.error(`--states ${o.states}: ${e.message}`); return 2; }
+  }
   const cwd = path.resolve(o.cwd || '.');
   const pw = loadPlaywright(cwd);
   if (!pw) { console.log(`NO-BROWSER: Playwright is not installed in ${cwd} or on NODE_PATH`); return 3; }
@@ -193,7 +249,7 @@ async function main() {
   const base = o.url.replace(/\/$/, '');
   let known = new Set();
   if (o.baseline && fs.existsSync(o.baseline)) {
-    for (const r of JSON.parse(fs.readFileSync(o.baseline, 'utf8')).results || []) for (const f of r.findings) known.add([f.check, r.page, r.width, f.key].join('\u0001'));
+    for (const r of JSON.parse(fs.readFileSync(o.baseline, 'utf8')).results || []) for (const f of r.findings) known.add([f.check, r.page, r.state || '', r.width, f.key].join('\u0001'));
   }
 
   let server = null;
@@ -215,28 +271,43 @@ async function main() {
 
   const results = [];
   try {
+    const loads = o.pages.split(',').map((s) => s.trim()).filter(Boolean).map((pg) => ({ pg, state: null }))
+      .concat(states.map((state) => ({ pg: state.page, state })));
     for (const width of o.widths.split(',').map(Number).filter(Boolean)) {
-      for (const pg of o.pages.split(',').map((s) => s.trim()).filter(Boolean)) {
+      for (const { pg, state } of loads) {
         const context = await browser.newContext({ viewport: { width, height: width <= 480 ? 844 : 900 } });
         const page = await context.newPage();
         const findings = [];
         const err = (detail) => findings.push({ check: 'U1', key: detail.slice(0, 160), where: 'page', text: '', detail: detail.slice(0, 300) });
         page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) err(`console error: ${m.text()}`); });  // a failed resource is reported once, by its response
         page.on('pageerror', (e) => err(`uncaught exception: ${e.message}`));
-        page.on('requestfailed', (r) => { if (!/ERR_ABORTED/.test((r.failure() || {}).errorText || '')) err(`request failed: ${r.method()} ${r.url()}`); });
-        page.on('response', (r) => { if (r.status() >= 400 && !/\/favicon\.ico$/.test(r.url())) err(`HTTP ${r.status()}: ${r.url()}`); });
-        const slug = `${pg.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'home'}-${width}`;
+        const staged = new Set();  // requests the state fails or answers on purpose: not errors of the page
+        const hit = new Set();
+        page.on('requestfailed', (r) => { if (!staged.has(r.url()) && !/ERR_ABORTED/.test((r.failure() || {}).errorText || '')) err(`request failed: ${r.method()} ${r.url()}`); });
+        page.on('response', (r) => { if (r.status() >= 400 && !staged.has(r.url()) && !/\/favicon\.ico$/.test(r.url())) err(`HTTP ${r.status()}: ${r.url()}`); });
+        const slug = `${pg.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'home'}${state ? `-${state.name}` : ''}-${width}`;
         let shot = null;
+        let why = null;
         try {
+          if (state) {
+            const stage = (glob, act) => page.route(glob, (route) => { staged.add(route.request().url()); hit.add(glob); return act(route); });
+            for (const glob of state.fail || []) await stage(glob, (route) => route.abort('failed'));
+            for (const [glob, a] of Object.entries(state.respond || {})) {
+              await stage(glob, (route) => route.fulfill({ status: a.status || 200, contentType: a.json !== undefined ? 'application/json' : (a.type || 'text/plain'), body: a.json !== undefined ? JSON.stringify(a.json) : (a.body || '') }));
+            }
+          }
           await page.goto(base + (pg.startsWith('/') ? pg : `/${pg}`), { waitUntil: 'load', timeout: 30000 });
           await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-          findings.push(...await page.evaluate(measure, width <= 480));
+          if (state) why = await enter(page, state, hit);
+          if (!why) findings.push(...await page.evaluate(measure, width <= 480));
           if (!o.noShots) { shot = `${slug}.png`; await page.screenshot({ path: path.join(o.out, shot), fullPage: true }); }
-          findings.push(...await keyboard(page));
-        } catch (e) { err(`page did not load: ${String(e.message).split('\n')[0]}`); }
+          if (!why) findings.push(...await keyboard(page));
+        } catch (e) { err(`page did not load: ${String(e.message).split('\n')[0]}`); if (state) why = why || 'the page did not load'; }
         const uniq = new Map();
-        for (const f of findings) { f.known = known.has([f.check, pg, width, f.key].join('\u0001')); if (!uniq.has(f.check + f.key)) uniq.set(f.check + f.key, f); }
-        results.push({ page: pg, width, shot, findings: [...uniq.values()] });
+        for (const f of findings) { f.known = known.has([f.check, pg, state ? state.name : '', width, f.key].join('\u0001')); if (!uniq.has(f.check + f.key)) uniq.set(f.check + f.key, f); }
+        const result = { page: pg, width, shot, findings: [...uniq.values()] };
+        if (state) Object.assign(result, { state: state.name, reached: !why }, why ? { why } : {});
+        results.push(result);
         await context.close();
       }
     }
@@ -248,10 +319,11 @@ async function main() {
   for (const r of results) for (const f of r.findings) summary[f.check][f.known ? 'known' : 'new']++;
   fs.writeFileSync(path.join(o.out, 'probe.json'), JSON.stringify({ url: base, widths: o.widths, pages: o.pages, summary, results }, null, 1));
   console.log(`probed ${results.length} loads; ${path.join(o.out, 'probe.json')}`);
+  for (const r of results) if (r.state) console.log(`STATE ${r.state} ${r.page} @${r.width}: ${r.reached ? `reached${r.shot ? `, ${r.shot}` : ''}` : `NOT REACHED: ${r.why}`}`);
   for (const [id, c] of Object.entries(summary)) console.log(`${id} ${names[id]}: ${c.new} new, ${c.known} known`);
   let shown = 0;
   for (const want of [false, true]) {  // new findings first
-    for (const r of results) for (const f of r.findings) if (f.known === want && shown++ < 60) console.log(`  ${f.check} ${r.page} @${r.width} ${f.where}${f.text ? ` "${f.text}"` : ''}: ${f.detail}${f.known ? ' (known)' : ''}`);
+    for (const r of results) for (const f of r.findings) if (f.known === want && shown++ < 60) console.log(`  ${f.check} ${r.page}${r.state ? ` [${r.state}]` : ''} @${r.width} ${f.where}${f.text ? ` "${f.text}"` : ''}: ${f.detail}${f.known ? ' (known)' : ''}`);
   }
   if (shown > 60) console.log(`  ... ${shown - 60} more in probe.json`);
   return 0;
