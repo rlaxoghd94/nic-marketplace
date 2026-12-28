@@ -68,6 +68,25 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 
 커밋하지 않았거나 staged 상태인 작업에 `simplify`를 돌리면 먼저 `git stash create`로 스냅샷을 남기고 해시를 알려 줍니다. 그다음 커밋이나 staging 없이 작업 트리만 고치므로 `git diff`로 무엇을 했는지 그대로 볼 수 있고, `git restore --source=<해시> --worktree -- .`로 되돌릴 수 있습니다. 이 명령들의 결과는 factory의 승인 기록이 아닙니다.
 
+### 정기 점검
+
+`check-health`는 변경 하나가 아니라 코드베이스를 봅니다. 일주일에 한 번쯤 돌리면 됩니다. 스크립트가 린트를 돌리고 읽을 코드를 고르고 장부를 관리하며, 에이전트 하나(health-reviewer)가 그 코드를 읽고 판단합니다. 첫 점검은 최근 30일의 변경을, 그다음부터는 지난 점검 뒤의 변경을 봅니다. 고칠 곳을 심각도별로 보고할 뿐 고치지는 않습니다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `/the-factory:check-health [경로]` | 전체 점검. 린트를 돌리고, 지난 점검 뒤 바뀐 코드를 읽고, 열린 항목과 비교해 보고 |
+| `/the-factory:check-health scan [경로]` | 스크립트가 하는 부분만. 신호, 열린 항목, 읽을 범위를 보여 줌. 에이전트를 띄우지 않고 파일도 남기지 않음 |
+| `/the-factory:check-health ignore <ID> <이유> [경로]` | 열린 항목을 이유와 함께 무시 목록으로 옮김. 다시 보고하지 않음. 여기서는 경로를 `./api`처럼 `/`를 넣어 적음 |
+
+factory 홈이 있으면 결과를 `.the-factory/HEALTH.md`에 남깁니다. 파일 하나에 저장소마다 한 부분이 있고, 열린 항목(최대 10개), 무시한 항목, 아직 못 읽은 범위를 담습니다. 직접 고치거나 지워도 됩니다. 표를 읽을 수 없으면 알리고 파일을 그대로 둡니다. 연결된 worktree에서 돌리면 본 저장소의 홈에 있는 그 저장소 부분을 씁니다. `PROJECT.md` 저장소 표에 행이 없는 저장소는 `work/api`처럼 홈에서 본 경로가 이름이 되고, 그 이름이 이미 쓰이고 있으면 점검을 멈추고 행을 추가하라고 알립니다. 열린 항목은 파일이 삭제되면, 무시한 항목은 파일이나 함수가 삭제되면 지우고 보고서에 적습니다. 지난 점검 뒤의 이력에서 삭제가 확인될 때만 그렇게 합니다. 확인되지 않으면 다른 브랜치에 있거나 커밋한 적이 없는 것일 수 있어, 직접 행을 지울 때까지 남겨 둡니다. 홈이 없어도 점검은 되지만 아무것도 기억하지 않고 `ignore`도 쓸 수 없습니다.
+
+검사하지 않는 것은 다음과 같습니다.
+
+- `.md` 같은 문서, 이미지, 픽스처, 잠금 파일, 생성된 파일, 팩토리의 `.the-factory/`는 빼므로 프롬프트 파일은 검토하지 않습니다. 그중 바뀐 파일의 수는 보고서에 적습니다.
+- 한 번에 코드를 최대 150KB, 파일 하나에서는 최대 50KB까지 읽습니다. 다 읽지 못한 범위는 100개까지 다음 점검으로 넘깁니다. 나머지는 보고서에 개수만 적고, 다시 바뀔 때까지 보지 않습니다.
+- 테스트를 돌리거나 앱을 띄우지 않고, 의존성 취약점도 조회하지 않습니다.
+- 린터는 `PROJECT.md`의 `lint` 명령을 쓰고, 없으면 저장소에 설정이 있는 ruff나 ESLint, 그것도 없으면 Python에 한해 ruff의 버그 규칙을 씁니다. 복잡도는 ruff로 Python만 잽니다. 돌리지 못한 것은 보고서에 "검사 안 함"으로 적습니다.
+
 ### 대시보드
 
 | 명령 | 하는 일 |
@@ -140,6 +159,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | verifier | 인수 기준을 실행해 항목별 판정. 읽어서 본 것은 라벨을 붙인 검토 메모 최대 다섯 개로 남기며 판정을 바꾸지 않음 | 작업 파일 | opus / high |
 | risk-reviewer | 보안·데이터·배포·의존성 위험 검토 | 작업 파일 | opus / high |
 | ui-reviewer | 변경이 저장소의 UI 경로를 건드리면 실행 중인 앱을 headless 브라우저로 정해진 폭마다 열어 고정 목록을 점검: 오류, 가로 넘침, 상태(누르거나 입력한 뒤, 또는 요청이 실패한 뒤의 화면은 브라우저에서 직접 그 상태로 들어가서 확인), 키보드, 명암비, 터치 영역 크기, 글자 잘림, 이름, 토큰, 그리고 승인한 시안에 있는 것이 만들어진 화면의 같은 자리에 있는지. 새로 발견한 문제는 fix task가 되고, 눈에 띈 점은 되지 않음 | 작업 파일, `work/ui/`의 스크린샷 | sonnet / high |
+| health-reviewer | `/the-factory:check-health` 전용. 스크립트가 고른 코드 범위의 문제를 심각도별로 지적하고, 지난 점검의 열린 항목이 아직 있는지 답함 | 작업 파일 | sonnet / medium |
 
 어느 에이전트도 다른 에이전트를 소환하거나, 사람과 대화하거나, 원격에 접근하지 못합니다.
 
@@ -162,6 +182,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 보고서는 verifier가 말한 그대로, 지금 코드 기준 | 보고서를 쓴 뒤와 승인을 기록하기 전에 `scripts/check.py <home> <topic> report`가 0으로 끝나야 함: AC 표가 verifier 표와 같고 `head`와 `tree`가 현재 값 |
 | 화면 검토는 빠짐없고 현재 코드 기준일 때만 사용 | 오케스트레이터가 ui-reviewer 결과로 움직이기 전에 `scripts/check.py <home> <topic> ui`가 0으로 끝나야 함: 점검 10개에 판정이 정확히 하나씩, spec이 시안을 지정했으면 화면을 그 시안과 대조했을 것, 모든 `PASS`와 `FAIL`에 근거, 모든 `FAIL`에 무엇을 봤는지 적은 발견 항목, `STATUS`가 표와 일치, 판정한 head가 현재 끝 커밋. 이후 `report` 게이트는 보고서가 그 표를 그대로 싣고 있는지 확인 |
 | pane의 에이전트는 작업 파일이 끝났다고 할 때만 완료 | `scripts/await_work.py`가 brief보다 새 작업 파일과 그 역할의 종료 `STATUS`를 기다림. 파일이 있기만 하거나, `RUNNING`이거나, 이전 회차에서 남은 파일은 완료로 보지 않음 |
+| 잘못된 점검은 장부를 바꾸지 않음 | `scripts/health.py save`가 `HEALTH.md`를 쓰기 전에 health-reviewer의 작업 파일을 검사하고, 형식이 틀린 결과나 읽을 수 없는 장부면 거부 |
 | 테스트 독립성, 간결화 시 동작 유지 | 에이전트 지침만으로 유지 |
 
 게이트는 factory 홈 아래와 `init`이 등록한 모든 저장소 안에서 동작합니다. 워크스페이스의 심볼릭 링크가 아니라 실제 경로로 들어가도 마찬가지입니다. 명령 문자열을 대조하는 방식이므로 실수를 막는 장치이지 샌드박스가 아닙니다. `Bash`를 가진 서브에이전트는 셸 리다이렉션으로 파일을 쓰거나 스크립트를 거쳐 원격에 접근할 수 있습니다. 두 번째 방어선으로 원격의 기본 브랜치에 보호 규칙을 걸어 두시길 권합니다.
@@ -172,6 +193,8 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 .the-factory/
   PROJECT.md            언어, 모드, 저장소와 저장소별 명령, 연동, 위키 위치, 한도
   wiki/                 librarian의 페이지: index.md, log.md, decisions/, map/, gotchas/
+  HEALTH.md             check-health의 장부: 열린 항목, 무시한 항목, 아직 못 읽은 범위
+  work/                 주제 밖 실행의 파일. check-health는 저장하지 못한 점검의 파일을 남겨 둠
   <주제>/
     spec.md             요구사항과 인수 기준
     STATE.md            단계, 시도 번호, 변경 대상 저장소, 작업 표, 다음 행동
@@ -222,7 +245,7 @@ claude plugin install the-factory@nic-marketplace --scope user
 
 - 모델과 추론 수준의 기본값은 각 에이전트의 frontmatter에 있습니다. planner가 작업별로 implementer를 opus로 올릴 수 있습니다.
 - `max-attempts`, `max-fix-rounds`, `ship-squash`는 저장소별 `PROJECT.md`에서 정합니다. `large-change-lines`(기본 1000)를 넘으면 보고서 요약이 한 번에 리뷰하기에 큰 변경이라고 알립니다. `topic-budget-usd`(기본값 없음)는 대시보드가 주제마다 비용을 견주는 예산입니다.
-- 범용 코드 리뷰 에이전트는 의도적으로 두지 않습니다. 판정은 실행 결과로만 내립니다. verifier가 읽어서 본 것은 `Consider:`, `Nit:`, `FYI:` 메모로 보고서에 실리고 fix round를 만들지 않습니다. 라벨과 변경 크기 기준은 Google [eng-practices](https://github.com/google/eng-practices)를 따랐습니다.
+- 범용 코드 리뷰 에이전트는 의도적으로 두지 않습니다. 판정은 실행 결과로만 내립니다. verifier가 읽어서 본 것은 `Consider:`, `Nit:`, `FYI:` 메모로 보고서에 실리고 fix round를 만들지 않습니다. health-reviewer는 주제 밖에서 코드를 읽으며, 그 지적은 판정이 아니라 사람이 고를 목록입니다. 라벨과 변경 크기 기준은 Google [eng-practices](https://github.com/google/eng-practices)를 따랐습니다.
 - rex pane 모드와 librarian은 아직 처음부터 끝까지 돌려 보지 못했습니다. 권한 프롬프트에서 멈춘 pane 에이전트는 사람이 먼저 보지 않는 한 대기 시간(`pane-timeout-minutes`)이 끝나야 알아챕니다.
 - 위키에는 아직 점검·통합 단계가 없습니다. librarian은 페이지를 제자리에서 고치고, 한 번 기록할 때 최대 다섯 페이지만 바꿉니다.
 - hook의 `ask`가 모든 권한 모드에서 프롬프트를 띄우는지는 문서에 없습니다. 그래서 `bypassPermissions`에서는 거부하도록 했습니다.

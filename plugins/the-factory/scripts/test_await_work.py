@@ -90,6 +90,7 @@ class Await(unittest.TestCase):
     def test_each_role_has_its_own_statuses(self):
         for role, status, code in (("implementer", "BLOCKED", 0), ("planner", "SPEC-GAP", 0),
                                    ("explorer", "BLOCKED", 2), ("risk-reviewer", "PARTIAL", 2),
+                                   ("health-reviewer", "DONE", 0), ("health-reviewer", "PARTIAL", 2),
                                    ("the-factory:simplifier", "PARTIAL", 0)):
             self.write(self.work, "STATUS: %s\n" % status, T0 + 10)
             self.assertEqual(self.run_it(role=role)[0], code, (role, status))
