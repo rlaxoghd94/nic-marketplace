@@ -155,6 +155,12 @@ class Agents(Home):
         self.assertEqual(self.write("verifier", os.path.join(factory, "work", "v1-verifier.md")), "allow")
         self.assertEqual(self.write("verifier", os.path.join(self.repo, "src", "a.py")), "deny")
 
+    def test_health_reviewer_writes_only_its_work_file(self):
+        base = os.path.join(self.home, ".the-factory")
+        self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "health-api.md")), "allow")
+        self.assertEqual(self.write("health-reviewer", os.path.join(base, "HEALTH.md")), "deny")
+        self.assertEqual(self.write("health-reviewer", os.path.join(self.repo, "src", "a.py")), "deny")
+
 
 class OutsideAHome(unittest.TestCase):
     def test_the_gate_stays_out_of_the_way(self):
