@@ -68,6 +68,25 @@ Four of the agents are also useful outside the pipeline. These commands need no 
 
 On uncommitted or staged work, `simplify` first records a snapshot with `git stash create` and tells you the hash; it then edits the working tree without committing or staging, so `git diff` shows exactly what it did and `git restore --source=<hash> --worktree -- .` undoes it. A result from these commands is not a factory approval.
 
+### Regular health check
+
+`check-health` looks at a codebase rather than at one change. Run it about once a week. A script lints, picks the code to read and keeps the ledger; one agent, the health-reviewer, reads that code and judges it. A first check looks at the changes of the last 30 days, later ones at what changed since the check before. It reports what to fix, by severity, and fixes nothing.
+
+| Command | What it does |
+| --- | --- |
+| `/the-factory:check-health [path]` | The full check: lint, read what changed since the last check, compare with the open items, report |
+| `/the-factory:check-health scan [path]` | Only the script's part: signals, open items and what would be read. No agent, no file |
+| `/the-factory:check-health ignore <id> <reason> [path]` | Move an open item to the ignored list, with your reason. It is not reported again. The path is written with a `/` here, like `./api` |
+
+With a factory home, the results are kept in `.the-factory/HEALTH.md`: one file with a section per repository, holding the open items (at most ten), the ignored items and the ranges not read yet. You may edit or delete it; a table that cannot be read is reported and left as it is. A linked worktree uses the section of its repository, in the repository's own home. A repository without a row in the Repos table of `PROJECT.md` is named by its path from the home, like `work/api`; when that name is taken, the check stops and asks for a row. An open item goes when its file was deleted, an ignored one when its file or function was, and the report names both. This needs the deletion to be visible in the history since the last check; otherwise the item may be on another branch or was never committed, and it is kept until you delete its row. Without a home the check still runs, but nothing is remembered and `ignore` does not work.
+
+What it does not check:
+
+- Documents such as `.md` files, images, fixtures, lock files, generated files and the factory's own `.the-factory/` are left out, so prompt files are not reviewed. The report counts the changed ones.
+- At most 150 KB of code is read per check, and at most 50 KB of one file. Up to 100 ranges that did not fit are carried over to the next check; the report counts the rest, which are not looked at until they change again.
+- It runs no tests, does not start the app and does not look up vulnerable dependencies.
+- The linter is the `lint` command in `PROJECT.md`, else ruff or ESLint when the repository has settings for it, else ruff's bug rules for Python. Complexity is measured for Python only, with ruff. Whatever could not run is listed in the report as not checked.
+
 ### Memory
 
 The librarian keeps a wiki in the home, so a topic starts from what earlier topics settled instead of from nothing. `spec` asks it what is already known before drafting, and `ship` has it file what the topic taught. Both are skipped with `memory: off` in `PROJECT.md`.
@@ -140,6 +159,7 @@ The plugin is written for the Claude Code CLI. All state is in files, so you can
 | verifier | Verdict per acceptance criterion, by execution; up to five labelled review notes from reading, which change no verdict | work file | opus / high |
 | risk-reviewer | Security, data, deployment and dependency risk | work file | opus / high |
 | ui-reviewer | Opens the running app in a headless browser at each configured width when a change touches a repository's UI paths, and checks a fixed list: errors, sideways scroll, states (including those behind a click, typed input or a request that fails, which it enters in the browser), keyboard, contrast, target size, clipped text, names, tokens, and whether the built screens hold what the approved mock holds, where it holds it. A new finding opens a fix task; what it merely notices does not | work file, screenshots in `work/ui/` | sonnet / high |
+| health-reviewer | For `/the-factory:check-health` only: problems in the code ranges a script picked, by severity, and whether the open items of the last check are still there | work file | sonnet / medium |
 
 None of them can spawn other agents, talk to the human, or reach the remote.
 
@@ -162,6 +182,7 @@ None of them can spawn other agents, talk to the human, or reach the remote.
 | The report says what the verifier said, about the code as it is | `scripts/check.py <home> <topic> report` must exit 0 after the report is written and again before an approval is recorded: the AC table equals the verifier's, and `head` and `tree` are current |
 | A screen review is acted on only when it is complete and current | `scripts/check.py <home> <topic> ui` must exit 0 before the orchestrator acts on a ui-reviewer's result: each of the ten checks has exactly one verdict, the screens were compared with the approved mock when the spec names one, every `PASS` and `FAIL` carries evidence, every `FAIL` has a finding that says what was seen, `STATUS` agrees with the rows, and the judged heads are the current tips. The `report` gate then requires the report to carry that table unchanged |
 | In a pane, an agent is finished only when its work file says so | `scripts/await_work.py` waits for a work file newer than the brief with a `STATUS` that ends that role's work; a file that merely exists, says `RUNNING`, or is left from an earlier round does not count |
+| A health check that went wrong does not change the ledger | `scripts/health.py save` checks the health-reviewer's work file before it writes `HEALTH.md`, and refuses a result that breaks the format or a ledger it cannot read |
 | Test independence, no behaviour change in simplification | agent instructions only |
 
 The gate is active under a factory home and inside every repository `init` registered, including when you reach one by its real path instead of the workspace symlink. It matches command text, so it is a guard against mistakes and not a sandbox: a subagent with `Bash` could still write files through shell redirection or reach the remote through a script. Protect the default branch on the remote as the second layer.
@@ -172,6 +193,8 @@ The gate is active under a factory home and inside every repository `init` regis
 .the-factory/
   PROJECT.md            language, mode, repositories and their commands, integrations, wiki location, limits
   wiki/                 the librarian's pages: index.md, log.md, decisions/, map/, gotchas/
+  HEALTH.md             check-health's ledger: open and ignored items, ranges not read yet
+  work/                 files of runs outside a topic; check-health keeps its own when a check could not be saved
   <topic>/
     spec.md             requirements and acceptance criteria
     STATE.md            phase, attempt, repositories touched, task table, next action
@@ -222,7 +245,7 @@ When a command runs in a rex terminal pane (`REX_BLOCK` is set), every agent it 
 
 - Model and effort defaults live in each agent's frontmatter; the planner may raise an implementer to opus per task.
 - `max-attempts`, `max-fix-rounds` and `ship-squash` are set per repository in `PROJECT.md`. `large-change-lines` (default 1000) is the size above which the report's summary says the change is larger than one review usually holds. `topic-budget-usd` (unset by default) is the cost per topic the dashboard measures each topic against.
-- There is no general code-review agent, by design. A verdict comes only from running something; what the verifier sees by reading goes to the report as `Consider:`, `Nit:` or `FYI:` notes and never opens a fix round. The labels and the size guidance follow Google's [eng-practices](https://github.com/google/eng-practices).
+- There is no general code-review agent, by design. A verdict comes only from running something; what the verifier sees by reading goes to the report as `Consider:`, `Nit:` or `FYI:` notes and never opens a fix round. The health-reviewer reads code outside any topic, and its findings are a list to pick from, not a verdict. The labels and the size guidance follow Google's [eng-practices](https://github.com/google/eng-practices).
 - rex pane mode and the librarian have not been exercised end to end. A pane agent that stops on a permission prompt is noticed only when its wait times out (`pane-timeout-minutes`), unless you see it first.
 - The wiki has no lint or consolidation pass yet. The librarian updates pages in place and changes at most five per ingest.
 - Whether an `ask` from a hook still prompts in every permission mode is not documented, which is why the gate denies in `bypassPermissions`.

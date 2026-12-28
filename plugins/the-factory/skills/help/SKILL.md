@@ -34,6 +34,9 @@ On their own, in any repository, no `init` needed:
 | `/the-factory:verify` | `<spec path \| topic> [path] [target]` | Check a change against a spec, criterion by criterion |
 | `/the-factory:risk` | `[path] [uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
 | `/the-factory:critique` | `<document path \| topic> [path]` | Find gaps and unverifiable criteria in a spec |
+| `/the-factory:check-health` | `[path]` | Lint, review recently changed code with one agent, and report what to fix by severity; with a home it remembers in `HEALTH.md` |
+| `/the-factory:check-health` | `scan [path]` | Show the signals and the ledger without starting an agent |
+| `/the-factory:check-health` | `ignore <id> <reason> [path]` | Stop reporting an item of `HEALTH.md`; needs a home. The path is written with a `/` here, like `./api` |
 
 Watching, in a factory home:
 

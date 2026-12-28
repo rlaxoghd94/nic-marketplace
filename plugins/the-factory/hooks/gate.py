@@ -32,7 +32,8 @@ import subprocess
 import sys
 
 PLUGIN = "the-factory"
-READ_ONLY_ROLES = {"explorer", "spec-critic", "planner", "verifier", "risk-reviewer", "ui-reviewer", "designer", "librarian"}
+READ_ONLY_ROLES = {"explorer", "spec-critic", "planner", "verifier", "risk-reviewer", "ui-reviewer", "designer", "librarian",
+                   "health-reviewer"}
 
 GIT_PUSH = re.compile(r"\bgit\b(?:\s+(?:-[cC]\s+\S+|-{1,2}[\w-]+(?:=\S+)?))*\s+push\b")
 GH_GROUP = re.compile(

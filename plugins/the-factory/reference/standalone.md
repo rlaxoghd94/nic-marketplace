@@ -1,6 +1,8 @@
 # Standalone agent runs
 
-Shared by `/the-factory:simplify`, `/the-factory:verify`, `/the-factory:risk` and `/the-factory:critique`. These run one agent outside the pipeline. They need no `init`, read no `STATE.md`, and write nothing under `.the-factory/`. Their results are not approval records.
+Shared by `/the-factory:simplify`, `/the-factory:verify`, `/the-factory:risk`, `/the-factory:critique` and `/the-factory:check-health`. These run one agent outside the pipeline. They need no `init`, read no `STATE.md`, and write nothing under `.the-factory/`. Their results are not approval records.
+
+The one exception is `/the-factory:check-health`: with a home, its script writes the ledger `.the-factory/HEALTH.md` and its files are in `.the-factory/work/`. It uses only Language, Repository, Panes and Relaying the result from this file.
 
 ## Language
 
@@ -66,7 +68,7 @@ Add only the inputs the calling skill lists. Agents are addressed as `the-factor
 
 ## Panes
 
-When the gate refuses the Agent tool because the session runs inside rex, run the agent in a pane as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/panes.md` describes, so the human can watch it. Replace the brief's first line with `Work file: H/.the-factory/work/standalone-<role>.md`, put the brief file next to it, and wait on that work file. There is no `STATE.md` to record the pane in: close it as soon as the work file is read, then delete both files. Without a home, or outside rex, the gate does not refuse and the Agent tool is used.
+When the gate refuses the Agent tool because the session runs inside rex, run the agent in a pane as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/panes.md` describes, so the human can watch it. Replace the brief's first line with `Work file: H/.the-factory/work/standalone-<role>.md`, put the brief file next to it, and wait on that work file. There is no `STATE.md` to record the pane in: close it as soon as the work file is read, then delete both files. `/the-factory:check-health` names its files itself and keeps them, and the pane, until `health.py save` has succeeded: until then the work file is the only copy of the result. The gate goes by the session's folder, not by the repository you look at: it refuses when that folder is under a home or in a registered repository, and `H` is that home. In any other folder, outside rex, or with `panes: off`, it does not refuse and the Agent tool is used. `/the-factory:check-health` uses the home of the repository it checks instead, and opens no pane when that has none.
 
 ## Relaying the result
 
