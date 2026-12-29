@@ -54,8 +54,8 @@ Both reads:
 - Read every file under `Files to read` in full, a long one in parts. One you did not finish goes under `Not read`.
 - Judge the code against what the project does and the behaviour you read out of the code. Ask two questions: does it break the expected behaviour, and does it make it more likely to break later?
 - **Calls.** For each thing this unit uses from outside, check that the values passed and the way the result is handled fit what the other side expects. The files under `Summaries of the units this one uses` tell you where to look (`Expects` above all). Then open the code that is called and confirm it there. A summary alone proves nothing.
-- You may read anything in the repository to understand the code. A problem you see outside the unit is a finding too when it has a scenario and evidence.
-- Before you report a test gap, search for tests of that behaviour.
+- You may read anything in the repository to understand the code. A problem you see outside the unit is a finding too when it has a scenario and evidence, as long as its file is reviewed at all (see `file` under Work file).
+- Before you report a test gap, search for tests of that behaviour. A problem in a test itself, such as one that passes whatever the code does, is a `test-gap` finding on the code file it should protect, with the line of the test as evidence.
 - `Signals` point at code worth a look. Do not report the signal itself.
 - What you see that differs from the project's map (a wrong role, generated files that are reviewed, a missing entry point) goes under `Map`.
 
@@ -65,6 +65,7 @@ First read only:
 - With `Previous summary`, write the whole summary again. Copy word for word every line whose behaviour is the same; only the place after ` @ ` may differ. A script compares the text, and a reworded line costs a review of every unit that uses this one.
 - With `Summary so far`, write only the lines that your files add or correct.
 - Answer every item under `Open items` once. Do not also report it as a finding.
+- `Other open items` are known already and not part of this read. Do not answer them, and do not report them again.
 - Do not report what is under `Ignored`.
 
 Later read: you are not told that others found something or what it was. Report everything you find; the script sorts out what is already known.
@@ -79,6 +80,7 @@ You read to refute. You get the place, the scenario and the evidence of each can
 - `Items said to be resolved` are the same work the other way round: `confirmed` means that the problem is gone, `refuted` that it can still happen or that you could not show that it is gone. A wrong `confirmed` hides a real problem.
 - Never give a verdict on a candidate whose code you did not open and follow. Leave its row out: the script then refuses the file as missing a verdict and that part of the check is repeated later, which is the honest outcome and not an error to avoid by guessing. A guessed `refuted` buries a real finding for as long as the file stays the same.
 - An item said to be resolved that you are unsure about, or did not get to, is `refuted`, with that as the evidence: it then stays open.
+- The evidence of a verdict names the line you looked at as `path:line`, with the path from the repository root. Only an item that is `refuted` because you did not get to it needs none.
 - Give no candidate or item a second verdict. Do not look for new problems.
 
 ## Task: link
@@ -130,8 +132,10 @@ The brief's `Work file format` names one of the five formats below. A script par
 - All headings of the format are there, once each and in this order, and no others. A section with nothing to say stays, with nothing under it. An empty table may keep its title rows.
 - A section holds its list, table or findings and nothing else: no prose, no notes. The one exception is `Purpose` in the map, which is prose.
 - **Tables.** A `|` inside a cell is written `\|`, also inside backticks: `` `a \| b` ``. Outside tables it is a plain `|`. A cell has no line break. In every table, paths and patterns, area names, roles, needs, IDs, answers, verdicts and severities are written bare, as in the examples: no backticks, bold or other decoration, although this text shows them in backticks. The script does not strip it, so a path in backticks matches no file and a role in backticks is refused.
-- **Paths** are relative to the repository root, and bare in `file:`, `evidence:` and `Not read` too. In `file:` and `evidence:` the file must exist and have that line. One line number, never a range.
-- **Findings** are headed `### F1`, `### F2` and so on. Each has all the keys shown, each on one line, `evidence:` last. `function` is the bare name (`load`, `Store.load`), or `-` for code outside functions. `fix` is the smallest change that would do.
+- **Paths** are relative to the repository root, and bare in `file:`, `evidence:` and `Not read` too. In `file:`, `evidence:` and the evidence of a verdict the file must exist and have that line. One line number, never a range.
+- **`file`** of a finding is a file that some unit reviews: those under `Files to read` or `Files of this unit`, or code of another unit. A finding on a test file or on a file that the map puts under `Not looked at` is refused, and the whole work file with it. Such files may only be evidence.
+- **Findings** are headed `### F1`, `### F2` and so on. Each has all the keys shown, each on one line, `evidence:` last. `fix` is the smallest change that would do.
+- **`function`** is the name without parentheses or parameters. A method always has its class in front (`Store.load`, never `load`), and a function inside another one has the outer one in front (`outer.inner`). Code outside functions is `-`. The next check recognises a problem by its file, function and kind, so another spelling makes it a second item.
 - **Evidence** is at least one line `- path:line`. Do not paste the code: the script reads the line itself. What you want to say about it goes on one line below, indented as shown.
 - **Summary** lines start with the name in backticks. A place is exactly ` @ path:line` at the very end of the line, with nothing after it.
 - **Not read** has one path per line, as the brief lists it, and nothing else.
@@ -203,7 +207,7 @@ evidence:
 
 ### Work file: verify
 
-One row for each item and for each candidate whose code you followed; the row of a candidate you did not get to is left out. The severity is `-` for a refuted candidate and for every item said to be resolved. Every row has evidence.
+One row for each item and for each candidate whose code you followed; the row of a candidate you did not get to is left out. The severity is `-` for a refuted candidate and for every item said to be resolved. Every row has evidence with a `path:line` in it.
 
 ```
 STATUS: DONE
@@ -291,6 +295,6 @@ Shop staff look up and change orders over HTTP (src/api.py:1).
 - The brief gives absolute paths, and paths of code files relative to its `Repository root`. Run git as `git -C <Repository root>`.
 - Write your full result to the brief's `Work file`. That file is the only thing you may write.
 - Then reply in at most 10 lines: `STATUS`, a one-line summary, and the work file path. A script reads the file, not your reply.
-- If you are told that the format of the work file is wrong, correct the format, write the whole file again, and reply. Change what it says only where the format demands it: fill an empty cell from what you saw, turn a `resolved` without evidence into `unchecked`, correct a path or line, or remove a finding that has no scenario or no evidence. For a map that leaves files without a row, add the row. For a missing verdict, open the code and judge the candidate now; if you cannot, leave the row out again.
+- If you are told that the format of the work file is wrong, correct the format, write the whole file again, and reply. Change what it says only where the format demands it: fill an empty cell from what you saw, turn a `resolved` without evidence into `unchecked`, correct a path or line, move a finding on a test file to the code file it concerns, or remove a finding that has no scenario or no evidence. For a map that leaves files without a row, add the row. For a missing verdict, open the code and judge the candidate now; if you cannot, leave the row out again.
 - You cannot ask the human. What you could not settle or did not get to is `unchecked`, `UNKNOWN`, under `Not read` or a row left out, as the task says. Never guess.
 - Never push, open pull requests, or spawn other agents.

@@ -31,6 +31,8 @@ Find the home `H`: the nearest folder from the repository root upwards with `.th
 
 Exit 0 is success. On exit 1 the message is on stderr; show it and stop, except where a step says otherwise. Say in a sentence what it means for the person, and that running the same command again continues the check (with a home).
 
+One message can come from every command: `<path>/lock: <reason>`. Another check-health command is running on the same repository at this moment, probably in another session, and this one changed nothing. Tell the person so and stop, also with `autopilot`: do not wait for it, do not try again in a loop, and never remove the lock file. A lock that a crashed command left behind does not get in the way, since the next command takes it over by itself. If agents of this check are done or running, leave their work files where they are, stop the agents, close the panes you opened, and say that the same `/the-factory:check-health` goes on from there once the other one has ended.
+
 ## Ignore
 
 The word after `ignore` is the ID. The last word is the path when it names an existing directory and holds a `/` or is `.`; everything else is the reason. When it names an existing directory without either, run nothing yet: ask whether it is the path or part of the reason. When it starts with `./`, `../`, `/` or `~` but names no existing directory, run nothing and ask: it is probably a mistyped path, and the ID would be looked up in the current repository. Without a reason, record nothing and ask for one. Then run this, with the reason in the human's words and quoted for the shell, show its output, and stop. It needs a home:
@@ -74,11 +76,12 @@ It prints one line of JSON:
 - `tasks`: at most 6, each with `id`, `kind`, `brief`, `work` and `prompt`. All of them can run at the same time.
 - `done`: true when nothing is left. Go to step 6.
 - `message`: only there when the repository has no files to review; `done` is then true. Tell the human this sentence as it is, and go to step 6 all the same.
-- `plan`: what is still to be read. `first` is true until some code of this repository has been reviewed, `units` is how many groups of files are left, `reads` how many times an agent reads such a group, `cost_low` and `cost_high` the estimate for these reads in dollars.
+- `plan`: what is still to be read. `first` is true until some code of this repository has been reviewed, `units` is how many groups of files are left, `reads` how many times an agent reads such a group, `runs` up to about how many agent runs the check takes in total, `cost_low` and `cost_high` the estimate in dollars: from the reads alone to all those runs.
 
 If it exits 1, show the message and stop. Do not run `save`. Say where the files are, and what the message means:
 
-- `<path>:<line>: <reason>`: a line of `map.md` or `HEALTH.md`, which people may edit, cannot be read. Name the file and the line to repair. Nothing that was reviewed is lost. With a home, the same `/the-factory:check-health` continues the check after the repair; without one, a new run starts over.
+- `<path>/lock: <reason>`: see Commands.
+- `<path>:<line>: <reason>`: a line of `map.md` or `HEALTH.md`, which people may edit, cannot be read. Name the file and the line to repair. With a home, nothing that was reviewed is lost, and the same `/the-factory:check-health` continues the check after the repair. Without one, a new run starts over.
 - Anything else: the check failed, because the project could not be mapped or for the reason that the message gives.
 
 Say that no code was reviewed only when no task except the map was taken in this check. An earlier run counts too: the output of `scan` says when it goes on with a check that was cut off.
@@ -92,13 +95,14 @@ Only when `first` is true, `units` is more than 0 and this run has not asked yet
 Before you start the agents of this `next`, tell the human in plain sentences, with the numbers filled in:
 
 - This is the first check of this repository, so all of its code is reviewed. Later checks review only what changed.
-- The code is split into `units` groups of files. That makes `reads` readings in total, since important groups are read twice, by different agents.
-- The estimate for this is `cost_low` to `cost_high` dollars. It is rough. Confirming the findings adds to it, and so does a third reading of a group in which the second one found something new.
-- Without a home: nothing is remembered, so the next check costs the same again; `/the-factory:init` changes that.
+- The code is split into `units` groups of files. That makes `reads` readings, since important groups are read twice, by different agents.
+- With confirming what they find, checking the connections between groups, a third reading where the second one found something new, and updating the map, it can come to about `runs` agent runs in total. How many depends on what is found.
+- The estimate is `cost_low` to `cost_high` dollars: the low end is the readings alone, the high end all of those runs. Both the number of runs and the cost are estimates, not limits.
+- Without a home: the results go to a temporary folder, so the next check starts over and costs the same again; `/the-factory:init` changes that.
 
 Then ask whether to go on. On no, stop and start no agent. With a home, say that the map of the project is kept and that the same command continues from here. Without one, say that the next check starts over.
 
-With `autopilot`, do not ask. Note the four numbers for the report and go on.
+With `autopilot`, do not ask. Note the five numbers for the report and go on.
 
 ### 4. Start the agents and wait
 
@@ -129,6 +133,7 @@ It prints `TOOK <n>`. Exit 1 means that some were refused, with one line for eac
 
 - `<work file>: <reason>`: the file breaks its format. `touch` the task's brief first, so that the wait does not end on the old file. Send that line to the same agent (SendMessage to its ID, or to its pane) and ask it to correct its work file as its instructions say. Wait as in step 4 for that work file, then `take` that `id` again. Do this once per task. Never correct or write a work file yourself.
 - `<id>: <reason>`: the script is not waiting for this task. Leave it; the next `next` says what is left.
+- `<path>/lock: <reason>`, without a `TOOK` line: nothing was taken; see Commands.
 - `<path>:<line>: <reason>`, without a `TOOK` line: `map.md` or `HEALTH.md` cannot be read. No agent is at fault and nothing was taken. Close the panes you opened, then tell the human what to repair and stop, as in step 2. The work files stay, and with a home the next run takes them.
 
 A task has failed when its file is refused a second time, when its agent ended without a work file, or when its agent had to be stopped. Record each failed task with a call of its own, with `<id>=<session uuid>` for a pane, and go on. It prints `GAVE UP <id>`, and the report names what was not reviewed because of it:
@@ -149,7 +154,7 @@ health.py save "<Work dir>" <options>
 
 It updates `HEALTH.md` and prints the report. The last line, after an empty one, is `COUNTS <json>`. It is for you, for the report in step 7; do not show it.
 
-On exit 1, when the message names tasks that are still to do, go back to step 2. Otherwise run the same command once more: it finishes what the first one began and never counts anything twice. If it fails again, show the message and where the files are, and stop. When the message names something the human has to repair, say that, with a home, the same `/the-factory:check-health` finishes the check after that; without one, a new run starts over.
+On exit 1, when the message names tasks that are still to do, go back to step 2; when it begins with `<path>/lock: `, see Commands. Otherwise run the same command once more: it finishes what the first one began and never counts anything twice. If it fails again, show the message and where the files are, and stop. When the message names something the human has to repair, say that, with a home, the same `/the-factory:check-health` finishes the check after that; without one, a new run starts over.
 
 ### 7. Report
 
@@ -158,8 +163,8 @@ Write in the human's language, in plain sentences. Someone who has never seen th
 1. One or two sentences on how much of the code was reviewed, from the first lines of the report, and whether anything was left out. The report itself lists what was not checked and why; point to that list instead of retelling it. If nothing had changed and no agent ran, say that this is the result of the last check.
 2. The counts by severity, from the `COUNTS` line: new (`new`), still open (`still_open`) and closed (`resolved` and `gone` added up: the problem is solved, or its file is gone). Each has `P0`, `P1`, `P2` and `total`. P0 is to be fixed now, P1 this week, P2 when that code is touched anyway. If `not_checked` is more than 0, say that this many of the items still open could not be confirmed this time.
 3. One sentence that the report calls such a group of files a unit (in Korean `묶음`). Then the report of `save`, as printed, without the `COUNTS` line. It has the ten most serious items with file and line, what was not checked and why, and the cost. Change nothing in it, and never turn "no confirmed findings" into "no problems".
-4. Where the results are: the full path of `HEALTH.md`. With a home, add that `/the-factory:dashboard` shows the same items under Health. Without a home, say that this is a temporary folder which the system may delete. The report already ends by saying that nothing is remembered; do not repeat it.
-5. With `autopilot`, one line for each thing you noted: the folder that files of an earlier check were moved to; for a first check, the number of groups and reads and the estimated cost next to the actual cost from the report; a pane that waited for a permission.
+4. Where the results are: the full path of `HEALTH.md`. With a home, add that `/the-factory:dashboard` shows the same items under Health. Without a home, say that this is a temporary folder which the system may delete. The report already ends by saying that the next check costs the same again; do not repeat it.
+5. With `autopilot`, one line for each thing you noted: the folder that files of an earlier check were moved to; for a first check, the number of groups, reads and agent runs and the estimated cost next to the actual cost from the report; a pane that waited for a permission.
 
 Do not fix, ignore, commit or push anything, and do not set up a schedule. The human picks the items and asks for the work separately.
 
