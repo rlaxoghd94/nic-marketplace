@@ -5,7 +5,7 @@ Shared by `/the-factory:simplify`, `/the-factory:verify`, `/the-factory:risk`, `
 The one exception is `/the-factory:check-health`. It starts several health-reviewers, up to six at the same time, and its script `health.py` writes below `.the-factory/`:
 
 - `HEALTH.md`: the ledger, with the open and the ignored items;
-- `health/<repo>/`: what later checks build on: the map of the project (`map.md`), a summary of each reviewed group of files (`units/`) and the state of the review (`state.json`);
+- `health/<repo>/`: what later checks build on: the map of the project (`map.md`), a summary of each reviewed group of files (`units/`) and the state of the review (`state.json`). While a command of `health.py` runs, the file `lock` is there too, and another one for the same repository is refused;
 - `work/health-<repo>/`: the briefs and work files of the check that is running. `health.py save` removes this folder.
 
 With a home these are in the home's `.the-factory/`, otherwise in a `.the-factory` folder inside a temporary folder. It uses only Language, Repository, Panes and Relaying the result from this file.
