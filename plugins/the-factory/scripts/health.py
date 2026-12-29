@@ -36,6 +36,8 @@ from datetime import date
 import usage
 from health_base import (HealthError, ResultError, file_hash, git, is_scratch, listed_files, nul_list, pipe_rows,
                          read_lines, repo_path, write_atomic)
+from health_run import (KINDS, RESULT_COLUMNS, SEVERITIES, function_name, is_blank, parse_answers, require,
+                        result_lines, result_parts, result_rows)
 
 # Constants and strings
 
@@ -54,7 +56,6 @@ SKIPPED_SUFFIXES = (".md", ".txt", ".rst", ".svg", ".png", ".jpg", ".jpeg", ".gi
 SKIPPED_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum", "gradle.lockfile"}
 JS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 
-SEVERITIES = ("P0", "P1", "P2")
 SOURCES = ("review", "lint", "cycle", "complexity")
 # table name -> the item keys of its columns, "location" being `path` and function together
 COLUMNS = {
@@ -70,14 +71,6 @@ DETAILS = ("problem", "fix", "evidence", "rerun")  # the parts of an item's deta
 
 # What `save` needs of the JSON `scan` wrote.
 SCAN_KEYS = {"top", "name", "head", "lint", "open", "ignored", "unread", "unread_before", "skipped", "excluded"}
-KINDS = ("bug", "error-handling", "security", "test-gap", "maintenance")
-ANSWERS = ("still", "resolved", "unchecked")
-# The tables of the reviewer's work file, as agents/health-reviewer.md states them.
-RESULT_COLUMNS = {
-    "Open items": ("id", "answer", "evidence"),
-    "Findings": ("severity", "file", "function", "kind", "scenario", "fix"),
-    "Suggestions": ("file", "function", "suggestion"),
-}
 
 STR = {
     "en": {
@@ -1187,74 +1180,6 @@ def scan(top, lang):
 
 
 # Merging the reviewer's result
-
-def result_parts(text):
-    """The text under each of the result's four headings."""
-    status = re.search(r"(?m)^STATUS:(.*)$", text)
-    if not status or status[1].strip() != "DONE":
-        raise ResultError("bad_status")
-    pieces = re.split(r"(?m)^## +(.*?)[ \t\r]*$", text)
-    titles, wanted = pieces[1::2], (*RESULT_COLUMNS, "Not read")
-    for title in wanted:
-        if titles.count(title) != 1:
-            raise ResultError("bad_heading", "## " + title)
-    for title in titles:
-        if title not in wanted:
-            raise ResultError("bad_title", "## " + title)
-    return dict(zip(pieces[1::2], pieces[2::2]))
-
-
-def is_blank(text):
-    """Whether a value is missing or a word that stands for nothing."""
-    return text.lower().rstrip(".") in ("", "-", "–", "—", "none", "n/a", "없음")
-
-
-def result_lines(body):
-    """The lines that say something: not the blank ones, nor a "none" that fills an empty section."""
-    lines = [line.strip() for line in body.split("\n")]
-    return [line for line in lines if not is_blank(re.sub(r"^- ", "", line))]
-
-
-def result_rows(parts, title):
-    """The rows of one table as dicts. A line that is no row of it is refused, so that nothing is lost unseen."""
-    columns, rows = RESULT_COLUMNS[title], []
-    for line in result_lines(parts[title]):
-        if not line.startswith("|"):
-            raise ResultError("bad_line_in", line)
-        for cells in pipe_rows(line):
-            if tuple(c.lower() for c in cells) == columns:
-                continue
-            if len(cells) != len(columns):
-                raise ResultError("bad_line_in", line)
-            rows.append(dict(zip(columns, cells)))
-    return rows
-
-
-def require(row, key, allowed):
-    if row[key] not in allowed:
-        raise ResultError("bad_value", "%s: %s" % (key, row[key]))
-
-
-def function_name(text):
-    """One spelling for the ways to write a function: its bare name, "-" for code outside a function."""
-    name = re.sub(r"^\s*(?:(?:async|def|function|func)\s+)*", "", text.replace("`", ""))
-    name = re.sub(r"^\([^()]*\)", "", name)  # a Go receiver
-    name = " ".join(name.split("(")[0].split())
-    outside = is_blank(name) or name.lower() in ("<module>", "module", "module level", "module-level")
-    return "-" if outside else name
-
-
-def parse_answers(parts):
-    answers = {}
-    for row in result_rows(parts, "Open items"):
-        require(row, "answer", ANSWERS)
-        if row["id"] in answers:
-            raise ResultError("bad_id", row["id"])
-        if row["answer"] == "resolved" and is_blank(row["evidence"]):
-            raise ResultError("bad_evidence", row["id"])
-        answers[row["id"]] = row["answer"], row["evidence"]
-    return answers
-
 
 def parse_findings(parts):
     findings = []
