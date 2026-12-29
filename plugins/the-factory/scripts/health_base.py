@@ -28,6 +28,11 @@ def git(top, *args, stdin=None):
     return out.stdout.rstrip("\n")
 
 
+def is_scratch(home):
+    """Whether `home` is a folder given with `--dir` rather than a factory home."""
+    return not os.path.isdir(os.path.join(home, ".the-factory"))
+
+
 def repo_path(top, printed):
     """`printed` relative to `top`, or None when it names no file inside the repository."""
     top = os.path.realpath(top)

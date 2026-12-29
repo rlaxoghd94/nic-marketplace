@@ -34,8 +34,8 @@ from dataclasses import dataclass, field
 from datetime import date
 
 import usage
-from health_base import (HealthError, ResultError, file_hash, git, listed_files, nul_list, read_lines, repo_path,
-                         write_atomic)
+from health_base import (HealthError, ResultError, file_hash, git, is_scratch, listed_files, nul_list, read_lines,
+                         repo_path, write_atomic)
 
 # Constants and strings
 
@@ -44,8 +44,6 @@ FILE_CAP = 50 * 1024  # bytes to read of one file
 WHOLE_FILE = 40 * 1024  # a changed file up to this size is read whole
 CONTEXT_LINES = 60
 CHURN_DAYS = 30
-MAX_OPEN = 10
-MAX_UNREAD = 100
 MAX_SUGGESTIONS = 3
 LINT_TIMEOUT = 120
 TAIL_LINES = 20
@@ -57,11 +55,18 @@ SKIPPED_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "
 JS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 
 SEVERITIES = ("P0", "P1", "P2")
+SOURCES = ("review", "lint", "cycle", "complexity")
 # table name -> the item keys of its columns, "location" being `path` and function together
 COLUMNS = {
+    "open": ("id", "severity", "title", "location", "kind", "source", "since", "checks"),
+    "ignored": ("id", "location", "kind", "source", "reason"),
+}
+# The same tables as 1.6.0 wrote them.
+OLD_COLUMNS = {
     "open": ("id", "severity", "location", "kind", "scenario", "since"),
     "ignored": ("id", "location", "kind", "reason"),
 }
+DETAILS = ("problem", "fix", "evidence", "rerun")  # the parts of an item's detail block, in their order
 
 # What `save` needs of the JSON `scan` wrote.
 SCAN_KEYS = {"top", "name", "head", "lint", "open", "ignored", "unread", "unread_before", "skipped", "excluded"}
@@ -79,15 +84,25 @@ STR = {
         "open": "Open items",
         "ignored": "Ignored items",
         "unread": "Not read yet",
+        "details": "Item details",
         "id": "ID",
         "severity": "Severity",
         "location": "Location",
         "kind": "Kind",
         "scenario": "When it goes wrong",
+        "title": "Title",
+        "source": "Found by",
         "since": "First seen",
+        "checks": "Checks open",
         "reason": "Reason",
         "header": "Last check: {date}, commit {commit}, agent cost {cost}, next ID H{next_id}",
-        "more": "- and {n} more",
+        "covered": "Coverage: everything read",
+        "uncovered": "Coverage: {n} files not read",
+        "problem": "Problem:",
+        "fix": "Fix:",
+        "evidence": "Evidence:",
+        "evidence_part": "Evidence: {n} places, first {m}:",
+        "rerun": "Rerun:",
         "bad_line": "{path}:{line}: cannot read this line; fix it by hand, nothing was written",
         "not_utf8": "{path}: not UTF-8; nothing was written",
         "bad_item": "{path}: this item could not be read back: {item}; nothing was written",
@@ -170,15 +185,25 @@ STR = {
         "open": "열린 항목",
         "ignored": "무시한 항목",
         "unread": "아직 못 읽은 범위",
+        "details": "항목 상세",
         "id": "ID",
         "severity": "심각도",
         "location": "위치",
         "kind": "종류",
         "scenario": "문제가 되는 상황",
+        "title": "제목",
+        "source": "찾은 방법",
         "since": "처음 발견",
+        "checks": "열린 점검 수",
         "reason": "이유",
         "header": "마지막 점검: {date}, 커밋 {commit}, 에이전트 비용 {cost}, 다음 ID H{next_id}",
-        "more": "- 그 밖에 {n}개",
+        "covered": "검토 상태: 전체를 읽음",
+        "uncovered": "검토 상태: 못 읽은 파일 {n}개",
+        "problem": "문제:",
+        "fix": "고칠 방향:",
+        "evidence": "근거:",
+        "evidence_part": "근거: {n}곳 중 {m}곳:",
+        "rerun": "다시 뽑기:",
         "bad_line": "{path}:{line}: 이 줄을 읽을 수 없습니다. 직접 고쳐 주세요. 아무것도 쓰지 않았습니다",
         "not_utf8": "{path}: UTF-8이 아닙니다. 아무것도 쓰지 않았습니다",
         "bad_item": "{path}: 다시 읽을 수 없는 항목입니다: {item}. 아무것도 쓰지 않았습니다",
@@ -311,6 +336,8 @@ def read_profile(home):
 
 
 def language(home):
+    if is_scratch(home):  # it has no PROJECT.md
+        return "en"
     return "ko" if re.search(r"(?m)^language:[ \t]*ko\s*$", read_profile(home)) else "en"
 
 
@@ -396,20 +423,17 @@ class Section:
     date: str = ""
     cost: str = ""
     next_id: int = 1
+    status: str = ""  # how many files are not read, "0" for everything read, "" when the ledger does not say
     open: list = field(default_factory=list)
     ignored: list = field(default_factory=list)
-    unread: list = field(default_factory=list)
-    unread_more: int = 0  # ranges the ledger only counts
 
 
-def parse_range(text):
-    """`<path> L<start>-<end>` as a dict, or None."""
-    m = re.fullmatch(r"(.+) L(\d+)-(\d+)", text.strip())
-    return {"path": m[1], "start": int(m[2]), "end": int(m[3])} if m else None
+class UnreadableLine(Exception):
+    """A line of a section that breaks the format; `index` counts from the section's first line."""
 
-
-def show_range(r):
-    return "%s L%d-%d" % (r["path"], r["start"], r["end"])
+    def __init__(self, index):
+        super().__init__(index)
+        self.index = index
 
 
 def past_ids(section):
@@ -418,7 +442,8 @@ def past_ids(section):
 
 
 def ledger_path(home):
-    return os.path.join(home, ".the-factory", "HEALTH.md")
+    """The ledger of a factory home, or of a `--dir` folder, which stands for the `.the-factory` of one."""
+    return os.path.join(home, *([] if is_scratch(home) else [".the-factory"]), "HEALTH.md")
 
 
 def read_ledger(home):
@@ -444,81 +469,210 @@ def section_span(lines, name):
     return None
 
 
-def parse_item(table, line):
-    """The item in one table row, {} for the column titles, None when the row is wrong."""
-    cells = pipe_rows(line)
-    if not cells:  # the rule under the column titles
-        return {}
-    row, keys = cells[0], COLUMNS[table]
-    if len(row) != len(keys):
+def table_columns(table, titles):
+    """The item keys of a table with these column titles, in either language and format; None for any other titles."""
+    for columns in (COLUMNS[table], OLD_COLUMNS[table]):
+        if any(titles == [s[key] for key in columns] for s in STR.values()):
+            return columns
+    return None
+
+
+def new_details():
+    return {"problem": "", "fix": "", "evidence": [], "evidence_total": 0, "rerun": ""}
+
+
+def parse_item(table, columns, row):
+    """The item in the cells of one table row, None when the row is wrong."""
+    if len(row) != len(columns):
         return None
-    if row[0] == STR["en"]["id"]:
-        return {}
-    item = dict(zip(keys, row))
+    item = dict({"source": "review"}, **dict(zip(columns, row)))
     location = re.fullmatch(r"`(.+)` (.+)", item.pop("location"))
-    if not location or not re.fullmatch(r"H\d+", item["id"]):
+    if not location or not re.fullmatch(r"H[0-9]+", item["id"]):
         return None
-    if item.get("severity", "P0") not in SEVERITIES or item["kind"] not in KINDS:
+    if item["kind"] not in KINDS or item["source"] not in SOURCES:
         return None
     item.update(path=location[1], function=location[2])
+    if table == "ignored":
+        return item
+    if "scenario" in item:  # 1.6.0
+        item.update(new_details(), title=item["scenario"], problem=item.pop("scenario"), checks="1")
+    else:
+        item.update(new_details())
+    if item["severity"] not in SEVERITIES or not re.fullmatch(r"[1-9][0-9]*", item["checks"]):
+        return None
+    item["checks"] = int(item["checks"])
     return item
 
 
-def load_section(home, name):
-    """The repository's section; an empty one when the ledger has none. Refuses any line it would lose."""
+def match_any(key, line):
+    """The match of a whole line with one STR template, in either language, or None."""
+    return next(filter(None, (re.fullmatch(pattern(s[key]), line) for s in STR.values())), None)
+
+
+def parse_status(line):
+    """The value of Section.status in the coverage line, None when it is not one."""
+    if match_any("covered", line):
+        return "0"
+    m = match_any("uncovered", line)
+    return m["n"] if m and re.fullmatch(r"[1-9][0-9]*", m["n"]) else None
+
+
+class DetailBlock:
+    """The lines under one `#### H<n>`. Every part is there at most once, in the order of DETAILS."""
+
+    def __init__(self, index):
+        self.index = index  # of the heading
+        self.values = new_details()
+        self.part = -1  # the place in DETAILS of the last part seen
+        self.counted = None  # (line index, total, listed) of an evidence title that counts
+
+    def add(self, index, line):
+        """Whether the line belongs here."""
+        evidence = self.values["evidence"]
+        if self.part == DETAILS.index("evidence"):
+            place = re.fullmatch(r"- `(.+):([1-9][0-9]*)` `([^`]*)`", line)
+            note = re.fullmatch(r"  - (\S.*)", line)
+            if place:
+                evidence.append({"path": place[1], "line": int(place[2]), "code": place[3], "note": ""})
+                return True
+            if note and evidence and not evidence[-1]["note"]:
+                evidence[-1]["note"] = note[1]
+                return True
+        for part, key in enumerate(DETAILS[self.part + 1:], self.part + 1):
+            if self.start(key, index, line):
+                self.part = part
+                return True
+        return False
+
+    def start(self, key, index, line):
+        """Whether the line opens this part; takes its value."""
+        if key == "evidence":
+            m = match_any("evidence_part", line)
+            if m and m["n"].isdecimal() and m["m"].isdecimal() and int(m["n"]) > int(m["m"]):
+                self.counted = index, int(m["n"]), int(m["m"])
+                return True
+            return any(line == s["evidence"] for s in STR.values())
+        shape = "`(.+)`" if key == "rerun" else r"(\S.*)"
+        m = next(filter(None, (re.fullmatch(re.escape(s[key]) + " " + shape, line) for s in STR.values())), None)
+        if m:
+            self.values[key] = m[1]
+        return bool(m)
+
+    def finish(self):
+        """The item keys of the block. Raises when the evidence is not as many places as its title says."""
+        listed = len(self.values["evidence"])
+        index, total, said = self.counted or (self.index, listed, listed)
+        if said != listed:
+            raise UnreadableLine(index)
+        return dict(self.values, evidence_total=total)
+
+
+def parse_section(lines):
+    """The Section in its `lines`, the first one being `## <name>`. Raises UnreadableLine rather than lose a line. The
+    ranges 1.6.0 had not read are left out: format 2 has no place for them."""
     section = Section()
-    lines = read_ledger(home)
-    span = section_span(lines, name)
-    if not span:
-        return section
-    headings = {"### " + s[t]: t for s in STR.values() for t in ("open", "ignored", "unread")}
-    table, header = None, False
-    for index in range(span[0] + 1, span[1]):
-        line = lines[index].strip()
+    headings = {"### " + s[t]: t for s in STR.values() for t in ("open", "ignored", "unread", "details")}
+    part, columns, header, blocks, block = None, None, False, {}, None
+    for index, line in enumerate(lines[1:], 1):
+        line = line.rstrip()
         ok = True
         if not line:
             continue
         if not header:
-            m = next(filter(None, (re.fullmatch(pattern(s["header"]), line) for s in STR.values())), None)
-            ok = header = bool(m and m["next_id"].isdigit())
+            m = match_any("header", line)
+            ok = header = bool(m and m["next_id"].isdecimal())
             if ok:
                 section.commit, section.date, section.cost = (
                     "" if m[k] == "-" else m[k] for k in ("commit", "date", "cost"))
                 section.next_id = int(m["next_id"])
         elif line in headings:
-            table = headings[line]
-        elif table == "unread":
-            found = parse_range(line[2:]) if line.startswith("- ") else None
-            more = next(filter(None, (re.fullmatch(pattern(s["more"]), line) for s in STR.values())), None)
-            if found:
-                section.unread.append(found)
-            elif more and more["n"].isdigit():
-                section.unread_more = int(more["n"])
+            part, columns, block = headings[line], None, None
+        elif part is None:
+            status = None if section.status else parse_status(line)
+            ok = status is not None
+            section.status = status or ""
+        elif part == "unread":
+            ok = line.startswith("- ")
+        elif part == "details":
+            heading = re.fullmatch(r"#### (H[0-9]+)", line)
+            if heading:
+                ok = heading[1] not in blocks
+                block = blocks[heading[1]] = DetailBlock(index)
             else:
-                ok = False
-        elif table and line.startswith("|"):
-            item = parse_item(table, line)
-            ok = item is not None
-            if item:
-                getattr(section, table).append(item)
+                ok = block is not None and block.add(index, line)
+        elif line.lstrip().startswith("|"):
+            for row in pipe_rows(line):  # none for the rule under the column titles
+                if columns is None:
+                    columns = table_columns(part, row)
+                    ok = columns is not None
+                    continue
+                item, items = parse_item(part, columns, row), getattr(section, part)
+                # a detail block could not tell two open items with one ID apart
+                ok = item is not None and not (part == "open" and any(i["id"] == item["id"] for i in items))
+                if ok:
+                    items.append(item)
         else:
             ok = False
         if not ok:
-            raise HealthError(STR[language(home)]["bad_line"].format(path=ledger_path(home), line=index + 1))
+            raise UnreadableLine(index)
+    items = {item["id"]: item for item in section.open}
+    for ident, block in blocks.items():
+        if ident not in items:
+            raise UnreadableLine(block.index)
+        items[ident].update(block.finish())
     section.next_id = past_ids(section)
     return section
 
 
-def writable(line, parsed, home, lang):
-    """`line`, refused when load_section would not read it back."""
-    if not parsed:
-        raise HealthError(STR[lang]["bad_item"].format(path=ledger_path(home), item=line))
-    return line
+def load_section(home, name):
+    """The repository's section; an empty one when the ledger has none. Refuses any line it would lose."""
+    lines = read_ledger(home)
+    span = section_span(lines, name)
+    if not span:
+        return Section()
+    try:
+        return parse_section(lines[slice(*span)])
+    except UnreadableLine as e:
+        raise HealthError(STR[language(home)]["bad_line"].format(path=ledger_path(home), line=span[0] + e.index + 1))
+
+
+def one_line(text):
+    return " ".join(text.split())
+
+
+def code_line(text):
+    """Code or a command on one line, its inner spaces kept."""
+    return " ".join(text.splitlines()).strip()
+
+
+def detail_lines(item, s):
+    """An item's detail block. A part without a value is left out, and so is a block without parts."""
+    out = ["%s %s" % (s[key], one_line(item[key])) for key in ("problem", "fix") if item[key].strip()]
+    places = item["evidence"]
+    if item["evidence_total"] > len(places):
+        out.append(s["evidence_part"].format(n=item["evidence_total"], m=len(places)))
+    elif places:
+        out.append(s["evidence"])
+    for place in places:
+        out.append("- `%s:%d` `%s`" % (place["path"], place["line"], code_line(place["code"]).replace("`", "'")))
+        if place["note"].strip():
+            out.append("  - " + one_line(place["note"]))
+    if item["rerun"].strip():
+        out.append("%s `%s`" % (s["rerun"], code_line(item["rerun"])))
+    return ["", "#### " + item["id"]] + out if out else []
 
 
 def render_section(home, name, section, lang):
+    """The section as text. Refuses what load_section would not read back."""
     s = STR[lang]
-    out = []
+    values = {k: cell(getattr(section, k)) or "-" for k in ("commit", "date", "cost")}
+    try:
+        next_id = past_ids(section)
+    except ValueError:  # an ID that is none; its row is refused below
+        next_id = section.next_id
+    out = ["## " + name, s["header"].format(next_id=next_id, **values)]
+    if section.status:
+        out.append(s["covered"] if section.status == "0" else s["uncovered"].format(n=section.status))
     for table, keys in COLUMNS.items():
         out += ["", "### " + s[table], "| %s |" % " | ".join(s[k] for k in keys),
                 "|%s" % (" --- |" * len(keys))]
@@ -526,19 +680,17 @@ def render_section(home, name, section, lang):
             # a path keeps its own spaces: collapsing them would name another file
             function = cell(item["function"].replace("`", "")) or "-"
             location = "`%s` %s" % (item["path"].replace("|", "\\|"), function)
-            row = "| %s |" % " | ".join(location if k == "location" else cell(item[k]) for k in keys)
-            out.append(writable(row, parse_item(table, row), home, lang))
-    out += ["", "### " + s["unread"]]
-    for r in section.unread[:MAX_UNREAD]:
-        line = "- " + show_range(r)
-        out.append(writable(line, parse_range(line[2:]), home, lang))
-    more = section.unread_more + max(0, len(section.unread) - MAX_UNREAD)
-    if more:
-        out.append(s["more"].format(n=more))
-    # the header goes in last: its next ID is counted from rows that have passed
-    values = {k: cell(getattr(section, k)) or "-" for k in ("commit", "date", "cost")}
-    out = ["## " + name, s["header"].format(next_id=past_ids(section), **values)] + out
-    return "".join(line + "\n" for line in out)
+            out.append("| %s |" % " | ".join(location if k == "location" else cell(str(item[k])) for k in keys))
+    out += ["", "### " + s["details"]]
+    for item in section.open:
+        out += detail_lines(item, s)
+    text = "".join(line + "\n" for line in out)
+    lines = text.splitlines(keepends=True)  # as read_ledger splits it
+    try:
+        parse_section(lines)
+    except UnreadableLine as e:
+        raise HealthError(s["bad_item"].format(path=ledger_path(home), item=lines[e.index].rstrip()))
+    return text
 
 
 def store_section(home, name, section, lang):
@@ -1166,6 +1318,8 @@ def parse_result(text):
 
 def item_key(item):
     """What makes two items the same one."""
+    if item["source"] != "review":
+        return item["source"], item["path"], item["function"]
     return item["path"], function_name(item["function"]), item["kind"]
 
 
@@ -1581,7 +1735,7 @@ def cmd_ignore(a):
     if item is None:
         raise HealthError(s["unknown_id"].format(id=a.id, name=repo["name"]))
     section.open.remove(item)
-    section.ignored.append(dict({k: item[k] for k in ("id", "path", "function", "kind")}, reason=a.reason))
+    section.ignored.append(dict({k: item[k] for k in ("id", "path", "function", "kind", "source")}, reason=a.reason))
     store_section(home, repo["name"], section, repo["lang"])
     print(s["moved"].format(id=a.id, name=repo["name"]))
 
