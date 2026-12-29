@@ -4,6 +4,7 @@
 """
 import copy
 import inspect
+import itertools
 import json
 import os
 import re
@@ -360,7 +361,8 @@ class MapTests(Case):
 class StateTests(Case):
     def test_missing_state_is_empty(self):
         self.assertEqual(health_run.load_state(self.folder), {
-            "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "files": {}, "units": {},
+            "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "map_left": [],
+            "files": {}, "units": {},
             "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
             "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True})
 
@@ -936,6 +938,32 @@ class TakeTests(NextCase):
         self.done(ctx, "unit-core-r1", findings=[F1])
         self.assertIn("verify-core-r1", self.ids(ctx))
 
+    def test_refutation_does_not_outlive_its_check(self):
+        ctx = self.ctx_with_unit("core", files={"core": ["src/core.py", "src/guard.py"]})
+        self.done(ctx, "unit-core-r1", findings=[F1])
+        self.done(ctx, "verify-core-r1", verdicts={"F1": ("refuted", "-", "guarded at src/guard.py:1")})
+        self.finish(ctx, "unit-core-r2")
+        health_run.close_check(ctx)
+        self.assertEqual(ctx.state["refuted"], [])
+        self.write("src/guard.py", "x = 2\n")
+        self.done(ctx, "unit-core-r1", findings=[finding(evidence=[{"path": "src/guard.py", "line": 1}])])
+        self.assertIn("verify-core-r1", self.ids(ctx))
+
+    def test_refutation_counts_only_for_later_reads_of_its_unit(self):
+        ctx = self.after_settings({"core": [], "util": []})
+        ctx.state["refuted"] = [["core", "src/core.py", "load", "bug",
+                                 health_base.file_hash(os.path.join(self.repo, "src/core.py"))]]
+        self.ids(ctx)
+        for unit in ("core", "util"):
+            self.done(ctx, "unit-%s-r1" % unit, findings=[F1])
+        self.assertEqual(self.verdicts(ctx), {"unit-core-r1/F1": "open", "unit-util-r1/F1": "open"})
+        for unit in ("core", "util"):
+            self.done(ctx, "verify-%s-r1" % unit, verdicts={"F1": ("refuted", "-", "x")})
+        ctx.state["refuted"] = ctx.state["refuted"][:1]
+        for unit in ("core", "util"):
+            self.done(ctx, "unit-%s-r2" % unit, findings=[F1])
+        self.assertEqual([name for name in self.ids(ctx) if "r2" in name], ["verify-util-r2"])
+
     def test_refuted_is_about_the_code_the_verifier_was_given(self):
         ctx = self.ctx_with_unit("core")
         self.done(ctx, "unit-core-r1", findings=[F1])
@@ -943,7 +971,7 @@ class TakeTests(NextCase):
         given = health_base.file_hash(os.path.join(self.repo, "src/core.py"))
         self.write("src/core.py", "x = 2\n")
         self.done(ctx, "verify-core-r1", verdicts={"F1": ("refuted", "-", "x")})
-        self.assertEqual(ctx.state["refuted"], [["src/core.py", "load", "bug", given]])
+        self.assertEqual(ctx.state["refuted"], [["core", "src/core.py", "load", "bug", given]])
 
     def test_third_read_only_after_a_new_confirmed_finding(self):
         ctx = self.ctx_with_unit("core")
@@ -973,17 +1001,39 @@ class TakeTests(NextCase):
                 self.assertEqual(self.ids(ctx), [])
                 self.assertEqual(self.verdicts(ctx), {"unit-core-r1/F1": "confirmed"})
 
-    def test_later_read_does_not_report_open_items(self):
-        for answer, expected in (("still", []), ("unchecked", []), ("resolved", ["verify-core-r2"])):
-            with self.subTest(answer):
+    def test_finding_that_equals_an_open_item_is_judged_whatever_is_taken_first(self):
+        for answer in ("still", "resolved", "unchecked"):
+            results = []
+            for order in (("unit-util-r2", "unit-core-r1"), ("unit-core-r1", "unit-util-r2")):
+                ctx = self.after_settings({"util": [], "core": ["util"]})
+                ctx.section.open = [ledger_item("H1")]
+                self.done(ctx, "unit-util-r1")
+                self.assertEqual(sorted(self.ids(ctx)), sorted(order))
+                for name in order:
+                    more = {"findings": [F1]} if name == "unit-util-r2" else {"answers": {"H1": answer}}
+                    self.done(ctx, name, **more)
+                self.assertIn("verify-util-r2", self.finish_all(ctx))
+                results.append((ctx.state["candidates"], ctx.state["answers"]))
+                self.assertEqual(self.verdicts(ctx), {"unit-util-r2/F1": "confirmed"})
+                self.assertEqual(ctx.state["answers"]["H1"]["answer"], answer)
+            self.assertEqual(results[0], results[1])
+
+    def test_answers_do_not_depend_on_what_is_taken_first(self):
+        values = ("still", "resolved", "unchecked")
+        for first, second, verdict in itertools.product(values, values, ("confirmed", "refuted")):
+            results = []
+            for verify_first in (True, False):
                 ctx = self.ctx_with_unit("core")
                 ctx.section.open = [ledger_item("H1")]
-                self.done(ctx, "unit-core-r1", answers={"H1": answer})
-                self.ids(ctx)
-                self.done(ctx, "unit-core-r2", findings=[F1])
-                if answer == "resolved":  # what a second reader still sees must not be lost when the item is closed
-                    self.done(ctx, "verify-core-r1")
-                self.assertEqual(self.ids(ctx), expected)
+                self.done(ctx, "unit-core-r1", answers={"H1": first})
+                health_run.add_link(ctx.state, "core")
+                names = sorted((n for n in self.ids(ctx) if n != "unit-core-r2"), reverse=verify_first)
+                for name in names:
+                    self.done(ctx, name, **({"answers": {"H1": second}} if name == "link-core-1" else
+                                            {"verdicts": {"H1": (verdict, "-", "x")}}))
+                results.append(ctx.state["answers"])
+            with self.subTest(first=first, second=second, verdict=verdict):
+                self.assertEqual(results[0], results[1])
 
     def test_malformed_file_changes_nothing(self):
         ctx = self.ctx_with_unit("core")
@@ -1196,7 +1246,7 @@ class TakeTests(NextCase):
         self.ids(ctx)
         self.done(ctx, "unit-a-r1")
         health_run.give_up(ctx, "unit-b-r1")
-        self.assertEqual(self.links(ctx), [])  # nothing is known of b, and b is read again in the next check
+        self.assertEqual(self.ids(ctx), ["unit-a-r2"])  # nothing is known of b, and b is read again in the next check
 
     def test_link(self):
         ctx = self.reviewed_ctx({"core": [], "routes": ["core"]}, files={"routes": ["src/routes.py", "src/r2.py"]})
@@ -1217,14 +1267,41 @@ class TakeTests(NextCase):
         self.assertEqual(self.ids(ctx), ["unit-routes-r1"])
         self.assertEqual(ctx.state["tasks"]["unit-routes-r1"]["files"], ["src/r2.py"])
 
-    def test_link_finding_is_confirmed_although_it_was_refuted_before(self):
+    def test_link_finding_is_judged_although_it_was_refuted(self):
         ctx = self.reviewed_ctx()  # what changed is in another file, so the hash of this one says nothing
-        ctx.state["refuted"] = [["src/core.py", "load", "bug",
+        ctx.state["refuted"] = [["core", "src/core.py", "load", "bug",
                                  health_base.file_hash(os.path.join(self.repo, "src/core.py"))]]
         name = health_run.add_link(ctx.state, "core", changes=["x"])
         self.ids(ctx)
         self.done(ctx, name, findings=[F1])
         self.assertEqual(self.ids(ctx), ["verify-core-l1"])
+
+    def test_link_for_a_summary_that_a_continued_read_changed(self):
+        for order in (("unit-core-r1c1", "unit-routes-r1"), ("unit-routes-r1", "unit-core-r1c1")):
+            with self.subTest(order=order):
+                ctx = self.after_settings({"core": [], "routes": ["core"], "late": ["routes", "core"]},
+                                          files={"core": ["a.py", "b.py"]})
+                self.done(ctx, "unit-core-r1", not_read=["b.py"])
+                self.assertEqual(sorted(self.ids(ctx)), sorted(order))
+                for name in order:
+                    more = {"summary": SUMMARY.replace("an absolute path", "any path")} if "core" in name else {}
+                    self.done(ctx, name, **more)
+                self.assertEqual(self.links(ctx), ["link-routes-1"])  # `late` will read the last summary
+                self.assertIn("any path", ctx.state["tasks"]["link-routes-1"]["why"])
+                self.assertEqual(self.finish_all(ctx).count("link-routes-1"), 1)
+                self.assertEqual(self.links(ctx), ["link-routes-1"])
+
+    def test_later_read_that_left_files(self):
+        ctx = self.ctx_with_unit("core", files={"core": ["src/core.py", "src/b.py"]})
+        self.done(ctx, "unit-core-r1")
+        self.done(ctx, "unit-core-r2", not_read=["src/b.py", "src/core.py"])
+        self.assertEqual(self.ids(ctx), [])
+        self.assertEqual(health_run.covered(ctx), {
+            "units_done": 2, "units_total": 2, "units_twice": 0, "files_unread": ["src/b.py", "src/core.py"],
+            "refuted": 0, "failed": []})
+        health_run.close_check(ctx)
+        self.assertEqual(self.ids(ctx), [])
+        self.assertEqual(health_run.covered(ctx)["units_twice"], 0)
 
     def test_suggestions(self):
         ctx = self.ctx_with_unit("core")
@@ -1239,6 +1316,10 @@ class TakeTests(NextCase):
         self.done(ctx, "verify-core-r1", cost=0.25)
         self.done(ctx, "unit-core-r2", cost=1.0)
         self.assertEqual(ctx.state["costs"], {"map": 0.0, "unit": 1.5, "verify": 0.25, "link": 0.0})
+        ctx = self.ctx_with_unit("core")
+        self.ids(ctx)
+        health_run.give_up(ctx, "unit-core-r1", 0.5)
+        self.assertEqual(health_run.load_state(self.home)["costs"]["unit"], 0.5)
 
     def test_cut_off_between_the_files(self):
         ctx = self.ctx_with_unit("core")
@@ -1425,16 +1506,72 @@ class TakeMapTests(NextCase):
         self.assertEqual(ctx.state["tasks"]["unit-util-r1"]["files"], ["lib/new.py"])
 
     def test_cut_off_between_the_files(self):
-        ctx = self.checked(["gen.py is written by hand"])
-        m = self.map(dict(self.AREAS, util=("support", "src/util.py, gen.py")), excluded=())
-        self.ids(ctx)
-        with mock.patch.object(health_run, "store_state", side_effect=OSError), self.assertRaises(OSError):
-            self.done(ctx, "map-2", m=m)
-        ctx.state, ctx.map = health_run.load_state(self.home), health_map.parse_map(self.read_map())
-        self.assertEqual(self.ids(ctx), ["map-2"])
-        self.done(ctx, "map-2", m=m)
-        (name,) = self.ids(ctx)
-        self.assertEqual(ctx.state["tasks"][name]["files"], ["gen.py"])
+        """Taken again, the same work file gives the same state, also for a file that only changed its area."""
+        for note, areas, unread in (
+                ("gen.py", dict(self.AREAS, util=("support", "src/util.py, gen.py")), ["gen.py"]),
+                ("src/b.py", {"core": ("core", "src/core.py"), "util": ("support", "src/util.py, src/b.py")},
+                 ["src/b.py"])):
+            with self.subTest(note):
+                ctx = self.checked([note + " is a helper"])
+                m = self.map(areas, excluded=() if note == "gen.py" else ("gen.py",))
+                self.ids(ctx)
+                whole = copy.deepcopy(ctx)
+                with mock.patch.object(health_run, "store_state", side_effect=OSError), self.assertRaises(OSError):
+                    self.done(ctx, "map-2", m=m)
+                ctx.state, ctx.map = health_run.load_state(self.home), health_map.parse_map(self.read_map())
+                self.assertEqual(self.ids(ctx), ["map-2"])
+                self.assertEqual([row["paths"] for row in ctx.map.areas][1], m.areas[1]["paths"])
+                self.done(ctx, "map-2", m=m)
+                self.done(whole, "map-2", m=m)
+                self.assertEqual((ctx.state, ctx.map), (whole.state, whole.map))
+                (name,) = self.ids(ctx)
+                self.assertEqual(ctx.state["tasks"][name]["files"], unread)
+                for folder, _, names in os.walk(self.home):
+                    for kept in names:
+                        os.remove(os.path.join(folder, kept))
+
+    def test_settings_edited_while_the_map_is_made(self):
+        for update in (False, True):
+            with self.subTest(update=update):
+                self.write("pyproject.toml", "x = 1\n")
+                ctx = self.checked() if update else self.new_ctx()
+                if update:
+                    health_run.close_check(ctx)
+                    self.write("pyproject.toml", "x = 2\n")
+                    ctx.stale = ["pyproject.toml changed"]
+                self.assertEqual(self.ids(ctx), ["map-1"])
+                given = health_base.file_hash(os.path.join(self.repo, "pyproject.toml"))
+                self.write("pyproject.toml", "x = 3\n")
+                self.done(ctx, "map-1", m=self.map())
+                self.assertEqual(ctx.state["setting_hashes"], {"pyproject.toml": given})
+                self.assertEqual(ctx.stale, health_map.stale(ctx.map, health_map.candidates(self.repo), self.repo,
+                                                             ctx.state["setting_hashes"]))
+                self.assertEqual(len(ctx.stale), 1)
+                self.assertEqual(self.ids(ctx), ["map-2"])
+                self.done(ctx, "map-2", m=self.map())
+                self.assertEqual((ctx.stale, self.ids(ctx)), ([], ["unit-settings-r1"]))
+
+    def test_what_an_update_leaves_out_is_kept_for_the_report(self):
+        ctx = self.checked(["The flow of refunds is missing", "gen.py is written by hand"])
+        new = self.map(dict(self.AREAS, util=("support", "src/util.py, gen.py")), excluded=())
+        new.areas[0]["note"] = "not asked for"
+        new.fixes = ["the README is out of date"]
+        self.done(ctx, "map-2", m=new)
+        self.assertEqual((ctx.state["map_fixes"], ctx.map.fixes), ([], []))
+        self.assertEqual(ctx.state["map_left"], [
+            {"what": "note", "text": "The flow of refunds is missing"},
+            {"what": "row", "text": "Areas: core | src/core.py, src/b.py | core |  | not asked for"},
+            {"what": "to_fix", "text": "the README is out of date"}])
+        self.finish_all(ctx)
+        health_run.close_check(ctx)
+        self.assertEqual(ctx.state["map_left"], [])
+
+    def test_to_fix_of_a_first_map_is_kept_for_the_report(self):
+        ctx, new = self.new_ctx(), self.map()
+        new.fixes = ["the README is out of date"]
+        self.done(ctx, "map-1", m=new)
+        self.assertEqual(ctx.state["map_left"], [{"what": "to_fix", "text": "the README is out of date"}])
+        self.assertEqual(health_map.parse_map(self.read_map()).fixes, [])
 
 
 class PlanTests(NextCase):

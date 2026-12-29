@@ -15,7 +15,7 @@ from health_base import HealthError, ResultError, file_hash, pipe_rows, read_lin
 from health_checks import LINT_PLACES, LONG_LINES, MAX_BRANCHES
 from health_map import (STR as MAP_STR, TABLES as MAP_TABLES, Map, assign, candidates as map_candidates,
                         changed_settings, folder_summary, merge_update, one_line, owners, parse_map, problems,
-                        render_map, row_names, setting_hashes)
+                        render_map, row_names, stale)
 from health_units import by_number, file_edges, levels, regrouped, rings, split, unit_edges, unit_roles
 
 BATCH = 6  # tasks handed out at a time
@@ -44,8 +44,8 @@ RESULT_COLUMNS = {
 VERDICT_COLUMNS = ("candidate", "verdict", "severity", "evidence")
 
 EMPTY_STATE = {
-    "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "files": {}, "units": {}, "tasks": {},
-    "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
+    "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "map_left": [], "files": {},
+    "units": {}, "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
     "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True,
 }
 
@@ -452,15 +452,18 @@ class Ctx:
 
 
 def new_task(kind, unit="", read=1, hashes=None, files=(), candidates=(), items=(), why="", source=""):
-    """An entry of `state["tasks"]`, not handed out yet. `hashes` are the files a `unit` task reads, or those of the
-    candidates of a `verify`, with their content hash of now, `files` the changed evidence files of a `link`. `source`
+    """An entry of `state["tasks"]`, not handed out yet. `hashes` are files with their content hash of now: those a
+    `unit` task reads, those of a `verify`'s candidates, all that a `map` must place. `files` are the changed evidence
+    files of a `link`; for a `unit` task they follow from `hashes`. `source`
     is the task whose result a `verify` judges. `candidates` are keys of `state["candidates"]`, `items`
     the ids of the open items that the task answers for or, in `verify`, judges. `why` tells the tasks of a kind apart:
     missing, stale or fixes for `map`; review, continued or again for `unit`; the changed summary lines for `link`.
     `replaced` is set on the reads of a unit when a map update has it read from the start again.
     `blind`, in the first read of a unit in a ring: the units it uses whose summaries were still to come.
-    `take` adds `map_lines` (what a read after the last map update says of the map) and, in a `link`, `not_read`."""
-    return {"kind": kind, "unit": unit, "read": read, "status": "pending", "files": list(hashes or files),
+    `take` adds `map_lines` (what a read after the last map update says of the map) and, in a later read and a `link`,
+    `not_read`."""
+    return {"kind": kind, "unit": unit, "read": read, "status": "pending",
+            "files": list(hashes or ()) if kind == "unit" else list(files),
             "hashes": dict(hashes or {}), "candidates": list(candidates), "items": list(items), "why": why,
             "source": source, "replaced": False, "blind": []}
 
@@ -605,7 +608,7 @@ def next_verify_tasks(ctx):
 
 
 def next_map_task(ctx, why):
-    return {free_id(ctx.state, "map-"): new_task("map", why=why)}
+    return {free_id(ctx.state, "map-"): new_task("map", hashes=hashes_now(ctx, map_candidates(ctx.top)), why=why)}
 
 
 def ready_tasks(ctx):
@@ -619,9 +622,10 @@ def ready_tasks(ctx):
             return {}
     waiting = {unit for unit in state["units"] if is_waiting(ctx, unit)}
     # Only links are made before they are handed out. The first read of the unit comes before them; a map update can
-    # have taken the unit away.
+    # have taken the unit away. A unit of which nothing was read, since its first read failed, has nothing to compare.
+    known = {entry["unit"] for entry in state["files"].values() if entry["hash"]}
     out = {name: task for name, task in state["tasks"].items()
-           if task["status"] == "pending" and task["unit"] in state["units"] and task["unit"] not in waiting}
+           if task["status"] == "pending" and task["unit"] in known and task["unit"] not in waiting}
     out.update(next_verify_tasks(ctx))
     out.update(filter(None, (next_unit_task(ctx, unit, waiting) for unit in state["units"])))
     if not out and state["map_fixes"] and all(task["why"] != "fixes" for task in maps):
@@ -706,17 +710,28 @@ def start_check(ctx):
         store_state(ctx.folder, ctx.state)
 
 
-def links_left(state):
-    """The files that a `link` was to look at and did not."""
-    return sorted({path for task in state["tasks"].values() if task["kind"] == "link"
-                   for path in task.get("not_read", ()) if path in state["files"]})
+def files_left_by(state, kind):
+    """unit -> the files that its later reads (`kind` is "unit") or its `link` tasks ("link") left."""
+    out = {}
+    for task in state["tasks"].values():
+        left = [path for path in task.get("not_read", ()) if path in state["files"]]
+        if task["kind"] == kind and left and not task["replaced"]:
+            out.setdefault(task["unit"], set()).update(left)
+    return out
+
+
+def half_read(state):
+    """The units whose second read left files."""
+    return {task["unit"] for task in state["tasks"].values()
+            if task["kind"] == "unit" and task["read"] == 2 and task.get("not_read") and not task["replaced"]}
 
 
 def close_check(ctx):
     """For the end of `save`, once the ledger is written: forgets the tasks of the check, so that the next one starts
     anew. A unit with a later read, a `verify` or a `link` that failed is marked as not reviewed. Returns those units.
     The files that a failed first read or continued read left have no hash of their content, so they need no mark. The
-    files that a `link` left are read in the next check."""
+    files that a `link` left are read in the next check. What was refuted and what was left out of the map is forgotten
+    as well: both are about this check only."""
     state = ctx.state
     marked = sorted({task["unit"] for task in state["tasks"].values() if task["status"] == "failed"
                      and not task["replaced"] and (task["kind"] in ("verify", "link") or task["why"] == "again")
@@ -725,9 +740,11 @@ def close_check(ctx):
         state["units"][unit]["reads"] = 0
         for path in unit_files(state, unit):
             state["files"][path]["hash"] = ""
-    for path in links_left(state):
+    for path in set().union(*files_left_by(state, "link").values()):
         state["files"][path]["hash"] = ""
-    state.update(tasks={}, candidates={}, answers={})
+    for unit in half_read(state) & state["units"].keys():  # read twice only in part: it must not count later either
+        state["units"][unit]["reads"] = min(state["units"][unit]["reads"], 1)
+    state.update(tasks={}, candidates={}, answers={}, refuted=[], map_left=[])
     store_state(ctx.folder, state)
     return marked
 
@@ -782,30 +799,33 @@ def take(ctx, task_id, cost):
             os.remove(path)
 
 
-def give_up(ctx, task_id):
+def give_up(ctx, task_id, cost=None):
     """Notes that a task that is out has failed. Its candidates and answers stay open and reach no ledger."""
-    out_task(ctx, task_id)
+    kind = out_task(ctx, task_id)["kind"]
     draft = draft_of(ctx, task_id, "failed")
     task = draft.state["tasks"][task_id]
     if task["why"] == "review" and task["unit"] in draft.state["units"]:
         draft.state["units"][task["unit"]]["failed"] = True
         link_rings(draft)
+    if cost is not None:
+        draft.state["costs"][kind] += cost
     commit(ctx, draft)
 
 
 def covered(ctx):
     """What the check looked at, from the state alone; call it before `close_check`. `failed` has the units whose first
-    read failed, and `map`."""
+    read failed, and `map`. `files_unread` also has the files that a later read or a `link` left."""
     state = ctx.state
     units = state["units"]
-    done = [entry for entry in units.values() if entry["reads"] and not entry["failed"] and not entry["pending"]]
+    done = {unit for unit, entry in units.items() if entry["reads"] and not entry["failed"] and not entry["pending"]}
     unread = {path for unit, entry in units.items() if not reads_once_more(state, unit) for path in entry["pending"]}
+    unread = unread.union(*files_left_by(state, "unit").values(), *files_left_by(state, "link").values())
+    twice = {unit for unit in done if units[unit]["reads"] > 1} - half_read(state)
     failed = sorted((unit for unit, entry in units.items() if entry["failed"]), key=by_number)
     if any(task["kind"] == "map" and task["status"] == "failed" for task in state["tasks"].values()):
         failed.append("map")
     return {"units_done": len(done), "units_total": len(units),
-            "units_twice": sum(1 for entry in done if entry["reads"] > 1),
-            "files_unread": sorted(unread.union(links_left(state))),
+            "units_twice": len(twice), "files_unread": sorted(unread),
             "refuted": sum(1 for c in state["candidates"].values() if c["verdict"] == "refuted"), "failed": failed}
 
 
@@ -842,43 +862,46 @@ def add_findings(ctx, name, findings):
 
 
 def add_answers(ctx, name, answers):
-    """Notes the answers of a task. An item without one is `unchecked`. That never replaces an answer, and neither does
-    one that says again what is settled already."""
-    asked, noted = ctx.state["tasks"][name]["items"], ctx.state["answers"]
+    """Notes the answers of a task. An item without one is `unchecked`. A unit's read, its `link` and the `verify` of an
+    answer can be out together, so what is kept must not depend on which is taken first: any answer beats `unchecked`,
+    `still` beats `resolved`, since closing an item wrongly hides it. Of two `resolved` the one that a `verify` was made
+    for stays. Of two others the later task's, when there was a `verify`: that may have made the first one `still`. In
+    all other cases that of the unit's read stays."""
+    state, asked = ctx.state, ctx.state["tasks"][name]["items"]
+    judged = {task["source"] for task in state["tasks"].values() if task["kind"] == "verify"}
+    strength = {"unchecked": 0, "resolved": 1, "still": 2}
     for item in answers:
         if item not in asked:
             raise ResultError("unknown_item", item)
     for item in asked:
         answer, evidence = answers.get(item, ("unchecked", ""))
-        before = noted.get(item)
-        if before and (answer == "unchecked" or (answer, "confirmed") == (before["answer"], before["verdict"])):
-            continue
-        noted[item] = {"answer": answer, "evidence": evidence, "task": name,
-                       "verdict": "open" if answer == "resolved" else "confirmed"}
+        before = state["answers"].get(item)
+        if before:
+            more = strength[answer] - strength[before["answer"]]
+            by_unit, was_judged = before["task"] > name, before["task"] in judged  # "unit-..." sorts after "link-..."
+            if more < 0 or more == 0 and (by_unit or was_judged if answer == "resolved" else
+                                          by_unit and not was_judged):
+                continue
+        state["answers"][item] = {"answer": answer, "evidence": evidence, "task": name,
+                                  "verdict": "open" if answer == "resolved" else "confirmed"}
 
 
 def drop_known(ctx):
-    """Removes the candidates that need no verdict, unless a `verify` was made for them: what is confirmed already, in a
-    later read what is an open item, and in a unit's reads what was refuted for the same content of the file. It runs
-    after every task, so the order in which a read and the `verify` of the one before it are taken does not matter.
-    A `link` is about code that changed elsewhere, so an old refutation says nothing there."""
+    """Removes the candidates of later reads that need no verdict: those confirmed in this check already, and those
+    refuted in it for the same unit and content of the file. One that a `verify` was made for stays. It runs after every
+    task, so the order in which a read and the `verify` of the read before it are taken does not matter. One that equals
+    an open item stays too: `save` merges them."""
     state = ctx.state
     judged = {task["source"] for task in state["tasks"].values() if task["kind"] == "verify"}
     confirmed = {place_key(c) for c in state["candidates"].values() if c["verdict"] == "confirmed"}
-    # What a later read still sees is kept when the item is said to be resolved: one of the two is wrong.
-    still_open = {place_key(item) for item in ctx.section.open if item["source"] == "review"
-                  and state["answers"].get(item["id"], {}).get("answer") != "resolved"}
     refuted = {tuple(entry) for entry in state["refuted"]}
     for key, candidate in list(state["candidates"].items()):
-        source = state["tasks"].get(candidate["task"])
-        if candidate["verdict"] != "open" or candidate["task"] in judged or source is None:
+        source = state["tasks"].get(candidate["task"], {"read": 1})
+        if candidate["verdict"] != "open" or candidate["task"] in judged or source["read"] == 1:
             continue
         place, path = place_key(candidate), candidate["path"]
-        known = place in confirmed or source["read"] > 1 and place in still_open
-        if not known and refuted and source["kind"] == "unit":
-            content = source["hashes"].get(path) or file_hash(os.path.join(ctx.top, path))
-            known = (*place, content) in refuted
-        if known:
+        content = source["hashes"].get(path) or file_hash(os.path.join(ctx.top, path))
+        if place in confirmed or (source["unit"], *place, content) in refuted:
             del state["candidates"][key]
 
 
@@ -906,6 +929,7 @@ def take_unit(ctx, name, text):
     if entry is None:  # its files went away while it was read
         return {}
     if not first:
+        task["not_read"] = left
         if entry["reads"]:  # 0 when the unit is to be read from the start again
             entry["reads"] = task["read"]
         return {}
@@ -930,18 +954,23 @@ def stored_summary(ctx, unit):
 
 
 def take_summary(ctx, unit, summary, continued):
-    """Notes the summary, and has the units looked at again that use this one and were reviewed before it changed. That
-    is also so when there was no summary before, as after a first read that failed."""
-    entry, old = ctx.state["units"][unit], stored_summary(ctx, unit)
+    """Notes the summary. When it changed, or there was none, as after a first read that failed, the units that use this
+    one and were reviewed without it are looked at again: those that nobody reads in this check, and those whose first
+    read was handed out before. A unit in a ring that read without any summary of this one is left to `link_rings`."""
+    state = ctx.state
+    entry, old = state["units"][unit], stored_summary(ctx, unit)
     if continued and old:
         summary = merge_summary(old, summary)
     key = summary_key(summary)
     if key != entry["summary_key"]:
         entry["summary_key"] = key
         changes = summary_changes(unit, old, summary)
-        for other, user in ctx.state["units"].items():
-            if unit in user["needs"] and changes and not unit_tasks(ctx.state, other) and not is_waiting(ctx, other):
-                add_link(ctx.state, other, changes=changes)
+        for other, user in state["units"].items():
+            if unit not in user["needs"] or not changes:
+                continue
+            reads = unit_tasks(state, other).values()
+            if all(unit not in task["blind"] for task in reads) if reads else not is_waiting(ctx, other):
+                add_link(state, other, changes=changes)
     return {summary_path(ctx, unit): summary_text(summary)}
 
 
@@ -952,7 +981,7 @@ def link_rings(ctx, fresh=None):
     for unit in state["units"]:
         for task in unit_tasks(state, unit).values():
             needs = [need for need in task["blind"] if need in state["units"]]
-            if not needs or task["status"] != "done" or any(is_waiting(ctx, need) for need in needs):
+            if not needs or task["status"] == "out" or any(is_waiting(ctx, need) for need in needs):
                 continue
             task["blind"] = []
             changes = []
@@ -990,7 +1019,7 @@ def take_verify(ctx, name, text):
         if row["verdict"] == "confirmed":
             candidate["severity"] = row["severity"]
         elif candidate["path"] in task["hashes"]:
-            entry = [*place_key(candidate), task["hashes"][candidate["path"]]]
+            entry = [task["unit"], *place_key(candidate), task["hashes"][candidate["path"]]]
             if entry not in state["refuted"]:
                 state["refuted"].append(entry)
     for item in task["items"]:
@@ -1011,34 +1040,33 @@ def is_named(name, text):
     return name in text and re.search(r"(?<![\w./-])%s(?![\w/-]|\.\w)" % re.escape(name), text, re.ASCII) is not None
 
 
-def touched_rows(ctx, new, paths):
-    """The names of the rows that an update of the map is about: those that the notes of reviewers and people name, and
-    those of the files named there or changed since the map was made."""
-    old = ctx.map
-    notes = "\n".join(old.fixes + ctx.state["map_fixes"])
+def named_rows(note, old, new, paths):
+    """The names of the rows of both maps that `note` is about: those it names by area, path or place, and those of the
+    files and folders it names."""
     parents = {path[:i + 1] for path in paths for i, letter in enumerate(path) if letter == "/"}
-    folders = tuple(folder for folder in parents if is_named(folder, notes) or is_named("`%s`" % folder[:-1], notes)
-                    or "/" in folder[:-1] and is_named(folder[:-1], notes))
-    files = {path for path in paths if path.startswith(folders) or is_named(path, notes)}
-    files.update(changed_settings(old, paths, ctx.top, ctx.state["setting_hashes"]))
-    touched = set()
+    folders = tuple(folder for folder in parents if is_named(folder, note) or is_named("`%s`" % folder[:-1], note)
+                    or "/" in folder[:-1] and is_named(folder[:-1], note))
+    named = rows_of([path for path in paths if path.startswith(folders) or is_named(path, note)], old, new)
     for m in (old, new):
-        for table, index in set(owners(m, sorted(files)).values()):
-            touched.update(row_names(table, getattr(m, table)[index]))
         for table in MAP_TABLES:
             for row in getattr(m, table):
                 names = row_names(table, row)
                 if table == "entries":
                     names = names + [re.sub(r":[0-9].*$", "", row["where"]).strip("`")]
-                if any(is_named(name, notes) for name in names):
-                    touched.update(row_names(table, row))
-    return touched
+                if any(is_named(name, note) for name in names):
+                    named.update(row_names(table, row))
+    return named
 
 
-def updated_map(ctx, new, paths):
-    """The current map with the rows of `new` that the update is about. When these do not fit without others, such as
-    the row for a file without one, the others are taken too."""
-    touched = touched_rows(ctx, new, paths)
+def rows_of(files, *maps):
+    """The names of the rows that `files` belong to."""
+    return {name for m in maps for table, index in set(owners(m, files).values())
+            for name in row_names(table, getattr(m, table)[index])}
+
+
+def updated_map(ctx, new, paths, touched):
+    """The current map with the `touched` rows of `new`. When these do not fit without others, such as the row for a
+    file without one, the others are taken too."""
     placed = owners(new, paths)
     while True:
         merged = merge_update(ctx.map, new, touched)
@@ -1064,28 +1092,53 @@ def usable_map(m, paths, lang):
     return dataclasses.replace(m, fixes=[])
 
 
+def rows_left(new, merged, lang):
+    """What the agent wrote and the merge did not take, as text."""
+    out = []
+    if new.purpose != merged.purpose:
+        out.append("%s: %s" % (MAP_STR[lang]["purpose"], one_line(" ".join(new.purpose))))
+    for table in MAP_TABLES:
+        out += ["%s: %s" % (MAP_STR[lang][table], " | ".join(
+            ", ".join(cell) if isinstance(cell, list) else cell for cell in row.values()))
+            for row in getattr(new, table) if row not in getattr(merged, table)]
+    return out
+
+
 def take_map(ctx, name, text):
+    """`map_left` in the state gets what would be lost without a trace: notes that name no row, rows that the update was
+    not about, and what the agent wrote under `To fix`."""
+    state, task = ctx.state, ctx.state["tasks"][name]
     if read_status(text)[0] == "PARTIAL":
         raise ResultError("partial_map")
     old, paths = ctx.map, map_candidates(ctx.top)
-    m = usable_map(parse_map_work(text), paths, ctx.lang)
-    moved = ()
+    new = parse_map_work(text)
+    own_fixes, notes = new.fixes, list(dict.fromkeys((old.fixes if old else []) + state["map_fixes"]))
+    m = new = usable_map(new, paths, ctx.lang)
+    unused, rows = notes, []
     if old:
-        m = usable_map(updated_map(ctx, m, paths), paths, ctx.lang)
-        before, after = assign(old, paths), assign(m, paths)
-        moved = {path for path in paths if before.get(path, after[path]) != after[path]}
-    ctx.map, ctx.stale = m, []
-    ctx.state.update(map_commit=m.commit, map_fixes=[], setting_hashes=setting_hashes(m, paths, ctx.top))
-    units = set(ctx.state["units"])
-    place_files(ctx, paths, moved)
-    texts = {summary_path(ctx, unit): None for unit in units - set(ctx.state["units"])}
+        named = {note: named_rows(note, old, new, paths) for note in notes}
+        touched = rows_of(changed_settings(old, paths, ctx.top, state["setting_hashes"]), old, new)
+        m = usable_map(updated_map(ctx, new, paths, touched.union(*named.values())), paths, ctx.lang)
+        unused, rows = [note for note in notes if not named[note]], rows_left(new, m, ctx.lang)
+    left = [{"what": what, "text": line} for what, lines in (("note", unused), ("row", rows), ("to_fix", own_fixes))
+            for line in lines]
+    state["map_left"] += [entry for entry in left if entry not in state["map_left"]]
+    # What the agent could read. A settings file that was edited since makes the map stale.
+    seen = {path: task["hashes"].get(path, "") for path, (table, _) in assign(m, paths).items() if table == "settings"}
+    task["hashes"] = {}  # one for every file of the repository, of no more use
+    state.update(map_commit=m.commit, map_fixes=[], setting_hashes=seen)
+    ctx.map, ctx.stale = m, stale(m, paths, ctx.top, seen)
+    units = set(state["units"])
+    place_files(ctx, paths)
+    texts = {summary_path(ctx, unit): None for unit in units - set(state["units"])}
     return {os.path.join(ctx.folder, "map.md"): render_map(ctx.name, m, ctx.lang), **texts}
 
 
-def place_files(ctx, paths, moved=()):
+def place_files(ctx, paths):
     """Puts the files `paths` into units by the map, in the state: for a new map, and for a `scan`, since files come and
     go. Does not store the state. A unit that is new or was split again has nothing read: `hash` is "" for all of its
-    files. A unit that got a file, or has one of `moved` (to another area), is due for a first read of those."""
+    files. A unit that got a file, or has one that is in another area than before, is due for a first read of those. The
+    areas are kept in the state, so that a map that was written before a cut off does not hide what moved."""
     state = ctx.state
     sizes = {}
     for path in paths:
@@ -1098,10 +1151,12 @@ def place_files(ctx, paths, moved=()):
     needs = unit_edges(ctx.map, mapping, file_edges(ctx.top, mapping))
     roles, level = unit_roles(ctx.map, mapping), levels(needs)
     again = regrouped(previous, mapping) | (set(mapping.values()) - set(previous.values()))
+    areas = {path: name for path, (_, name) in assign(ctx.map, mapping).items()}
     files, due = {}, set(again)
     for path, unit in mapping.items():
-        keep = previous.get(path) == unit and unit not in again and path not in moved
-        files[path] = {"unit": unit, "hash": state["files"][path]["hash"] if keep else ""}
+        entry = state["files"].get(path, {})
+        keep = previous.get(path) == unit and unit not in again and entry.get("area", areas[path]) == areas[path]
+        files[path] = {"unit": unit, "area": areas[path], "hash": entry["hash"] if keep else ""}
         if not keep:
             due.add(unit)
     units = {}
