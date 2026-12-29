@@ -1,0 +1,254 @@
+"""The checks check-health computes without an agent: lint violations by rule, areas that import each other in a ring,
+and long Python functions. The same code always gives the same items; an item is a ledger item without `id`, `since`
+and `checks`. Standard library only.
+"""
+import ast
+import collections
+import os
+import warnings
+
+from health_base import read_lines
+
+LONG_LINES = 80
+MAX_BRANCHES = 15
+MAX_LINT_RULES = 10
+HOT_COMMITS = 3
+CHURN_DAYS = 30
+LINT_PLACES = 3
+CYCLE_PLACES = 6
+
+# The languages by file extension, and those whose imports the script reads.
+LANGUAGES = {
+    ".py": "Python", ".kt": "Kotlin", ".kts": "Kotlin", ".java": "Java",
+    ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
+    ".ts": "TypeScript", ".tsx": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript",
+    ".vue": "Vue", ".svelte": "Svelte", ".go": "Go", ".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift",
+    ".c": "C", ".h": "C", ".cc": "C++", ".cpp": "C++", ".cxx": "C++", ".hpp": "C++", ".m": "Objective-C",
+    ".cs": "C#", ".scala": "Scala", ".groovy": "Groovy", ".clj": "Clojure", ".dart": "Dart", ".ex": "Elixir",
+    ".exs": "Elixir", ".erl": "Erlang", ".hs": "Haskell", ".lua": "Lua", ".pl": "Perl", ".r": "R", ".jl": "Julia",
+    ".zig": "Zig", ".sh": "Shell", ".bash": "Shell", ".zsh": "Shell", ".ps1": "PowerShell",
+}
+IMPORTS_READ = {"Python", "Kotlin", "Java", "JavaScript", "TypeScript"}
+
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+# match_case is not there before Python 3.10
+BRANCHES = tuple(getattr(ast, name) for name in ("If", "For", "AsyncFor", "While", "ExceptHandler", "match_case",
+                                                 "IfExp") if hasattr(ast, name))
+
+STR = {
+    "en": {
+        "lint_title": "{rule} · {n} places",
+        "lint_problem": "Places where the linter reports a violation of `{rule}`: {n}.",
+        "lint_problem_unnamed": "Places where the linter reports a problem without a rule name: {n}.",
+        "lint_fix": "Fix the places, or turn the rule off in the linter's settings if the project does not want it.",
+        "cycle_title": "{a} and {b} import each other",
+        "cycle_title_many": "{n} areas import each other in a ring",
+        "cycle_note": "{src} imports {dst}",
+        "cycle_problem": "These areas depend on each other, so none of them can be changed or tested without the "
+                         "others: {areas}.",
+        "cycle_fix": "Move what several of them need into an area that imports none of them, or remove the imports of "
+                     "one direction.",
+        "long_title": "`{function}()` is {lines} lines with {branches} branches",
+        "long_note": "lines {start}-{end}",
+        "long_problem": "The function is over the limit of {max_lines} lines or {max_branches} branches, so it is hard "
+                        "to read and to test in full.",
+        "long_churn": " It changed in {n} commits in the last {days} days.",
+        "long_fix": "Split it into smaller functions that do one thing each.",
+        "imports_not_read": "Import rings: the imports of these areas cannot be read: {areas}",
+        "functions_not_measured": "Long functions: only Python is measured, not {languages}",
+    },
+    "ko": {
+        "lint_title": "{rule} · {n}곳",
+        "lint_problem": "린터가 `{rule}` 규칙 위반을 {n}곳에서 알렸습니다.",
+        "lint_problem_unnamed": "린터가 규칙 이름 없는 문제를 {n}곳에서 알렸습니다.",
+        "lint_fix": "해당 위치를 고칩니다. 프로젝트에 필요 없는 규칙이면 린터 설정에서 끕니다.",
+        "cycle_title": "{a} 영역과 {b} 영역이 서로 import함",
+        "cycle_title_many": "영역 {n}개가 고리를 이루어 서로 import함",
+        "cycle_note": "{src} 영역이 {dst} 영역을 import함",
+        "cycle_problem": "다음 영역들이 서로 기대고 있어 하나만 따로 고치거나 테스트할 수 없습니다: {areas}.",
+        "cycle_fix": "여러 영역이 함께 쓰는 것을 이 영역들을 import하지 않는 영역으로 옮기거나, 한쪽 방향의 import를 없앱니다.",
+        "long_title": "`{function}()` 함수가 {lines}줄이고 분기가 {branches}개임",
+        "long_note": "{start}-{end}줄",
+        "long_problem": "함수가 기준({max_lines}줄, 분기 {max_branches}개)을 넘어 읽기 어렵고 빠짐없이 테스트하기 어렵습니다.",
+        "long_churn": " 최근 {days}일 커밋 {n}개에서 바뀌었습니다.",
+        "long_fix": "한 가지 일만 하는 작은 함수로 나눕니다.",
+        "imports_not_read": "순환 import: 다음 영역은 import를 읽지 못합니다: {areas}",
+        "functions_not_measured": "긴 함수: Python만 잽니다. 재지 않은 언어: {languages}",
+    },
+}
+
+
+def make_item(source, path, function, title, problem, fix, evidence, total, rerun=""):
+    return {"severity": "P2", "title": title, "path": path, "function": function, "kind": "maintenance",
+            "source": source, "problem": problem, "fix": fix, "evidence": evidence, "evidence_total": total,
+            "rerun": rerun}
+
+
+def in_order(items):
+    return sorted(items, key=lambda item: (item["source"], item["path"], item["function"]))
+
+
+def place(path, line, code, note):
+    return {"path": path, "line": line, "code": code.strip(), "note": " ".join(note.split())}
+
+
+def line_text(lines, number):
+    """The text of a line counted from 1, "" when there is no such line."""
+    return lines[number - 1].decode("utf-8", errors="replace") if 0 < number <= len(lines) else ""
+
+
+# Lint
+
+def lint_items(top, lint, lang="en"):
+    """One item for each of the rules with the most violations, and how many rules are left over."""
+    s = STR[lang]
+    rules = collections.defaultdict(list)
+    for hit in lint["hits"]:
+        # some linters print line 0 for a whole file; the ledger counts from 1
+        rules[hit["rule"]].append((hit["path"], max(1, hit["line"] or 1), hit["message"]))
+    ranked = sorted(rules, key=lambda rule: (-len(rules[rule]), rule))
+    rerun = lint["commands"][0] if lint["commands"] else ""
+    items = []
+    for rule in ranked[:MAX_LINT_RULES]:
+        n = len(rules[rule])
+        evidence = [place(path, line, line_text(read_lines(top, path), line), message)
+                    for path, line, message in sorted(rules[rule])[:LINT_PLACES]]
+        problem = s["lint_problem_unnamed" if rule == "-" else "lint_problem"].format(rule=rule, n=n)
+        items.append(make_item("lint", "-", rule, s["lint_title"].format(rule=rule, n=n), problem, s["lint_fix"],
+                               evidence, n, rerun))
+    return in_order(items), len(ranked[MAX_LINT_RULES:])
+
+
+# Import rings
+
+def reachable(needs, start):
+    """What `start` leads to; `start` itself only when a ring leads back to it."""
+    found, left = set(), [start]
+    while left:
+        for name in needs.get(left.pop(), ()):
+            if name not in found:
+                found.add(name)
+                left.append(name)
+    return found
+
+
+def cycle_items(m, assignment, edges, lang="en"):
+    """One item for each group of areas that import each other, with one import for each direction."""
+    s = STR[lang]
+    first, needs = {}, collections.defaultdict(set)  # first: (area, area) -> the import to show
+    for e in sorted(edges, key=lambda e: (e["src"], e["line"], e["dst"], e["code"])):
+        (kind, src), (other, dst) = (assignment.get(e[end], ("", "")) for end in ("src", "dst"))
+        if kind == other == "area" and src != dst:
+            first.setdefault((src, dst), e)
+            needs[src].add(dst)
+    reach = {row["name"]: reachable(needs, row["name"]) for row in m.areas}
+    rings = {tuple(sorted(other for other in reach[name] if name in reach[other]))
+             for name in reach if name in reach[name]}
+    items = []
+    for ring in rings:
+        ways = sorted(way for way in first if way[0] in ring and way[1] in ring)
+        evidence = [place(first[way]["src"], first[way]["line"], first[way]["code"],
+                          s["cycle_note"].format(src=way[0], dst=way[1])) for way in ways[:CYCLE_PLACES]]
+        title = (s["cycle_title"].format(a=ring[0], b=ring[1]) if len(ring) == 2 else
+                 s["cycle_title_many"].format(n=len(ring)))
+        items.append(make_item("cycle", "-", " <-> ".join(ring), title,
+                               s["cycle_problem"].format(areas=", ".join(ring)), s["cycle_fix"], evidence, len(ways)))
+    return in_order(items)
+
+
+# Long functions
+
+def branches(node):
+    """The branches below `node`, those of the functions inside it too. `a and b and c` are two."""
+    count = 0
+    for child in ast.walk(node):
+        if isinstance(child, BRANCHES):
+            count += 1
+        elif isinstance(child, ast.BoolOp):
+            count += len(child.values) - 1
+        elif isinstance(child, ast.comprehension):
+            count += len(child.ifs)
+    return count
+
+
+def parse(lines):
+    """The syntax tree, or None when Python cannot read the file."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        try:
+            return ast.parse(b"".join(lines))
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return None
+
+
+def functions(tree):
+    """(qualified name, node) of every function and method, the ones inside other functions too."""
+    left = [("", tree)]
+    while left:
+        scope, node = left.pop()
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, FUNCTIONS + (ast.ClassDef,)):
+                name = scope + child.name
+                if isinstance(child, FUNCTIONS):
+                    yield name, child
+                left.append((name + ".", child))
+            elif not isinstance(child, ast.expr):
+                left.append((scope, child))
+
+
+def long_functions(tree):
+    """name -> (lines, branches, node) of the functions over a limit. Of several with one name, such as a property and
+    its setter, the longest: the ledger tells items apart by file and name."""
+    found = {}
+    for name, node in functions(tree):
+        size = node.end_lineno - node.lineno + 1, branches(node)
+        if size[0] <= LONG_LINES and size[1] <= MAX_BRANCHES:
+            continue
+        if name not in found or (size, -node.lineno) > (found[name][:2], -found[name][2].lineno):
+            found[name] = size + (node,)
+    return found
+
+
+def long_function_items(top, paths, churn, lang="en"):
+    """One item for each Python function over a limit. `churn` is path -> commits in the last CHURN_DAYS days."""
+    s = STR[lang]
+    items = []
+    for path in paths:
+        if not path.endswith(".py"):
+            continue
+        lines = read_lines(top, path)
+        tree = parse(lines)
+        if tree is None:
+            continue
+        problem = s["long_problem"].format(max_lines=LONG_LINES, max_branches=MAX_BRANCHES)
+        if churn.get(path, 0) >= HOT_COMMITS:
+            problem += s["long_churn"].format(n=churn[path], days=CHURN_DAYS)
+        for name, (length, count, node) in long_functions(tree).items():
+            note = s["long_note"].format(start=node.lineno, end=node.end_lineno)
+            title = s["long_title"].format(function=name, lines=length, branches=count)
+            items.append(make_item("complexity", path, name, title, problem, s["long_fix"],
+                                   [place(path, node.lineno, line_text(lines, node.lineno), note)], 1))
+    return in_order(items)
+
+
+# What these checks leave out
+
+def not_checked(m, assignment, paths, lang="en"):
+    """The lines for the report: the areas in none of whose files imports can be read, and the languages whose
+    functions are not measured."""
+    s = STR[lang]
+    used = collections.defaultdict(set)  # area -> its languages
+    for path in paths:
+        kind, area = assignment.get(path, ("", ""))
+        language = LANGUAGES.get(os.path.splitext(path)[1].lower())
+        if kind == "area" and language:
+            used[area].add(language)
+    unread = ["%s (%s)" % (row["name"], ", ".join(sorted(used[row["name"]]))) for row in m.areas
+              if used[row["name"]] and not used[row["name"]] & IMPORTS_READ]
+    unmeasured = sorted(set().union(*used.values()) - {"Python"})
+    out = []
+    if unread:
+        out.append(s["imports_not_read"].format(areas=", ".join(unread)))
+    if unmeasured:
+        out.append(s["functions_not_measured"].format(languages=", ".join(unmeasured)))
+    return out

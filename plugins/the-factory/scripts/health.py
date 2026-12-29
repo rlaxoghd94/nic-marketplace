@@ -857,16 +857,6 @@ def run_lint(top, command, files):
     return result
 
 
-def complexity(top):
-    """ruff's C901 findings, or None when ruff could not tell."""
-    if not shutil.which("ruff"):
-        return None
-    code, out, _ = run_command(ruff_check("--select", "C901"), top, merge=False)
-    if code not in (0, 1):
-        return None
-    return [h for h in text_hits(top, out) if h["rule"] == "C901"]
-
-
 def rule_counts(hits):
     """Findings per rule, the most frequent first, each with up to three places."""
     places = collections.defaultdict(list)
@@ -1181,7 +1171,7 @@ def scan(top, lang):
     base, recorded = base_commit(top, section.commit)
     files = listed_files(top)
     lint = run_lint(top, repo["lint"], files)
-    complex_hits = complexity(top) if any(path.endswith(".py") for path in files) else None
+    complex_hits = None
     code = set(reviewable(top, files))
     changed = set(changed_files(top, base)).intersection(files)
     counts = commit_counts(top)

@@ -851,17 +851,6 @@ class Lint(FakeTools):
         time.sleep(3)
         self.assertFalse(os.path.exists(os.path.join(self.repo, "late")))
 
-    def test_complexity(self):
-        self.assertIsNone(health.complexity(self.repo))
-        self.ruff("a.py:1:5: C901 `f` is too complex (11 > 10)\na.py:2:1: SyntaxError: x\nFound 2 errors.\n", code=1)
-        self.assertEqual([(h["path"], h["line"], h["rule"]) for h in health.complexity(self.repo)],
-                         [("a.py", 1, "C901")])
-        args = self.calls("ruff")[0]
-        for wanted in ("--no-cache", "--no-fix", "C901"):
-            self.assertIn(wanted, args)
-        self.ruff("ruff failed\n", code=2)
-        self.assertIsNone(health.complexity(self.repo))
-
     def test_rule_counts(self):
         hits = [dict(path="a.py", line=n, rule="F401", message="") for n in range(1, 6)]
         hits.insert(0, dict(path="b.py", line=9, rule="B006", message=""))
