@@ -1,15 +1,35 @@
 """Splits the files of a project map into review units: what one agent reads at a time. The split is kept between
-checks, so that only what changed is reviewed again.
+checks, so that only what changed is reviewed again. It also reads the imports, which give the order of the review.
 Standard library only.
 """
+import ast
 import os
+import posixpath
 import re
+import warnings
 from collections import Counter
 
+from health_base import read_lines
 from health_map import ROLES, assign
 
 UNIT_BYTES = 150 * 1024
 SETTINGS_UNIT = "settings"
+JVM_SUFFIXES = (".kt", ".kts", ".java")
+JS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")  # the order they are tried in
+
+# Strings are matched too, so that a // inside one does not start a comment.
+COMMENT = re.compile(r'''"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`'''
+                     r"|(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)")
+JVM_PACKAGE = re.compile(r"^[ \t]*package[ \t]+([\w.`]+)", re.M)
+JVM_IMPORT = re.compile(r"^[ \t]*import[ \t]+(?:static[ \t]+)?([\w.`]+\*?)", re.M)
+# At the start of a line, so what is declared inside a class is left out: annotations, modifiers, the keyword, type
+# parameters, the type that an extension is for, the name.
+JVM_DECLARATION = re.compile(r"^(?:@[\w.:]+(?:\([^)\n]*\))?[ \t]+)*(?:[a-z-]+[ \t]+)*"
+                             r"(?:class|@?interface|object|enum|record|fun|va[lr]|typealias)[ \t]+"
+                             r"(?:<[^(=\n]*>[ \t]*)?(?:[\w`]+(?:<[^(=:\n]*>)?\??\.)*(`[^`\n]+`|\w+)", re.M)
+JS_IMPORT = re.compile(r'''(?:^|;)[ \t]*(?:import|export)\b(?:[\w$\s{},*]*?\bfrom)?'''
+                       r'''\s*(['"])(?P<a>\.\.?(?:/[^'"\n]*)?)\1'''
+                       r'''|(?<![\w.$])(?:require|import)\s*\(\s*(['"])(?P<b>\.\.?(?:/[^'"\n]*)?)\3''', re.M)
 
 
 def total(files, sizes):
@@ -207,3 +227,202 @@ def regrouped(previous, mapping):
     all still be in the unit that was split."""
     old, now = set(previous.values()) - {SETTINGS_UNIT}, set(mapping.values())
     return {split_from(name) for name in now - old} & old & now
+
+
+def suffix(path):
+    return os.path.splitext(path)[1].lower()
+
+
+def readable(path):
+    """Whether the imports of such a file can be read."""
+    return suffix(path) in (".py",) + JVM_SUFFIXES + JS_SUFFIXES
+
+
+def read_text(top, path):
+    """The text of a file with its lines ending in \\n; "" when it cannot be read or is not UTF-8."""
+    try:
+        text = b"".join(read_lines(top, path)).decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return ""
+    return text.replace("\r\n", "\n").replace("\r", " ")
+
+
+def without_comments(text):
+    """`text` with spaces for the comments; every line keeps its number."""
+    return COMMENT.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["comment"] else found[0], text)
+
+
+def line_at(text, position):
+    return text.count("\n", 0, position) + 1
+
+
+def python_imports(texts, known):
+    """(src, dst, line) for the Python files in `texts`, path -> text; `known` holds every path."""
+    tops = sorted({path.split("/")[0] for path in known if "/" in path})
+    tops = [folder for folder in tops if folder + "/__init__.py" not in known]
+
+    def module(roots, parts):
+        for root in roots:
+            base = "/".join(root + parts)
+            for path in (base + "/__init__.py", base + ".py"):
+                if path in known:
+                    return path
+        return None
+
+    for src, text in texts.items():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # an invalid escape in the code under review
+                tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+        folder = src.split("/")[:-1]
+        # Two folders can hold a module of the same name: the one of the file itself comes first.
+        roots = [[name] for name in tops if name in folder[:1]] + [[]] + [[name] for name in tops
+                                                                         if name not in folder[:1]]
+        for node in ast.walk(tree):
+            found = []
+            if isinstance(node, ast.Import):
+                found = [module(roots, alias.name.split(".")) for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                up = node.level - 1
+                if up > len(folder):
+                    continue
+                parts = node.module.split(".") if node.module else []
+                where = [folder[:len(folder) - up]] if node.level else roots
+                found = [module(where, parts + [alias.name]) or module(where, parts) for alias in node.names]
+            for dst in found:
+                yield src, dst, node.lineno
+
+
+def jvm_imports(texts):
+    """(src, dst, line) for the Kotlin and Java files in `texts`, path -> text."""
+    texts = {path: without_comments(text) for path, text in texts.items()}
+    declared = {}  # package -> name -> files; an extension function can have its name in several files
+    for path, text in texts.items():
+        package = JVM_PACKAGE.search(text)
+        names = declared.setdefault(package[1].replace("`", "") if package else "", {})
+        for found in JVM_DECLARATION.finditer(text):
+            names.setdefault(found[1].strip("`"), set()).add(path)
+
+    def files(name):
+        if name.endswith(".*") and name[:-2] in declared:
+            return set().union(*declared[name[:-2]].values())
+        parts = name.split(".")
+        for i in range(len(parts) - 1, 0, -1):  # a.b.C.inner is in the file of a.b.C
+            package = declared.get(".".join(parts[:i]), {})
+            if parts[i] in package:
+                return package[parts[i]]
+        return set()
+
+    for src, text in texts.items():
+        for found in JVM_IMPORT.finditer(text):
+            for dst in files(found[1].replace("`", "")):
+                yield src, dst, line_at(text, found.start(1))
+
+
+def js_imports(texts, known):
+    """(src, dst, line) for the JavaScript and TypeScript files in `texts`, path -> text; `known` holds every path."""
+    endings = JS_SUFFIXES + (".d.ts",)
+    for src, text in texts.items():
+        text = without_comments(text)
+        for found in JS_IMPORT.finditer(text):
+            group = "a" if found["a"] else "b"
+            base = posixpath.normpath(posixpath.join(posixpath.dirname(src), found[group]))
+            tries = [base] + [base + end for end in endings] + [posixpath.join(base, "index" + end) for end in endings]
+            stem, end = posixpath.splitext(base)
+            if end in (".js", ".jsx", ".mjs", ".cjs"):  # TypeScript names the file that it compiles to
+                tries += [stem + end.replace("js", "ts"), stem + ".tsx"]
+            yield src, next((path for path in tries if path in known), None), line_at(text, found.start(group))
+
+
+def file_edges(top, paths):
+    """The imports between the files `paths` of the repository `top`: dicts of src, dst, line and code, the text of
+    that line. An import of anything else is left out, as are those of a file that cannot be read."""
+    known = set(paths)
+    texts = {path: read_text(top, path) for path in sorted(known) if readable(path)}
+    python, jvm, js = ({path: text for path, text in texts.items() if suffix(path) in ends}
+                       for ends in ((".py",), JVM_SUFFIXES, JS_SUFFIXES))
+    found = {(src, line, dst) for edges in (python_imports(python, known), jvm_imports(jvm), js_imports(js, known))
+             for src, dst, line in edges if dst and dst != src}
+    lines = {src: texts[src].split("\n") for src, _, _ in found}
+    return [{"src": src, "dst": dst, "line": line, "code": lines[src][line - 1].strip()}
+            for src, line, dst in sorted(found)]
+
+
+def unit_edges(m, mapping, edges):
+    """unit -> the units it depends on. The imports in `edges` give them, and the map for an area without a file whose
+    imports can be read. Every unit depends on the settings, which depend on nothing: they are reviewed first."""
+    needs = {unit: set() for unit in sorted(set(mapping.values()))}
+    for edge in edges:
+        if edge["src"] in mapping and edge["dst"] in mapping:
+            needs[mapping[edge["src"]]].add(mapping[edge["dst"]])
+    files = {}
+    for path, (table, name) in assign(m, sorted(mapping)).items():
+        if table == "area":
+            files.setdefault(name, []).append(path)
+    units = {name: {mapping[path] for path in paths} for name, paths in files.items()}
+    for row in m.areas:
+        if row["name"] in files and not any(readable(path) for path in files[row["name"]]):
+            for unit in units[row["name"]]:
+                needs[unit].update(*(units.get(name, ()) for name in row["needs"]))
+    for unit in needs:
+        needs[unit] = (needs[unit] | {SETTINGS_UNIT} & needs.keys()) - {unit}
+    if SETTINGS_UNIT in needs:
+        needs[SETTINGS_UNIT] = set()
+    return needs
+
+
+def without_settings(needs):
+    """`needs` without the dependencies on the settings, which every unit has, and those of the settings."""
+    return {unit: set() if unit == SETTINGS_UNIT else (others & needs.keys()) - {unit, SETTINGS_UNIT}
+            for unit, others in needs.items()}
+
+
+def components(needs):
+    """The units in sets that depend on each other in a ring, most of them of one unit; a set comes after those it
+    depends on. Tarjan's algorithm, with a list in place of recursion."""
+    number, low, stack, on_stack, out = {}, {}, [], set(), []
+    for start in sorted(needs):
+        if start in number:
+            continue
+        work = [(start, None)]
+        while work:
+            unit, others = work.pop()
+            if others is None:
+                number[unit] = low[unit] = len(number)
+                stack.append(unit)
+                on_stack.add(unit)
+                others = iter(sorted(needs[unit]))
+            for other in others:
+                if other not in number:
+                    work += [(unit, others), (other, None)]
+                    break
+                if other in on_stack:
+                    low[unit] = min(low[unit], low[other])
+            else:
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[unit])
+                if low[unit] == number[unit]:
+                    ring = set(stack[stack.index(unit):])
+                    del stack[-len(ring):]
+                    on_stack -= ring
+                    out.append(ring)
+    return out
+
+
+def levels(needs):
+    """unit -> its place in the order of review: 0 when it depends on nothing but the settings, else one more than the
+    highest it depends on. Units in a ring share a level."""
+    needs = without_settings(needs)
+    out = {}
+    for ring in components(needs):
+        below = set().union(*(needs[unit] for unit in ring)) - ring
+        out.update(dict.fromkeys(ring, max((out[unit] + 1 for unit in below), default=0)))
+    return out
+
+
+def rings(needs):
+    """The sets of two or more units that depend on each other in a ring, by their smallest member."""
+    return sorted((ring for ring in components(without_settings(needs)) if len(ring) > 1), key=min)

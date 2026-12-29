@@ -2,6 +2,8 @@
 
     python3 -m unittest discover -s scripts -p 'test_health_units.py' -v
 """
+import os
+import tempfile
 import unittest
 
 import health_units
@@ -247,6 +249,170 @@ class RoleTests(unittest.TestCase):
         rows = folders(("one", "support"), ("two", "entry"))
         self.assertEqual(health_units.unit_roles(rows, {"one/a": "u", "one/b": "u", "two/a": "u"}), {"u": "support"})
         self.assertEqual(health_units.unit_roles(rows, {"one/a": "u", "two/a": "u"}), {"u": "entry"})
+
+
+class EdgeTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = folder.name
+        self.paths = []
+
+    def write(self, files):
+        for path, text in files.items():
+            full = os.path.join(self.repo, path)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb") as f:
+                f.write(text if isinstance(text, bytes) else text.encode())
+            self.paths.append(path)
+
+    def files(self):
+        return self.paths
+
+    def edges(self, files):
+        """(src, dst, line) of the imports between `files`, the only ones of the repository."""
+        self.paths = []
+        self.write(files)
+        return [(e["src"], e["dst"], e["line"]) for e in health_units.file_edges(self.repo, self.files())]
+
+    def test_python_relative_and_absolute(self):
+        self.write({"app/__init__.py": "", "app/a.py": "from . import b\nimport lib.x\n", "app/b.py": "",
+                    "lib/x.py": ""})
+        got = {(e["src"], e["dst"], e["line"]) for e in health_units.file_edges(self.repo, self.files())}
+        self.assertEqual(got, {("app/a.py", "app/b.py", 1), ("app/a.py", "lib/x.py", 2)})
+
+    def test_python_names_of_a_module_and_a_package(self):
+        got = self.edges({"app/__init__.py": "", "app/sub/__init__.py": "", "app/sub/c.py": "",
+                          "app/a.py": "from app.sub import name, c\nfrom .sub.c import other\nfrom app import *\n",
+                          "app/sub/d.py": "from .. import a\nfrom ..... import a\n"})
+        self.assertEqual(got, [("app/a.py", "app/sub/__init__.py", 1), ("app/a.py", "app/sub/c.py", 1),
+                               ("app/a.py", "app/sub/c.py", 2), ("app/a.py", "app/__init__.py", 3),
+                               ("app/sub/d.py", "app/a.py", 1)])
+
+    def test_python_top_folder_without_init_is_a_root(self):
+        self.assertEqual(self.edges({"src/app/a.py": "import app.b\n", "src/app/b.py": ""}),
+                         [("src/app/a.py", "src/app/b.py", 1)])
+        self.assertEqual(self.edges({"pkg/__init__.py": "", "pkg/b.py": "", "main.py": "import b\n"}), [])
+
+    def test_python_own_folder_comes_before_the_others(self):
+        got = self.edges({"one/util.py": "", "two/util.py": "", "two/a.py": "import util\n"})
+        self.assertEqual(got, [("two/a.py", "two/util.py", 1)])
+
+    def test_files_that_cannot_be_read_have_no_imports(self):
+        self.write({"b.py": "", "broken.py": "import b\ndef (\n", "nul.py": "import b\n\0",
+                    "latin.py": b"import b  # \xe9\n", "x.js": b'import "./y"; // \xe9\n', "y.js": ""})
+        self.assertEqual(health_units.file_edges(self.repo, self.files() + ["gone.py", "gone.kt"]), [])
+
+    def test_kotlin_import_by_package(self):
+        self.write({"src/main/kotlin/a/Svc.kt": "package shop.a\nimport shop.b.Repo\nclass Svc\n",
+                    "src/main/kotlin/b/Repo.kt": "package shop.b\nclass Repo\n"})
+        got = [(e["src"], e["dst"]) for e in health_units.file_edges(self.repo, self.files())]
+        self.assertEqual(got, [("src/main/kotlin/a/Svc.kt", "src/main/kotlin/b/Repo.kt")])
+
+    def test_kotlin_declarations(self):
+        for name, declaration in (
+                ("Kind", "internal enum class Kind { A }"), ("Port", "fun interface Port {"),
+                ("One", "@Serializable data object One"), ("Id", '@JvmInline @Named("a") value class Id(val v: Int)'),
+                ("slug", "fun String?.slug() = 1"), ("first", "inline fun <reified T> Map<String, List<T>>.first(): T"),
+                ("LIMIT", "const val LIMIT = 1"), ("lazyOne", "val lazyOne by a.b"),
+                ("size2", "val List<Int>.size2: Int"),
+                ("Names", "typealias Names = List<String>"), ("Kind.A", "enum class Kind { A }"),
+                ("Kind as K", "enum class Kind { A }")):
+            with self.subTest(declaration=declaration):
+                got = self.edges({"a.kt": "package a\nimport b.%s\n" % name,
+                                  "b.kt": "package b\n%s\n" % declaration})
+                self.assertEqual(got, [("a.kt", "b.kt", 2)])
+
+    def test_what_is_not_a_declaration_of_the_package(self):
+        got = self.edges({"a.kt": "package a\nimport b.inner\nimport b.Old\nimport b.c.D\n// import b.Real\n",
+                          "b.kt": "package b\nclass Real {\n    fun inner() = 1\n}\n/*\nclass Old\n*/\n",
+                          "build.gradle.kts": "val b = 1\n"})
+        self.assertEqual(got, [])
+
+    def test_java_imports(self):
+        got = self.edges({
+            "A.java": "package a;\nimport b.*;\nimport static b.B.make;\nimport b.E;\nimport java.util.List;\n",
+            "B.java": "package b;\npublic final class B<T> {\n}\n", "E.java": "package b;\npublic enum E { X }\n",
+            "Sub.java": "package b.sub;\nclass Sub {}\n"})
+        self.assertEqual(got, [("A.java", "B.java", 2), ("A.java", "E.java", 2), ("A.java", "B.java", 3),
+                               ("A.java", "E.java", 4)])
+
+    def test_javascript_relative_paths(self):
+        got = self.edges({
+            "web/a.js": 'const x = require("./x")\nimport d from "./dir"\nimport React from "react"\n'
+                        "export * from '../lib/y.js'\nimport './x'\nconst l = import(/* lazy */ './x')\n"
+                        'import {\n  p,\n} from "./dir/"\nimport z from "../../out"\n',
+            "web/x.jsx": "", "web/dir/index.ts": "", "lib/y.ts": ""})
+        self.assertEqual(got, [("web/a.js", "web/x.jsx", 1), ("web/a.js", "web/dir/index.ts", 2),
+                               ("web/a.js", "lib/y.ts", 4), ("web/a.js", "web/x.jsx", 5), ("web/a.js", "web/x.jsx", 6),
+                               ("web/a.js", "web/dir/index.ts", 9)])
+
+    def test_javascript_comments_are_not_imports(self):
+        got = self.edges({"a.ts": '// import "./b"\n/*\nimport "./b"\n*/\nconst u = "http://x"; import "./b"\n',
+                          "b.ts": ""})
+        self.assertEqual(got, [("a.ts", "b.ts", 5)])
+
+    def test_code_is_the_text_of_the_line(self):
+        self.write({"a.py": "def f():\r\n    import b  # late\r\n", "b.py": "",
+                    "a.js": '  import b from "./b" // why\n', "b.js": ""})
+        self.assertEqual(health_units.file_edges(self.repo, self.files()), [
+            {"src": "a.js", "dst": "b.js", "line": 1, "code": 'import b from "./b" // why'},
+            {"src": "a.py", "dst": "b.py", "line": 2, "code": "import b  # late"}])
+
+    def test_readable(self):
+        for path in ("a.py", "a.kt", "a.kts", "A.java", "a.js", "a.jsx", "a.mjs", "a.cjs", "a.ts", "a.tsx", "a.mts"):
+            self.assertTrue(health_units.readable(path), path)
+        for path in ("a.go", "a.json", "py", "Makefile"):
+            self.assertFalse(health_units.readable(path), path)
+
+
+def edge(src, dst):
+    return {"src": src, "dst": dst, "line": 1, "code": ""}
+
+
+class UnitEdgeTests(unittest.TestCase):
+    def test_edges_between_units(self):
+        mapping = {"one/a.py": "one", "one/b.py": "one", "two/a.py": "two", "x.toml": "settings"}
+        rows = folders(("one", "core"), ("two", "core"))
+        rows.settings.append({"paths": ["*.toml"], "what": "build"})
+        got = health_units.unit_edges(rows, mapping, [
+            edge("one/a.py", "one/b.py"), edge("one/a.py", "two/a.py"), edge("tests/a.py", "one/a.py"),
+            edge("two/a.py", "tests/a.py"), edge("x.toml", "one/a.py")])
+        self.assertEqual(got, {"one": {"two", "settings"}, "two": {"settings"}, "settings": set()})
+
+    def test_needs_of_the_map_count_where_no_import_can_be_read(self):
+        rows = folders(("go", "core"), ("lib", "core"), ("mixed", "entry"))
+        for row in rows.areas:
+            row["needs"] = ["go", "lib", "gone"]
+        mapping = {"go/a.go": "go", "go/b.go": "go-2", "lib/a.go": "lib", "lib/b.go": "lib-2", "mixed/a.go": "mixed",
+                   "mixed/a.py": "mixed"}
+        self.assertEqual(health_units.unit_edges(rows, mapping, []), {
+            "go": {"go-2", "lib", "lib-2"}, "go-2": {"go", "lib", "lib-2"},
+            "lib": {"go", "go-2", "lib-2"}, "lib-2": {"go", "go-2", "lib"}, "mixed": set()})
+
+
+class OrderTests(unittest.TestCase):
+    def test_ring_shares_a_level(self):
+        needs = {"a": {"b"}, "b": {"a"}, "c": {"a"}, "settings": set()}
+        self.assertEqual(health_units.levels(needs), {"settings": 0, "a": 0, "b": 0, "c": 1})
+        self.assertEqual(health_units.rings(needs), [{"a", "b"}])
+
+    def test_settings_raise_no_level(self):
+        needs = {"a": {"settings"}, "b": {"a", "settings"}, "settings": set()}
+        self.assertEqual(health_units.levels(needs), {"settings": 0, "a": 0, "b": 1})
+        self.assertEqual(health_units.rings(needs), [])
+
+    def test_level_is_the_longest_way_down(self):
+        needs = {"top": {"low", "x"}, "x": {"y"}, "y": {"x", "z"}, "z": {"y", "low"}, "low": set()}
+        self.assertEqual(health_units.levels(needs), {"low": 0, "x": 1, "y": 1, "z": 1, "top": 2})
+
+    def test_rings_are_in_order_of_their_smallest_member(self):
+        needs = {"d": {"c"}, "c": {"d", "z"}, "z": {"a"}, "a": {"z"}, "alone": {"a"}}
+        self.assertEqual(health_units.rings(needs), [{"a", "z"}, {"c", "d"}])
+
+    def test_long_chain(self):
+        needs = {str(i): {str(i + 1)} for i in range(5000)} | {"5000": set()}
+        self.assertEqual(health_units.levels(needs)["0"], 5000)
 
 
 if __name__ == "__main__":
