@@ -1933,5 +1933,37 @@ class AgentFile(unittest.TestCase):
         self.assertEqual(got.fixes, [])
 
 
+class SkillFile(unittest.TestCase):
+    """skills/check-health/SKILL.md runs the commands as they are."""
+
+    def setUp(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(SCRIPT)), "skills", "check-health", "SKILL.md")
+        with open(path, encoding="utf-8") as f:
+            self.text = f.read()
+
+    def test_names_every_command_and_marker(self):
+        for word in ("health.py scan", "health.py next", "health.py take", "--give-up", "health.py save",
+                     "health.py ignore", "--move-leftover", "LEFTOVER", "MOVED", "autopilot", "--dir",
+                     '/.the-factory"', "disable-model-invocation: true"):
+            self.assertIn(word, self.text)
+        self.assertNotIn("--scan", self.text)
+        for line in self.text.splitlines():
+            if "--brief" in line:  # an option of the wait only; health.py has none of that name any more
+                self.assertIn("--work", line)
+                self.assertNotIn("health.py", line)
+
+    def test_health_commands_take_the_options_shown(self):
+        shown = re.findall(r"(?m)^\s*health\.py (\w+) (.*)$", self.text)
+        self.assertEqual({name for name, _ in shown}, {"scan", "next", "take", "save", "ignore"})
+        for name, rest in shown:
+            usage = subprocess.run([sys.executable, SCRIPT, name, "--help"], capture_output=True, text=True, check=True)
+            for option in re.findall(r"--[a-z-]+", rest):
+                self.assertIn(option, usage.stdout, name)
+
+    def test_names_the_fields_of_next(self):
+        for field in ("tasks", "done", "prompt", "brief", "work", "first", "units", "reads", "cost_low", "cost_high"):
+            self.assertIn("`%s`" % field, self.text)
+
+
 if __name__ == "__main__":
     unittest.main()
