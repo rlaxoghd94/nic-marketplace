@@ -14,6 +14,8 @@ import unittest
 from unittest import mock
 
 import health
+import health_map
+import health_run
 import test_usage
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "health.py")
@@ -1755,17 +1757,6 @@ class Save(Choosing):
         self.saved(good)
 
     @unittest.skip("rewritten in task 10")
-    def test_the_example_of_the_agent_file_is_a_good_result(self):
-        with open(AGENT, encoding="utf-8") as f:
-            blocks = re.findall(r"(?ms)^```\n(STATUS:.*?)^```$", f.read())
-        self.assertEqual(len(blocks), 1)
-        for title, columns in health.RESULT_COLUMNS.items():
-            self.assertIn("## %s\n| %s |\n" % (title, " | ".join(columns)), blocks[0])
-        got = health.parse_result(blocks[0])
-        self.assertTrue(all(got.values()), got)
-        self.assertIn("|", got["findings"][0]["scenario"])
-
-    @unittest.skip("rewritten in task 10")
     def test_sections_that_say_none(self):
         self.scanned()
         _, got = self.saved("STATUS: DONE\n## Open items\nnone\n## Findings\n- none\n## Suggestions\n없음\n"
@@ -1906,6 +1897,73 @@ class Save(Choosing):
         out, _ = self.saved(self.result(findings=[self.finding(scenario="dies", fix="check")]))
         self.assertNotRegex(out, "[가-힣]")
         self.assertIn(health.STR["en"]["P1"], out)
+
+
+class AgentFile(unittest.TestCase):
+    """agents/health-reviewer.md states the formats that the script reads."""
+
+    def setUp(self):
+        with open(AGENT, encoding="utf-8") as f:
+            self.text = f.read()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = folder.name
+        # What the examples name.
+        self.files = {"src/store.py": 60, "src/api.py": 20, "src/big.py": 5, "tools/gen.py": 5, "tests/test_api.py": 5,
+                      "docs/api.md": 5, "pyproject.toml": 5, "Makefile": 9}
+        for path, count in self.files.items():
+            os.makedirs(os.path.dirname(os.path.join(self.repo, path)), exist_ok=True)
+            with open(os.path.join(self.repo, path), "w", encoding="utf-8") as f:
+                f.write("x = 1\n" * count)
+
+    def example(self, title):
+        """The one work file shown under a `### ` heading."""
+        (section,) = re.findall(r"(?ms)^### %s\n(.*?)(?=^### Work file|^## Contract|\Z)" % re.escape(title), self.text)
+        (block,) = re.findall(r"(?ms)^```\n(STATUS:.*?)^```$", section)
+        return block
+
+    def test_states_the_words_the_script_reads(self):
+        for heading in ("## Summary", "### Provides", "### Expects", "### Uses", "## Open items", "## Findings",
+                        "## Suggestions", "## Map", "## Not read", "## Verdicts"):
+            self.assertRegex(self.text, "(?m)^%s$" % heading)
+        for word in (*health.KINDS, *health.SEVERITIES, *health_run.ANSWERS, *health_run.VERDICTS, *health_map.ROLES,
+                     "at most %d areas" % health_map.MAX_AREAS, "`Task: map`", "`Task: unit (first read)`",
+                     "`Task: unit (later read)`", "`Task: verify`", "`Task: link`"):
+            self.assertIn(word, self.text)
+
+    def test_frontmatter(self):
+        for line in ("tools: Read, Grep, Glob, Bash, Write, LSP", "model: sonnet", "effort: medium", "maxTurns: 40"):
+            self.assertIn("\n%s\n" % line, self.text.split("\n---\n")[0] + "\n")
+
+    def test_every_example_is_shown_once(self):
+        self.assertEqual(len(re.findall(r"(?m)^```\nSTATUS:", self.text)), 5)
+
+    def test_first_read_example(self):
+        got = health_run.parse_unit(self.example("Work file: first read"), self.repo)
+        self.assertTrue(all(got["summary"].values()))
+        self.assertEqual(got["answers"].keys(), {"H3"})
+        self.assertEqual([(e["path"], e["line"], bool(e["note"])) for e in got["findings"][0]["evidence"]],
+                         [("src/store.py", 52, True), ("src/api.py", 17, False)])
+        self.assertEqual((got["status"], got["not_read"]), ("PARTIAL", ["src/big.py"]))
+
+    def test_later_read_example(self):
+        got = health_run.parse_unit(self.example("Work file: later read"), self.repo, first=False)
+        self.assertEqual(len(got["findings"]), 1)
+
+    def test_verify_example(self):
+        got = health_run.parse_verify(self.example("Work file: verify"))
+        self.assertEqual({name: (v["verdict"], v["severity"]) for name, v in got.items()},
+                         {"F1": ("confirmed", "P1"), "F2": ("refuted", ""), "H3": ("refuted", "")})
+
+    def test_link_example(self):
+        got = health_run.parse_link(self.example("Work file: link"), self.repo)
+        self.assertEqual((got["answers"].keys(), len(got["findings"])), ({"H3"}, 1))
+
+    def test_map_example(self):
+        got = health_run.parse_map_work(self.example("Work file: map"))
+        self.assertEqual(health_map.problems(got, sorted(self.files)), [])
+        self.assertTrue(got.purpose and got.entries and got.settings and got.excluded)
+        self.assertEqual(got.fixes, [])
 
 
 if __name__ == "__main__":

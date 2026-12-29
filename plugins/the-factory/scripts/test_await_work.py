@@ -24,7 +24,7 @@ Ranges: api abc1234..def5678
 """
 
 
-class Await(unittest.TestCase):
+class Files(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -37,6 +37,8 @@ class Await(unittest.TestCase):
             f.write(text)
         os.utime(path, (mtime, mtime))
 
+
+class Await(Files):
     def run_it(self, role="verifier", timeout="0.3", brief=None):
         out = subprocess.run(
             [sys.executable, "-B", SCRIPT, "--work", self.work, "--brief", brief or self.brief,
@@ -90,7 +92,8 @@ class Await(unittest.TestCase):
     def test_each_role_has_its_own_statuses(self):
         for role, status, code in (("implementer", "BLOCKED", 0), ("planner", "SPEC-GAP", 0),
                                    ("explorer", "BLOCKED", 2), ("risk-reviewer", "PARTIAL", 2),
-                                   ("health-reviewer", "DONE", 0), ("health-reviewer", "PARTIAL", 2),
+                                   ("health-reviewer", "DONE", 0), ("health-reviewer", "PARTIAL", 0),
+                                   ("health-reviewer", "BLOCKED", 2),
                                    ("the-factory:simplifier", "PARTIAL", 0)):
             self.write(self.work, "STATUS: %s\n" % status, T0 + 10)
             self.assertEqual(self.run_it(role=role)[0], code, (role, status))
@@ -99,6 +102,62 @@ class Await(unittest.TestCase):
         self.write(self.work, "STATUS: PASS\n", T0 + 10)
         self.assertEqual(self.run_it(role="janitor", timeout="10")[0], 2)
         self.assertEqual(self.run_it(brief=self.brief + ".missing", timeout="10")[0], 2)
+
+
+class SeveralFiles(Files):
+    def setUp(self):
+        super().setUp()
+        folder = os.path.dirname(self.work)
+        self.a, self.b, self.brief_a, self.brief_b = (os.path.join(folder, name) for name in (
+            "unit-core-r1.md", "unit-api-r1.md", "unit-core-r1.brief.md", "unit-api-r1.brief.md"))
+        self.write(self.brief_a, "Task: unit (first read)\n", T0)
+        self.write(self.brief_b, "Task: unit (first read)\n", T0 + 20)
+
+    def run_wait(self, *args, briefs=None, timeout="0.3"):
+        briefs = [arg for brief in briefs or [self.brief] for arg in ("--brief", brief)]
+        out = subprocess.run([sys.executable, "-B", SCRIPT, *args, *briefs, "--role", "health-reviewer",
+                              "--timeout", timeout, "--interval", "0.05"], capture_output=True, text=True, timeout=20)
+        return out.returncode, out.stdout.splitlines()
+
+    def test_waits_for_every_work_file(self):
+        both = ("--work", self.a, "--work", self.b)
+        self.write(self.a, "STATUS: DONE\n", T0 + 30)
+        self.assertEqual(self.run_wait(*both), (1, [self.a + " STATUS: DONE", self.b + " no work file yet"]))
+        self.write(self.b, "STATUS: RUNNING\n", T0 + 30)
+        self.assertEqual(self.run_wait(*both), (1, [self.a + " STATUS: DONE", self.b + " still running"]))
+        self.write(self.b, "STATUS: PARTIAL\n", T0 + 30)
+        self.assertEqual(self.run_wait(*both, timeout="10"),
+                         (0, [self.a + " STATUS: DONE", self.b + " STATUS: PARTIAL"]))
+
+    def test_ends_when_the_last_file_is_finished(self):
+        self.write(self.a, "STATUS: DONE\n", T0 + 30)
+        timer = threading.Timer(0.4, self.write, (self.b, "STATUS: DONE\n", T0 + 30))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        self.assertEqual(self.run_wait("--work", self.a, "--work", self.b, timeout="10")[0], 0)
+        self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_malformed_file_among_them_exits_2(self):
+        self.write(self.a, "## Findings\n", T0 + 30)
+        for text in ("STATUS: DONE\n", "STATUS: RUNNING\n"):
+            self.write(self.b, text, T0 + 30)
+            code, lines = self.run_wait("--work", self.a, "--work", self.b)
+            self.assertEqual((code, len(lines)), (2, 2))
+            self.assertIn("no STATUS", lines[0])
+
+    def test_each_file_is_measured_against_its_own_brief(self):
+        both = ("--work", self.a, "--work", self.b)
+        for path in (self.a, self.b):
+            self.write(path, "STATUS: DONE\n", T0 + 10)
+        self.assertEqual(self.run_wait(*both)[0], 0)
+        code, lines = self.run_wait(*both, briefs=[self.brief_a, self.brief_b])
+        self.assertEqual((code, lines[0]), (1, self.a + " STATUS: DONE"))
+        self.assertIn("stale", lines[1])
+
+    def test_briefs_that_do_not_pair_up_exit_2_at_once(self):
+        for work in (("--work", self.a), ("--work", self.a, "--work", self.b, "--work", self.work)):
+            self.assertEqual(self.run_wait(*work, briefs=[self.brief_a, self.brief_b], timeout="10"), (2, []))
 
 
 if __name__ == "__main__":

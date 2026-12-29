@@ -158,6 +158,9 @@ class Agents(Home):
     def test_health_reviewer_writes_only_its_work_file(self):
         base = os.path.join(self.home, ".the-factory")
         self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "health-api.md")), "allow")
+        self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "health-api", "unit-core-r1.md")), "allow")
+        for kept in ("map.md", os.path.join("units", "core.md")):
+            self.assertEqual(self.write("health-reviewer", os.path.join(base, "health", "api", kept)), "deny")
         self.assertEqual(self.write("health-reviewer", os.path.join(base, "HEALTH.md")), "deny")
         self.assertEqual(self.write("health-reviewer", os.path.join(self.repo, "src", "a.py")), "deny")
 
