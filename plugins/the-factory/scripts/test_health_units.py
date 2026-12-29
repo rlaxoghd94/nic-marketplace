@@ -156,10 +156,65 @@ class NextSplitTests(unittest.TestCase):
     def test_file_over_the_limit_stays_alone(self):
         first = {"app/a.py": "core"}
         again = health_units.split(m, {"app/a.py": 10, "app/big.py": 200_000}, first)
-        self.assertEqual(units(again), {"core": ["app/a.py"], "core-2": ["app/big.py"]})
+        self.assertEqual(units(again), {"core": ["app/a.py"], "core-new1": ["app/big.py"]})
         third = health_units.split(m, {"app/a.py": 10, "app/big.py": 400_000, "app/c.py": 10}, again)
-        self.assertEqual(units(third), {"core": ["app/a.py", "app/c.py"], "core-2": ["app/big.py"]})
+        self.assertEqual(units(third), {"core": ["app/a.py", "app/c.py"], "core-new1": ["app/big.py"]})
         self.assertEqual(health_units.regrouped(again, third), set())
+
+    def test_new_file_over_the_limit_moves_no_other_file(self):
+        old = {"app/m%d" % i: 1024 for i in range(4)}
+        first = health_units.split(m, old, {})
+        for name in ("app/a_big", "app/m1_big"):
+            with self.subTest(name):
+                again = health_units.split(m, old | {name: 200 * 1024}, first)
+                self.assertEqual(again, first | {name: "core-new1"})
+                self.assertEqual(health_units.regrouped(first, again), set())
+
+    def test_file_that_grew_over_the_limit_moves_out_alone(self):
+        old = {"app/m%d" % i: 1024 for i in range(4)}
+        first = health_units.split(m, old, {})
+        for size in (200 * 1024, 400 * 1024):
+            with self.subTest(size):
+                again = health_units.split(m, old | {"app/m1": size}, first)
+                self.assertEqual(again, first | {"app/m1": "core-new1"})
+                self.assertEqual(health_units.regrouped(first, again), set())
+
+    def test_one_of_several_grown_files_keeps_the_unit(self):
+        first = {"app/a": "core", "app/b": "core"}
+        again = health_units.split(m, {"app/a": 200_000, "app/b": 200_000}, first)
+        self.assertEqual(again, {"app/a": "core", "app/b": "core-new1"})
+
+    def test_small_file_does_not_join_a_file_over_the_limit(self):
+        first = {"app/big": "core"}
+        again = health_units.split(m, {"app/big": 200_000, "app/a": 10}, first)
+        self.assertEqual(again, {"app/big": "core", "app/a": "core-new1"})
+        self.assertEqual(health_units.regrouped(first, again), set())
+
+    def test_moved_file_does_not_pull_new_files_into_its_unit(self):
+        rows = Map(areas=[area("two", "b/**", "entry"), area("zed", "a/**", "core")])
+        rows.areas[0]["paths"] += ["a/0", "c/**"]
+        first = {"a/%d" % i: "zed" for i in range(9)} | {"b/1": "two"}
+        new = {"c/new": 10, "c/n2": 10, "a/00": 10}
+        rows.areas[0]["paths"].append("a/00")
+        again = health_units.split(rows, dict.fromkeys(first, 10) | new, first)
+        self.assertEqual(again, first | dict.fromkeys(new, "two"))
+        del first["b/1"]  # now the area has no unit of its own
+        again = health_units.split(rows, dict.fromkeys(first, 10) | new, first)
+        self.assertEqual(again, first | dict.fromkeys(new, "two"))
+
+    def test_new_file_of_a_merged_area_joins_the_shared_unit(self):
+        rows = folders(("one", "core"), ("two", "core"))
+        old = {"one/a": 10, "one/b": 10, "two/a": 10}
+        first = health_units.split(rows, old, {})
+        again = health_units.split(rows, old | {"two/b": 10, "two/x/c": 10}, first)
+        self.assertEqual(set(again.values()), {"one"})
+
+    def test_new_area_with_a_numbered_name_is_not_a_split(self):
+        rows = folders(("api", "core"), ("api-2", "core"))
+        first = {"api/a": "api"}
+        again = health_units.split(rows, {"api/a": 10, "api-2/a": 10}, first)
+        self.assertEqual(again["api/a"], "api")
+        self.assertEqual(health_units.regrouped(first, again), set())
 
     def test_files_that_left_the_areas_leave_their_unit(self):
         rows = one_area("core", "app/**", "core")
@@ -176,7 +231,7 @@ class NextSplitTests(unittest.TestCase):
 
     def test_name_of_a_unit_that_is_gone_is_not_given_to_other_files(self):
         again = health_units.split(m, {"app/new/a.py": 1}, self.first)
-        self.assertEqual(again, {"app/new/a.py": "core-3"})
+        self.assertEqual(again, {"app/new/a.py": "core-new1"})
         self.assertEqual(health_units.regrouped(self.first, again), set())
 
 

@@ -21,13 +21,31 @@ def by_number(name):
     return [int(part) if i % 2 else part for i, part in enumerate(re.split(r"([0-9]+)", name))]
 
 
-def new_name(base, taken):
-    """`base`, or `base` with the first free number from 2 behind it."""
-    name, number = base, 2
-    while name in taken:
-        name, number = "%s-%d" % (base, number), number + 1
-    taken.add(name)
-    return name
+def split_from(name):
+    """The unit that `name` would be a part of, as `split` names the parts of a unit it splits again; "" for none."""
+    base, _, number = name.rpartition("-")
+    return base if re.fullmatch("[0-9]+", number) else ""
+
+
+def part_name(unit, taken):
+    """A name for a further part of `unit`."""
+    number = 2
+    while "%s-%d" % (unit, number) in taken:
+        number += 1
+    return "%s-%d" % (unit, number)
+
+
+def new_name(area, taken, old):
+    """A name for a unit of new files. It never reads as a part of one of the `old` units: see `regrouped`."""
+    base = re.sub(r"[^a-z0-9]+", "-", area.lower()).strip("-") or "area"
+    if base not in taken and split_from(base) not in old:
+        return base
+    if base not in old and split_from(base) not in old:
+        return part_name(base, taken)
+    number = 1
+    while "%s-new%d" % (base, number) in taken:
+        number += 1
+    return "%s-new%d" % (base, number)
 
 
 def subfolders(files):
@@ -81,15 +99,31 @@ def by_area(files, area_of):
     return out
 
 
-def join(files, kept, sizes):
-    """Puts the new `files` of an area into its units. `kept` is path -> unit for the area's other files."""
-    full = {unit for path, unit in kept.items() if sizes[path] > UNIT_BYTES}
-    open_units = set(kept.values()) - full or full
+def units_of_areas(m, kept, area_of):
+    """Row index of an area -> the units its new files may join, `kept` being path -> unit. A unit belongs to the area
+    of most of its files: a file that a changed map moved to another area stays, but must not draw others after it. An
+    area without a unit of its own uses those it shares with an area of the same role, as merged areas do."""
+    counts = {}
+    for path, unit in kept.items():
+        counts.setdefault(unit, Counter())[area_of[path]] += 1
+    own, shared = {}, {}
+    for unit, count in counts.items():
+        owner = min(count, key=lambda area: (-count[area], area))
+        own.setdefault(owner, set()).add(unit)
+        for area in count:
+            if m.areas[area]["role"] == m.areas[owner]["role"]:
+                shared.setdefault(area, set()).add(unit)
+    return shared | own
+
+
+def join(files, units, kept):
+    """path -> unit for the new `files` of an area: the one of `units` with most files of the same folder, else the
+    last one."""
     folders = {}
     for path, unit in kept.items():
-        if unit in open_units:
+        if unit in units:
             folders.setdefault(os.path.dirname(path), Counter())[unit] += 1
-    last = max(open_units, key=by_number)
+    last = max(units, key=by_number)
     out = {}
     for path in files:
         counts = folders.get(os.path.dirname(path), {last: 1})
@@ -97,9 +131,17 @@ def join(files, kept, sizes):
     return out
 
 
+def files_by(key_of):
+    """key -> its files in name order, for path -> key."""
+    out = {}
+    for path in sorted(key_of):
+        out.setdefault(key_of[path], []).append(path)
+    return out
+
+
 def split(m, sizes, previous):
     """path -> unit. `sizes` is path -> bytes, `previous` the result of the last check: its files stay where they are
-    unless their unit has outgrown the limit."""
+    unless their unit outgrew twice the limit, or the file itself outgrew the limit."""
     index = {row["name"]: i for i, row in reversed(list(enumerate(m.areas)))}
     mapping, area_of = {}, {}
     for path, (table, name) in assign(m, sorted(sizes)).items():
@@ -107,28 +149,42 @@ def split(m, sizes, previous):
             mapping[path] = SETTINGS_UNIT
         elif table == "area" and m.areas[index[name]]["role"] != "test":
             area_of[path] = index[name]
+    old = set(previous.values()) - {SETTINGS_UNIT}
     # A name of the last check is not given to other files: its answers would seem to be about them.
-    taken = {SETTINGS_UNIT, *previous.values()}
+    taken = old | {SETTINGS_UNIT}
+    big = {path for path in area_of if sizes[path] > UNIT_BYTES}
 
-    units, untouched = {}, {}
-    for area, files in by_area(area_of, area_of).items():
-        kept = {path: previous[path] for path in files if previous.get(path, SETTINGS_UNIT) != SETTINGS_UNIT}
-        if not kept:
-            untouched[area] = files
-            continue
-        for path, unit in (kept | join([path for path in files if path not in kept], kept, sizes)).items():
-            units.setdefault(unit, []).append(path)
+    kept = {path: previous[path] for path in area_of if previous.get(path) in old}
+    for files in files_by(kept).values():
+        grown = [path for path in files if path in big]
+        for path in grown[len(grown) == len(files):]:  # one file keeps the unit when none else would
+            del kept[path]
+    alone = {kept[path] for path in big & kept.keys()}
+    joinable = units_of_areas(m, {path: unit for path, unit in kept.items() if unit not in alone}, area_of)
+    fresh = {}  # row index -> files that get a new unit
+    joined = dict(kept)
+    for area, files in files_by({path: area for path, area in area_of.items() if path not in kept}).items():
+        joining = [path for path in files if path not in big] if area in joinable else []
+        if joining:
+            joined.update(join(joining, joinable[area], kept))
+        if len(joining) < len(files):
+            fresh[area] = [path for path in files if path not in joined]
+
+    units = files_by(joined)
     for unit in sorted(units, key=by_number):
-        files = units[unit]
-        pieces = [files]
-        if total(files, sizes) > UNIT_BYTES * 2 or (len(files) > 1 and max(sizes[p] for p in files) > UNIT_BYTES):
-            pieces = [piece for _, cuts in cut_areas(m, by_area(files, area_of), sizes) for piece in cuts]
+        pieces = [units[unit]]
+        if total(units[unit], sizes) > UNIT_BYTES * 2:
+            areas = files_by({path: area_of[path] for path in units[unit]})
+            pieces = [piece for _, cuts in cut_areas(m, areas, sizes) for piece in cuts]
         for i, piece in enumerate(pieces):
-            mapping.update(dict.fromkeys(piece, new_name(unit, taken) if i else unit))
-    for name, pieces in cut_areas(m, untouched, sizes):
-        base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "area"
+            name = part_name(unit, taken) if i else unit
+            taken.add(name)
+            mapping.update(dict.fromkeys(piece, name))
+    for area, pieces in cut_areas(m, fresh, sizes):
         for piece in pieces:
-            mapping.update(dict.fromkeys(piece, new_name(base, taken)))
+            name = new_name(area, taken, old)
+            taken.add(name)
+            mapping.update(dict.fromkeys(piece, name))
     return dict(sorted(mapping.items()))
 
 
@@ -147,7 +203,7 @@ def unit_roles(m, mapping):
 
 
 def regrouped(previous, mapping):
-    """The units of the last check that were split again. `split` names the new parts after the unit they come from,
-    which is what shows it: the unit's old files may all still be in it."""
+    """The units of the last check that were split again. The names of the new units show it, since the old files may
+    all still be in the unit that was split."""
     old, now = set(previous.values()) - {SETTINGS_UNIT}, set(mapping.values())
-    return {name.rpartition("-")[0] for name in now - old} & old & now
+    return {split_from(name) for name in now - old} & old & now
