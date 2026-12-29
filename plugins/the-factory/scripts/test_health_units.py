@@ -298,6 +298,22 @@ class EdgeTests(unittest.TestCase):
         got = self.edges({"one/util.py": "", "two/util.py": "", "two/a.py": "import util\n"})
         self.assertEqual(got, [("two/a.py", "two/util.py", 1)])
 
+    def test_python_script_imports_a_file_beside_it(self):
+        got = self.edges({"a/b/c/run.py": "import base\nfrom lib import x\nimport json\n", "a/b/c/base.py": "",
+                          "a/b/c/lib/x.py": ""})
+        self.assertEqual(got, [("a/b/c/run.py", "a/b/c/base.py", 1), ("a/b/c/run.py", "a/b/c/lib/x.py", 2)])
+
+    def test_python_root_comes_before_the_folder_of_the_file(self):
+        for root in ("base.py", "src/base.py"):
+            with self.subTest(root=root):
+                got = self.edges({"a/b/c/run.py": "import base\nfrom base import x\n", "a/b/c/base.py": "",
+                                  "a/b/c/base/x.py": "", root: ""})
+                self.assertEqual(got, [("a/b/c/run.py", root, 1), ("a/b/c/run.py", root, 2)])
+
+    def test_python_file_beside_a_script_hides_the_standard_library(self):
+        self.assertEqual(self.edges({"a/b/run.py": "import os\n", "a/b/os.py": "import os\n"}),
+                         [("a/b/run.py", "a/b/os.py", 1)])
+
     def test_files_that_cannot_be_read_have_no_imports(self):
         self.write({"b.py": "", "broken.py": "import b\ndef (\n", "nul.py": "import b\n\0",
                     "latin.py": b"import b  # \xe9\n", "x.js": b'import "./y"; // \xe9\n', "y.js": ""})

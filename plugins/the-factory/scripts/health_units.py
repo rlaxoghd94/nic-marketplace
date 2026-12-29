@@ -269,6 +269,9 @@ def python_imports(texts, known):
                     return path
         return None
 
+    def first(searches):
+        return next((path for path in searches if path), None)
+
     for src, text in texts.items():
         try:
             with warnings.catch_warnings():
@@ -280,17 +283,19 @@ def python_imports(texts, known):
         # Two folders can hold a module of the same name: the one of the file itself comes first.
         roots = [[name] for name in tops if name in folder[:1]] + [[]] + [[name] for name in tops
                                                                          if name not in folder[:1]]
+        places = (roots, [folder])  # a script that is run finds the files beside it, but the roots come first
         for node in ast.walk(tree):
             found = []
             if isinstance(node, ast.Import):
-                found = [module(roots, alias.name.split(".")) for alias in node.names]
+                found = [first(module(where, alias.name.split(".")) for where in places) for alias in node.names]
             elif isinstance(node, ast.ImportFrom):
                 up = node.level - 1
                 if up > len(folder):
                     continue
                 parts = node.module.split(".") if node.module else []
-                where = [folder[:len(folder) - up]] if node.level else roots
-                found = [module(where, parts + [alias.name]) or module(where, parts) for alias in node.names]
+                froms = ([folder[:len(folder) - up]],) if node.level else places
+                found = [first(module(where, names) for where in froms for names in (parts + [alias.name], parts))
+                         for alias in node.names]
             for dst in found:
                 yield src, dst, node.lineno
 
