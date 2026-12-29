@@ -2142,7 +2142,7 @@
     "checked": "2026-12-13",
     "commit": "a4217d9",
     "cost": "$4.10",
-    "coverage": "all code reviewed",
+    "coverage": "everything read",
     "items": [
      {
       "id": "H7",
@@ -2157,6 +2157,7 @@
       "problem": "`verify_token()` decodes the token with `verify_exp` turned off, and no caller checks the `exp` claim afterwards. A token stays valid forever.",
       "fix": "Remove the option so the library rejects expired tokens, and add a test with a token that expired a minute ago.",
       "rerun": "",
+      "span": null,
       "evidence_total": 2,
       "evidence": [
        {
@@ -2186,6 +2187,7 @@
       "problem": "`poll()` catches `ConnectionError` and tries again at once, with no limit and no pause. While the queue is down the worker uses a full core and logs nothing.",
       "fix": "Wait longer after each failure, and raise after a fixed number of tries so the process manager restarts the worker.",
       "rerun": "",
+      "span": null,
       "evidence_total": 1,
       "evidence": [
        {
@@ -2209,6 +2211,7 @@
       "problem": "`billing/invoice.py` imports `orders/models.py`, and `orders/service.py` imports `billing/tax.py`. Neither can be changed or tested without the other.",
       "fix": "Move `rate_for()` to a module both can import, or pass the rate in from the caller.",
       "rerun": "",
+      "span": null,
       "evidence_total": 2,
       "evidence": [
        {
@@ -2238,6 +2241,7 @@
       "problem": "43 imports are never used. One line per rule, not per place.",
       "fix": "`ruff check --select F401 --fix`",
       "rerun": "ruff check --select F401",
+      "span": null,
       "evidence_total": 43,
       "evidence": [
        {
@@ -2273,6 +2277,11 @@
       "problem": "The function changed in 9 of the last 30 commits to this repository.",
       "fix": "Split by payment method; each branch already has its own tests.",
       "rerun": "",
+      "span": {
+       "start": 60,
+       "end": 273,
+       "branches": 31
+      },
       "evidence_total": 1,
       "evidence": [
        {
@@ -2284,14 +2293,15 @@
       ]
      }
     ],
-    "ignored": 0
+    "ignored": 0,
+    "error": null
    },
    {
     "name": "web",
     "checked": "2026-12-05",
     "commit": "9c02e1f",
     "cost": "$2.35",
-    "coverage": "all code reviewed",
+    "coverage": "2 files not read",
     "items": [
      {
       "id": "H2",
@@ -2306,6 +2316,7 @@
       "problem": "`cartTotal()` rounds each line and then adds, while `CheckoutSummary` adds first and rounds once. The two totals can differ by a cent.",
       "fix": "Keep `cartTotal()` and have `CheckoutSummary` call it.",
       "rerun": "",
+      "span": null,
       "evidence_total": 2,
       "evidence": [
        {
@@ -2323,7 +2334,8 @@
       ]
      }
     ],
-    "ignored": 0
+    "ignored": 0,
+    "error": null
    },
    {
     "name": "worker",
@@ -2332,7 +2344,8 @@
     "cost": "",
     "coverage": "",
     "items": [],
-    "ignored": 0
+    "ignored": 0,
+    "error": null
    }
   ],
   "error": null

@@ -9,6 +9,9 @@ import threading
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
+import health  # noqa: E402  the script that writes HEALTH.md
+import health_checks  # noqa: E402
 import server  # noqa: E402
 
 HOME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests", "fixtures", "home")
@@ -491,6 +494,12 @@ OLD_LEDGER = """\
 """
 
 
+HEALTH_ITEM = {
+    "severity": "P1", "title": "Dies on empty input", "path": "a.py", "function": "load", "kind": "bug",
+    "source": "review", "since": "2026-12-29", "checks": 1, "problem": "It dies", "fix": "Check first", "rerun": "",
+    "evidence": [{"path": "a.py", "line": 1, "code": "x = 1", "note": "here"}], "evidence_total": 1}
+
+
 class HealthTests(unittest.TestCase):
     """HEALTH.md, the ledger /the-factory:check-health writes in the home's language."""
 
@@ -516,7 +525,8 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(api["items"][0], {
             "id": "H7", "sev": "P0", "title": "만료된 토큰이 통과함", "path": "auth/jwt.py", "function": "verify",
             "kind": "security", "source": "review", "since": "2026-12-21", "checks": 2,
-            "problem": "`verify`가 `exp`를 보지 않는다.", "fix": "옵션을 지운다.", "rerun": "", "evidence_total": 2,
+            "problem": "`verify`가 `exp`를 보지 않는다.", "fix": "옵션을 지운다.", "rerun": "", "span": None,
+            "evidence_total": 2,
             "evidence": [{"path": "auth/jwt.py", "line": 88, "code": "jwt.decode(raw)", "note": "exp never read"},
                          {"path": "auth/jwt.py", "line": 90, "code": "return True", "note": ""}]})
         self.assertEqual((api["items"][1]["evidence_total"], api["items"][1]["rerun"]), (43, "ruff check . | head"))
@@ -565,7 +575,7 @@ class HealthTests(unittest.TestCase):
                 self.assertIn(old, KO_LEDGER)
                 number = KO_LEDGER[:KO_LEDGER.index(old)].count("\n") + 3  # after two lines the script does not read
                 self.put("내 메모\n\n" + KO_LEDGER.replace(old, new, 1))
-                self.assertEqual(self.build("api")["error"], f"HEALTH.md:{number}: cannot read this line")
+                self.assertEqual(self.build("api")["repos"][0]["error"], f"HEALTH.md:{number}: cannot read this line")
 
     def test_repository_without_a_section_was_never_checked(self):
         self.put(KO_LEDGER)
@@ -573,7 +583,7 @@ class HealthTests(unittest.TestCase):
         self.assertIsNone(got["error"])
         self.assertEqual([(r["name"], r["checked"]) for r in got["repos"]], [("api", "2026-12-29"), ("web", None)])
         self.assertEqual(got["repos"][1], {"name": "web", "checked": None, "commit": "", "cost": "", "coverage": "",
-                                           "items": [], "ignored": 0})
+                                           "items": [], "ignored": 0, "error": None})
 
     def test_a_section_outside_the_repos_table_comes_last(self):
         self.put(EN_LEDGER.replace("## api", "## work/api") + "\n" + KO_LEDGER)
@@ -595,10 +605,82 @@ class HealthTests(unittest.TestCase):
     def test_unreadable_ledger_gives_a_reason_and_the_rest_still_works(self):
         self.put(KO_LEDGER.replace("| H7 |", "| H7"))
         state = server.build_state(self.home, server.Rex(runner=FakeRex()))
-        self.assertRegex(state["health"]["error"], r"HEALTH\.md:\d+")
+        self.assertIsNone(state["health"]["error"])
+        self.assertRegex(state["health"]["repos"][0]["error"], r"^HEALTH\.md:\d+: ")
         self.assertEqual([(r["name"], r["checked"], r["items"]) for r in state["health"]["repos"]],
                          [("api", None, []), ("web", None, [])])
         self.assertEqual(len(state["topics"]), 4)
+
+    def test_a_section_that_cannot_be_read_leaves_the_others_alone(self):
+        self.put(KO_LEDGER.replace("| H7 |", "| H7") + "\n" + EN_LEDGER.replace("## api", "## web"))
+        got = self.build("api", "web")
+        self.assertIsNone(got["error"])
+        self.assertEqual([(r["name"], bool(r["error"]), len(r["items"])) for r in got["repos"]],
+                         [("api", True, 0), ("web", False, 2)])
+
+    def test_a_section_that_is_no_repository_is_left_out(self):
+        for notes in ("## Notes\nmy own notes\n\n", "## Notes\n\n"):
+            for text in (notes + KO_LEDGER, KO_LEDGER + "\n" + notes):
+                self.put(text)
+                got = self.build("api", "web")
+                self.assertIsNone(got["error"])
+                self.assertEqual([(r["name"], r["error"], len(r["items"])) for r in got["repos"]],
+                                 [("api", None, 2), ("web", None, 0)])
+
+    def test_a_registered_repository_without_a_first_line_is_an_error(self):
+        self.put("## api\nmy own notes\n")
+        self.assertEqual(self.build("api")["repos"][0]["error"], "HEALTH.md:2: cannot read this line")
+
+    def test_reads_what_health_py_writes(self):
+        """Every state of the coverage line, in both languages, with an item of every source."""
+        for lang in ("en", "ko"):
+            s = health.STR[lang]
+            coverage = {"0": s["covered"], "1": health.say(s["uncovered"], n=1), "2": health.say(s["uncovered"], n=2),
+                        health.NOTHING: s["nothing"], "": ""}
+            for status, line in coverage.items():
+                with self.subTest(lang=lang, status=status):
+                    checked = status != ""
+                    section = health.Section("abc1234" if checked else "", "2026-12-29" if checked else "",
+                                             "$1.20" if checked else "", 3, status)
+                    if checked:
+                        section.open = [dict(HEALTH_ITEM, id="H1"), dict(HEALTH_ITEM, id="H2", source="lint", path="-",
+                                                                         evidence_total=9, rerun="ruff check .")]
+                        section.ignored = [dict(HEALTH_ITEM, id="H3", reason="on purpose")]
+                    (got,) = server.parse_health(health.render_section(self.home, "api", section, lang))
+                    self.assertIsNone(got["error"])
+                    self.assertEqual(got["coverage"], line.partition(": ")[2])
+                    self.assertEqual((got["checked"], got["commit"], got["cost"]),
+                                     ("2026-12-29", "abc1234", "$1.20") if checked else (None, "", ""))
+                    self.assertEqual([i["evidence_total"] for i in got["items"]], [1, 9] if checked else [])
+                    self.assertEqual(got["ignored"], int(checked))
+
+    def test_size_of_a_long_function_in_both_languages(self):
+        with open(os.path.join(self.home, "a.py"), "w", encoding="utf-8") as f:
+            f.write("x = 1\ndef long(a):\n" + "    if a: pass\n" * 90)
+        with open(os.path.join(self.home, "b.py"), "w", encoding="utf-8") as f:
+            f.write("def long(a):\n    if a: pass\n" + "    x = 1\n" * 90)
+        for lang in ("en", "ko"):
+            items, _ = health_checks.long_function_items(self.home, ["a.py", "b.py"], {}, lang)
+            section = health.Section("abc1234", "2026-12-29", "-", 3, "0", [
+                dict(i, id="H%d" % n, since="2026-12-29", checks=1) for n, i in enumerate(items, 1)])
+            (got,) = server.parse_health(health.render_section(self.home, "api", section, lang))
+            self.assertEqual([i["span"] for i in got["items"]], [{"start": 2, "end": 92, "branches": 90},
+                                                                 {"start": 1, "end": 92, "branches": 1}], lang)
+        self.assertIsNone(server.parse_health(EN_LEDGER)[0]["items"][0]["span"])
+
+    def test_mock_has_the_form_of_the_state(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "mock", "state.json"),
+                  encoding="utf-8") as f:
+            mock = json.load(f)["health"]
+        self.put(EN_LEDGER)
+        real = self.build("api")
+        self.assertEqual(mock.keys(), real.keys())
+        for repo in mock["repos"]:
+            self.assertEqual(repo.keys(), real["repos"][0].keys())
+            for item in repo["items"]:
+                self.assertEqual(item.keys(), real["repos"][0]["items"][0].keys())
+            if repo["checked"]:
+                self.assertRegex("Coverage: " + repo["coverage"], server.HEALTH_COVERAGE[0])
 
     def test_ledger_that_is_not_utf8_or_not_a_file(self):
         with open(self.ledger, "wb") as f:

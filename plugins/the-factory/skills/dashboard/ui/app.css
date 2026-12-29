@@ -294,10 +294,8 @@ button.ln:hover{background:var(--mauve);color:var(--onacc)}
 .dt .bk .row{align-items:baseline}
 /* What is wrong: the one line set larger than body text. */
 .ld{font-size:15px;line-height:1.5;color:var(--strong);max-width:68ch}
-/* What to do: the existing .note, with its heading and a command that fits it. */
+/* What to do: the existing .note, with its heading. */
 .fix{padding:12px 14px;color:var(--strong)}
-.fix .copyline{margin:8px 0 0}
-.fix .copyline code{background:var(--main)}
 /* Proof: one frame per file. Inside it .df, .dh, .dr and .nt are the review screen's own. */
 .pfs{display:flex;flex-direction:column;gap:10px;align-self:stretch}
 .pf{border:1px solid var(--s0);border-radius:6px;overflow:hidden;background:var(--main)}

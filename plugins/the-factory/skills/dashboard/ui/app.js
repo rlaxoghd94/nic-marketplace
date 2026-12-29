@@ -77,6 +77,7 @@ function daysAgo(date) {
   const n = Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.parse(date)) / 86400000);
   return isNaN(n) ? '–' : `${Math.max(0, n)}d`;
 }
+const checkedAgo = (date) => ({ '0d': 'checked today', '–': 'checked' }[daysAgo(date)] || `checked ${daysAgo(date)} ago`);
 const sinceDay = (date) => (date ? `<span data-day="${esc(date)}">${daysAgo(date)}</span>` : '');
 const shortId = (id) => String(id || '').replace(/^block:/, '').slice(-8);
 let toastTimer;
@@ -882,9 +883,11 @@ function reviewView(name, n, routeTask) {
 // ---------- health: the open items of the last check, by repository ----------
 const SEVS = ['P0', 'P1', 'P2'];
 const FOUND_BY = {
-  review: 'Agent review, confirmed by a second agent', lint: 'Linter',
+  review: 'Agent review', lint: 'Linter',
   cycle: 'Import analysis by the script', complexity: 'Line and branch count by the script',
 };
+// A confirmed finding always has evidence; an item that 1.6.0 wrote has none until a check confirms it again.
+const foundBy = (i) => (i.source === 'review' && i.evidence.length ? 'Agent review, confirmed by a second agent' : FOUND_BY[i.source] || esc(i.source));
 const healthRepos = () => (S.health && S.health.repos) || [];
 const healthHot = () => healthRepos().reduce((n, r) => n + r.items.filter((i) => i.sev === 'P0' || i.sev === 'P1').length, 0);
 const bySeverity = (items) => [...items].sort((a, b) => SEVS.indexOf(a.sev) - SEVS.indexOf(b.sev));
@@ -899,12 +902,16 @@ function healthRow(repo, i, picked) {
     <span class="x d wrap"><span class="mono">${esc(i.id)}</span> · <span class="mono">${esc(healthPlace(i))}</span> · ${i.source === 'cycle' ? 'import cycle' : esc(i.source)}</span></button>`;
 }
 function healthGroup(repo, picked) {
+  if (repo.error) {
+    return `<div class="gh">${esc(repo.name)} <span>cannot be read</span></div>
+      <p class="d pad wrap">${esc(repo.error)}. Fix the file by hand; the dashboard only reads it.</p>`;
+  }
   if (!repo.checked && !repo.items.length) {
     return `<div class="gh">${esc(repo.name)} <span>never checked</span></div>
       <p class="d pad">Run <span class="mono">/the-factory:check-health</span> in a Claude session inside this repository.</p>`;
   }
   const facts = [
-    repo.checked ? `checked ${sinceDay(repo.checked)} ago${repo.commit ? ` at <span class="mono">${esc(repo.commit)}</span>` : ''}` : '',
+    repo.checked ? `<span data-checked="${esc(repo.checked)}">${checkedAgo(repo.checked)}</span>${repo.commit ? ` at <span class="mono">${esc(repo.commit)}</span>` : ''}` : '',
     ...SEVS.map((sev) => [repo.items.filter((i) => i.sev === sev).length, sev]).filter(([n]) => n).map(([n, sev]) => `${n} ${sev}`),
     esc(repo.coverage),
   ].filter(Boolean).join(' · ');
@@ -914,11 +921,9 @@ function healthGroup(repo, picked) {
 function healthProof(i, key) {
   const frame = (head, body, more = '') => `<div class="pf"><div class="df" style="padding:0"><div class="dh">${head}</div></div>${body}${more}</div>`;
   const line = (n, html) => `<div class="dr"><span class="ln">${n}</span>${html}</div>`;
-  const span = i.source === 'complexity' && i.evidence.length === 1 && /(\d+)-(\d+)$/.exec(i.evidence[0].note);
-  if (span) { // a long function: where it starts and ends says more than its first line
-    const [from, to] = [+span[1], +span[2]];
-    const branches = /\d+ branches/.exec(i.title);
-    return `<div class="pfs">${frame(`<span>${esc(i.evidence[0].path)}</span>`, `<div class="df">${line(from, `<span class="d"><code>${esc(i.function)}()</code> starts</span>`)}${line('⋮', `<span class="d">${plural(to - from + 1, 'line')}${branches ? `, ${branches[0]}` : ''}</span>`)}${line(to, '<span class="d">ends</span>')}</div>`)}</div>`;
+  if (i.span) { // a long function: where it starts and ends says more than its first line
+    const { start: from, end: to, branches } = i.span;
+    return `<div class="pfs">${frame(`<span>${esc(i.evidence[0].path)}</span>`, `<div class="df">${line(from, `<span class="d"><code>${esc(i.function)}()</code> starts</span>`)}${line('⋮', `<span class="d">${plural(to - from + 1, 'line')}${branches == null ? '' : `, ${plural(branches, 'branch', 'branches')}`}</span>`)}${line(to, '<span class="d">ends</span>')}</div>`)}</div>`;
   }
   const left = i.evidence_total - i.evidence.length;
   const listed = left > 0 && i.source === 'lint'; // one rule in many files: the places, without their code
@@ -940,16 +945,13 @@ function healthProof(i, key) {
   return frames.length ? `<div class="pfs">${frames.join('')}</div>` : '';
 }
 function healthDetail(repo, i) {
-  const cmd = /^`([^`]+)`$/.exec(i.fix); // the whole fix is one command: show it ready to copy
-  const dismiss = `/the-factory:check-health ignore ${i.id}`;
+  const dismiss = `/the-factory:check-health ignore ${i.id} <reason>`;
   const checks = `open after ${plural(i.checks, 'check')}`;
   return `<div class="row">${sevPill(i.sev)}<span class="mono d">${esc(i.id)}</span><span class="d">in ${esc(repo.name)}</span></div>
-    <h2 class="dt-h wrap">${plain(i.title)}</h2>${i.problem ? `<p class="ld wrap">${md(i.problem)}</p>` : ''}
-    ${i.fix ? `<div class="note fix"><h3>What to do</h3>${cmd
-    ? `<div class="copyline"><code>${esc(cmd[1])}</code><button type="button" class="btn" data-act="copy-text" data-text="${esc(cmd[1])}" data-k="h-fix">Copy</button></div>`
-    : `<p class="wrap">${md(i.fix)}</p>`}</div>` : ''}
+    <h2 class="dt-h wrap">${plain(i.title)}</h2>${i.problem && i.problem !== i.title ? `<p class="ld wrap">${md(i.problem)}</p>` : ''}
+    ${i.fix ? `<div class="note fix"><h3>What to do</h3><p class="wrap">${md(i.fix)}</p></div>` : '' /* an agent wrote it: never offered as a command to copy */}
     ${healthProof(i, `${esc(repo.name)}-${esc(i.id)}`)}
-    <div class="bk"><dl class="kv tight"><dt>Found by</dt><dd>${FOUND_BY[i.source] || esc(i.source)}</dd>
+    <div class="bk"><dl class="kv tight"><dt>Found by</dt><dd>${foundBy(i)}</dd>
       <dt>First seen</dt><dd>${i.since ? `${esc(i.since)}, ` : ''}${checks}</dd>
       <dt>To dismiss</dt><dd class="row"><span class="mono wrap">${esc(dismiss)}</span>${copyLink(dismiss, 'h-dismiss')}</dd></dl></div>`;
 }
@@ -1045,6 +1047,7 @@ function render() {
 
 function tick() {
   document.querySelectorAll('[data-started]').forEach((el) => { el.textContent = elapsed(el.dataset.started); });
+  document.querySelectorAll('[data-checked]').forEach((el) => { el.textContent = checkedAgo(el.dataset.checked); });
   document.querySelectorAll('[data-day]').forEach((el) => { el.textContent = daysAgo(el.dataset.day); });
 }
 

@@ -628,7 +628,7 @@ def classify_capture(text):
 
 # ---------- the health ledger, HEALTH.md ----------
 # The format is the one scripts/health.py writes, in English or Korean, and the tables 1.6.0 wrote. As there, a line
-# that does not fit is an error, not a line to skip.
+# that does not fit is an error, not a line to skip; it costs the view that repository only.
 
 HEALTH_HEADINGS = {
     "Open items": "open", "열린 항목": "open", "Ignored items": "ignored", "무시한 항목": "ignored",
@@ -651,8 +651,11 @@ HEALTH_CELLS = {  # what a cell must look like, for the columns that take no fre
 }
 HEALTH_HEADER = (r"Last check: (.*?), commit (.*?), agent cost (.*?), next ID H[0-9]+",
                  r"마지막 점검: (.*?), 커밋 (.*?), 에이전트 비용 (.*?), 다음 ID H[0-9]+")
-HEALTH_COVERAGE = (r"Coverage: (everything read|[1-9][0-9]* files not read)",
-                   r"검토 상태: (전체를 읽음|못 읽은 파일 [1-9][0-9]*개)")
+HEALTH_COVERAGE = (r"Coverage: (everything read|no files to review|[1-9][0-9]* files? not read)",
+                   r"검토 상태: (전체를 읽음|검토할 파일이 없음|못 읽은 파일 [1-9][0-9]*개)")
+# How the script words the size of a long function: the note of its place, and the end of its title.
+HEALTH_LINES = (r"lines ([0-9]{1,9})-([0-9]{1,9})", r"([0-9]{1,9})-([0-9]{1,9})줄")
+HEALTH_BRANCHES = (r".* with ([0-9]{1,9}) branch(?:es)?", r".*분기가 ([0-9]{1,9})개임")
 HEALTH_PARTS = (  # of a detail block, in their order
     ("problem", (r"(?:Problem|문제): (\S.*)",)),
     ("fix", (r"(?:Fix|고칠 방향): (\S.*)",)),
@@ -695,7 +698,17 @@ def health_item(columns, cells):
     return {"id": row["id"], "sev": row.get("sev"), "title": row.get("title", scenario), "path": path,
             "function": function, "kind": row["kind"], "source": row.get("source", "review"),
             "since": row.get("since"), "checks": int(row.get("checks", 1)), "problem": scenario, "fix": "",
-            "rerun": "", "evidence_total": 0, "evidence": []}
+            "rerun": "", "span": None, "evidence_total": 0, "evidence": []}
+
+
+def health_span(item):
+    """Where a long function starts and ends and how many branches it has (None when the title does not say); None for
+    any other item."""
+    if item["source"] != "complexity" or len(item["evidence"]) != 1:
+        return None
+    lines = match_any(HEALTH_LINES, item["evidence"][0]["note"])
+    branches = match_any(HEALTH_BRANCHES, item["title"])
+    return lines and {"start": int(lines[1]), "end": int(lines[2]), "branches": int(branches[1]) if branches else None}
 
 
 def health_details(item, start, lines):
@@ -727,10 +740,12 @@ def health_details(item, start, lines):
     if listed not in (None, len(evidence)):
         raise UnreadableLine(counted)
     item.update(evidence=evidence, evidence_total=len(evidence) if total is None else total)
+    item["span"] = health_span(item)
 
 
 def health_section(name):
-    return {"name": name, "checked": None, "commit": "", "cost": "", "coverage": "", "items": [], "ignored": 0}
+    return {"name": name, "checked": None, "commit": "", "cost": "", "coverage": "", "items": [], "ignored": 0,
+            "error": None}
 
 
 def parse_health_section(name, lines):
@@ -791,9 +806,18 @@ def parse_health_section(name, lines):
     return out
 
 
-def parse_health(text):
+def is_health_section(lines):
+    """Whether health.py wrote the section: it has the script's first line or one of its headings."""
+    texts = [line.rstrip() for _, line in lines if line.strip()]
+    return bool(texts) and (match_any(HEALTH_HEADER, texts[0]) is not None
+                            or any(t.startswith("### ") and t[4:] in HEALTH_HEADINGS for t in texts))
+
+
+def parse_health(text, repos=()):
     """HEALTH.md -> one dict per `## <repository>`, in the file's order. Text above the first is not read, nor is a
-    second section of the same name: health.py uses the first. Raises UnreadableLine."""
+    second section of the same name: health.py uses the first. A section that health.py did not write, such as a
+    person's notes, is left out unless it is named like one of `repos`. One with a line that cannot be read has no
+    items and names the line in `error`."""
     found, name = {}, None
     for number, line in enumerate(text.splitlines(), 1):
         if line.startswith("## "):
@@ -802,7 +826,15 @@ def parse_health(text):
             found.setdefault(name, body)
         elif name is not None:
             body.append((number, line))
-    return [parse_health_section(name, lines) for name, lines in found.items()]
+    out = []
+    for name, lines in found.items():
+        if name not in repos and not is_health_section(lines):
+            continue
+        try:
+            out.append(parse_health_section(name, lines))
+        except UnreadableLine as e:
+            out.append(dict(health_section(name), error=f"HEALTH.md:{e.number}: cannot read this line"))
+    return out
 
 
 # ---------- rex ----------
@@ -1421,15 +1453,13 @@ def waiting_items(topics):
 
 def build_health(home, project):
     """The health ledger by repository: those of the Repos table in its order, then names only the ledger has.
-    A ledger that cannot be read gives `error` and no items."""
+    `error` is there when the file itself cannot be read; a section that cannot be read has its own."""
     found, error = {}, None
     try:
         with open(os.path.join(home, ".the-factory", "HEALTH.md"), encoding="utf-8", newline="") as f:
-            found = {s["name"]: s for s in parse_health(f.read())}
+            found = {s["name"]: s for s in parse_health(f.read(), project["repos"])}
     except FileNotFoundError:  # no check has run in this home
         pass
-    except UnreadableLine as e:
-        error = f"HEALTH.md:{e.number}: cannot read this line"
     except UnicodeDecodeError:
         error = "HEALTH.md: not UTF-8"
     except OSError as e:
