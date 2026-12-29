@@ -126,6 +126,7 @@ ul.plain{list-style:none;padding:0}
 .nv:hover,.tp:hover{background:var(--inset);color:var(--strong)}
 .nv[aria-current],.tp[aria-current]{background:var(--hl)}
 .nv i{margin-inline-start:auto;font-style:normal;background:var(--peach);color:var(--main);font-weight:700;font-size:12px;border-radius:9px;padding:0 7px}
+.nv i.q{background:var(--inset);color:var(--strong)}
 .gl{font-size:12.5px;color:var(--sub);padding:16px 8px 4px;font-weight:500}
 .gl span{opacity:.8;margin-inline-start:3px}
 .gl.top{color:var(--strong);font-weight:600;font-size:13.5px;padding-bottom:0}
@@ -282,6 +283,35 @@ button.ln:hover{background:var(--mauve);color:var(--onacc)}
 .ac{display:grid;grid-template-columns:18px 64px minmax(0,1fr);gap:8px;padding:8px 16px;border-bottom:1px solid var(--s0);font-size:13px}
 .was{font-weight:600;color:var(--blue-fg);margin-inline-start:4px}
 .db{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 22px;border-top:1px solid var(--s0);background:var(--side);flex:none}
+
+/* Health: the inbox's list and detail (.ib, .it, .dt), a finding in each */
+.it.hi{grid-template-columns:34px minmax(0,1fr) auto}
+.it.hi .pill{justify-self:start}
+.dt .fix{align-self:stretch}
+.dt .bk{margin-top:6px}
+.dt .bk .kv{align-items:baseline}
+.dt .bk .kv dd{color:var(--text)}
+.dt .bk .row{align-items:baseline}
+/* What is wrong: the one line set larger than body text. */
+.ld{font-size:15px;line-height:1.5;color:var(--strong);max-width:68ch}
+/* What to do: the existing .note, with its heading and a command that fits it. */
+.fix{padding:12px 14px;color:var(--strong)}
+.fix .copyline{margin:8px 0 0}
+.fix .copyline code{background:var(--main)}
+/* Proof: one frame per file. Inside it .df, .dh, .dr and .nt are the review screen's own. */
+.pfs{display:flex;flex-direction:column;gap:10px;align-self:stretch}
+.pf{border:1px solid var(--s0);border-radius:6px;overflow:hidden;background:var(--main)}
+.pf .dh{display:flex;flex-wrap:wrap;gap:0 14px;justify-content:space-between;padding:4px 12px;white-space:normal;overflow-wrap:anywhere;color:var(--strong)}
+.pf .dh .d{font-family:Inter,system-ui,sans-serif}
+.pf .df{padding-block:5px}
+.pf .dr{grid-template-columns:52px minmax(max-content,1fr)}
+.pf .dr .d{font-family:Inter,system-ui,sans-serif}
+.pf .nt{margin:1px 12px 5px 52px;padding:1px 10px;font-size:13px;border-width:0 0 0 3px;border-color:var(--s1);border-radius:0}
+.pf .pl-row{display:block;padding:0 12px;overflow-wrap:anywhere}
+.pf .more{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;padding:7px 12px;border-top:1px solid var(--s0)}
+/* Bookkeeping: small, after a line, below everything else. */
+.bk{border-top:1px solid var(--s0);padding-top:12px;font-size:13px;color:var(--sub);align-self:stretch}
+.bk .linkbtn,.pf .more .linkbtn{min-height:24px}
 
 /* Cost and history */
 .ct{width:100%;border-collapse:collapse}

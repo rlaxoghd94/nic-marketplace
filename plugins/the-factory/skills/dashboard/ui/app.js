@@ -4,7 +4,7 @@
 //
 // Each screen counts one kind of thing, because tasks run side by side and one topic holds several states at once:
 //   sidebar: topics (the most urgent state wins) · inbox: things that need your answer · topic: tasks ·
-//   review: changed files of one attempt · cost: topics.
+//   review: changed files of one attempt · health: open items of /the-factory:check-health · cost: topics.
 'use strict';
 
 const MOCK = new URLSearchParams(location.search).has('mock');
@@ -71,6 +71,13 @@ function elapsed(iso) {
   return m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`;
 }
 const since = (iso) => (iso ? `<span data-started="${esc(iso)}">${elapsed(iso)}</span>` : '');
+// The health ledger has dates without a time: count calendar days, so that a check made today is not "14h ago".
+function daysAgo(date) {
+  const now = new Date(nowMs());
+  const n = Math.round((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - Date.parse(date)) / 86400000);
+  return isNaN(n) ? '–' : `${Math.max(0, n)}d`;
+}
+const sinceDay = (date) => (date ? `<span data-day="${esc(date)}">${daysAgo(date)}</span>` : '');
 const shortId = (id) => String(id || '').replace(/^block:/, '').slice(-8);
 let toastTimer;
 // A failure stays until it is dismissed (click, Escape) or replaced; a confirmation fades.
@@ -136,6 +143,7 @@ async function focusPane(id, name) {
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'cost') return { view: 'cost' };
+  if (parts[0] === 'health') return { view: 'health', repo: parts[1] || '', id: parts[2] || '' };
   if (parts[0] === 'topic' && parts[1]) {
     if (parts[2] === 'attempt' && /^\d+$/.test(parts[3] || '')) return { view: 'review', topic: parts[1], n: +parts[3] };
     if (parts[2] === 'cost') return { view: 'tcost', topic: parts[1] };
@@ -148,6 +156,7 @@ const topicHref = (t) => `#/topic/${encodeURIComponent(t)}`;
 const reportHref = (t, n) => `#/topic/${encodeURIComponent(t)}/attempt/${n}`;
 const liveHref = (t, task) => `#/topic/${encodeURIComponent(t)}/changes${task ? `/${encodeURIComponent(task)}` : ''}`;
 const topicCostHref = (t) => `#/topic/${encodeURIComponent(t)}/cost`;
+const healthHref = (repo, id) => `#/health/${encodeURIComponent(repo)}/${encodeURIComponent(id)}`;
 const findTopic = (name) => (S && S.topics || []).find((t) => t.name === name) || null;
 const rexOn = () => !!(S && S.rex && S.rex.available);
 
@@ -244,6 +253,7 @@ function sidebar(rt) {
   const topics = S.topics || [];
   const groups = [['waiting', 'Waiting on you'], ['working', 'Working'], ['shipped', 'Shipped'], ['dropped', 'Dropped']];
   const waitingCount = (S.waiting || []).length;
+  const hot = healthHot();
   const link = (t) => {
     const b = bucketOf(t);
     const cur = rt.topic === t.name;
@@ -262,6 +272,7 @@ function sidebar(rt) {
   return `<nav class="rail" aria-label="Factory home and topics">
     <a class="brand" href="#/" aria-label="the-factory, to the inbox" data-k="brand"><img class="lk" src="/ui/logo/lockup-${dark() ? 'dark' : 'light'}.svg" alt="" width="151" height="28"><img class="ic" src="/ui/logo/icon-${dark() ? 'dark' : 'light'}.svg" alt="" width="28" height="28"></a>
     <a class="nv" href="#/" data-k="nav-inbox"${rt.view === 'inbox' ? ' aria-current="page"' : ''}>Inbox${waitingCount ? `<i>${waitingCount}<span class="vh"> waiting on you</span></i>` : ''}</a>
+    <a class="nv" href="#/health" data-k="nav-health"${rt.view === 'health' ? ' aria-current="page"' : ''}>Health${hot ? `<i class="q">${hot}<span class="vh"> P0 or P1 open</span></i>` : ''}</a>
     <a class="nv" href="#/cost" data-k="nav-cost"${rt.view === 'cost' ? ' aria-current="page"' : ''}>Cost and history</a>
     <div class="gl top">Topics</div>${topics.length ? lists : '<div class="d gl">No topics yet.</div>'}
     <div class="ft">
@@ -868,6 +879,99 @@ function reviewView(name, n, routeTask) {
       <aside class="ra" aria-label="${live ? 'The task of this file' : 'The report'}"><div class="rz" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the side panel. Drag to resize, press twice to reset. Arrow keys resize it; Home resets it." data-k="rz"></div>${live ? `<div class="sdb">${liveAside(topic, cur)}</div>` : reviewAside(vk, name, topic, r, check)}</aside></div>${bar}</main>`;
 }
 
+// ---------- health: the open items of the last check, by repository ----------
+const SEVS = ['P0', 'P1', 'P2'];
+const FOUND_BY = {
+  review: 'Agent review, confirmed by a second agent', lint: 'Linter',
+  cycle: 'Import analysis by the script', complexity: 'Line and branch count by the script',
+};
+const healthRepos = () => (S.health && S.health.repos) || [];
+const healthHot = () => healthRepos().reduce((n, r) => n + r.items.filter((i) => i.sev === 'P0' || i.sev === 'P1').length, 0);
+const bySeverity = (items) => [...items].sort((a, b) => SEVS.indexOf(a.sev) - SEVS.indexOf(b.sev));
+const sevPill = (sev) => `<span class="pill sev${{ P0: ' red', P1: ' peach' }[sev] || ''}">${esc(sev)}</span>`;
+const plain = (title) => esc(title).replace(/`/g, ''); // a title is set in bold: no code marks inside it
+const healthPlace = (i) => (i.path === '-' ? i.function : [i.path, i.function].filter((x) => x && x !== '-').join(' '));
+const copyLink = (text, k) => `<button type="button" class="linkbtn" data-act="copy-text" data-text="${esc(text)}" data-k="${k}">Copy</button>`;
+
+function healthRow(repo, i, picked) {
+  return `<button type="button" class="it hi${picked ? ' on' : ''}" data-act="health" data-href="${esc(healthHref(repo.name, i.id))}" data-k="hi-${esc(repo.name)}-${esc(i.id)}"${picked ? ' aria-current="true"' : ''}>
+    ${sevPill(i.sev)}<b class="wrap">${plain(i.title)}</b><span class="d">${sinceDay(i.since)}</span>
+    <span class="x d wrap"><span class="mono">${esc(i.id)}</span> · <span class="mono">${esc(healthPlace(i))}</span> · ${i.source === 'cycle' ? 'import cycle' : esc(i.source)}</span></button>`;
+}
+function healthGroup(repo, picked) {
+  if (!repo.checked && !repo.items.length) {
+    return `<div class="gh">${esc(repo.name)} <span>never checked</span></div>
+      <p class="d pad">Run <span class="mono">/the-factory:check-health</span> in a Claude session inside this repository.</p>`;
+  }
+  const facts = [
+    repo.checked ? `checked ${sinceDay(repo.checked)} ago${repo.commit ? ` at <span class="mono">${esc(repo.commit)}</span>` : ''}` : '',
+    ...SEVS.map((sev) => [repo.items.filter((i) => i.sev === sev).length, sev]).filter(([n]) => n).map(([n, sev]) => `${n} ${sev}`),
+    esc(repo.coverage),
+  ].filter(Boolean).join(' · ');
+  return `<div class="gh">${esc(repo.name)} <span>${facts}</span></div>
+    ${repo.items.length ? bySeverity(repo.items).map((i) => healthRow(repo, i, i === picked)).join('') : '<p class="d pad">Nothing is open in this repository.</p>'}`;
+}
+function healthProof(i, key) {
+  const frame = (head, body, more = '') => `<div class="pf"><div class="df" style="padding:0"><div class="dh">${head}</div></div>${body}${more}</div>`;
+  const line = (n, html) => `<div class="dr"><span class="ln">${n}</span>${html}</div>`;
+  const span = i.source === 'complexity' && i.evidence.length === 1 && /(\d+)-(\d+)$/.exec(i.evidence[0].note);
+  if (span) { // a long function: where it starts and ends says more than its first line
+    const [from, to] = [+span[1], +span[2]];
+    const branches = /\d+ branches/.exec(i.title);
+    return `<div class="pfs">${frame(`<span>${esc(i.evidence[0].path)}</span>`, `<div class="df">${line(from, `<span class="d"><code>${esc(i.function)}()</code> starts</span>`)}${line('⋮', `<span class="d">${plural(to - from + 1, 'line')}${branches ? `, ${branches[0]}` : ''}</span>`)}${line(to, '<span class="d">ends</span>')}</div>`)}</div>`;
+  }
+  const left = i.evidence_total - i.evidence.length;
+  const listed = left > 0 && i.source === 'lint'; // one rule in many files: the places, without their code
+  const files = new Map();
+  if (!listed) i.evidence.forEach((e) => files.set(e.path, [...(files.get(e.path) || []), e]));
+  const frames = [...files].map(([path, lines]) => {
+    // Which way an import goes is said beside the file; any other note stays under its line.
+    const aside = i.source === 'cycle' && lines.length === 1 ? lines[0].note : '';
+    const id = `hp-${key}-${esc(path)}`;
+    return frame(`<span>${esc(path)}</span>${aside ? `<span class="d">${md(aside)}</span>` : ''}`,
+      `<div class="df" tabindex="0" role="group" aria-label="Lines from ${esc(path)}" data-k="${id}" data-sx="${id}">${lines.map((e) => line(e.line, `<code>${esc(e.code)}</code>`)
+        + (e.note && !aside ? `<div class="nt"><div class="wrap">${md(e.note)}</div></div>` : '')).join('')}</div>`);
+  });
+  if (left > 0) {
+    frames.unshift(frame(`<span class="d">First ${i.evidence.length} of ${i.evidence_total} places</span>`,
+      listed ? `<div class="df">${i.evidence.map((e) => `<span class="pl-row">${esc(e.path)}<span class="d mono">:${e.line}</span></span>`).join('')}</div>` : '',
+      i.rerun ? `<div class="more d"><span>${left} more. List them all:</span><span class="mono wrap">${esc(i.rerun)}</span>${copyLink(i.rerun, 'h-rerun')}</div>` : ''));
+  }
+  return frames.length ? `<div class="pfs">${frames.join('')}</div>` : '';
+}
+function healthDetail(repo, i) {
+  const cmd = /^`([^`]+)`$/.exec(i.fix); // the whole fix is one command: show it ready to copy
+  const dismiss = `/the-factory:check-health ignore ${i.id}`;
+  const checks = `open after ${plural(i.checks, 'check')}`;
+  return `<div class="row">${sevPill(i.sev)}<span class="mono d">${esc(i.id)}</span><span class="d">in ${esc(repo.name)}</span></div>
+    <h2 class="dt-h wrap">${plain(i.title)}</h2>${i.problem ? `<p class="ld wrap">${md(i.problem)}</p>` : ''}
+    ${i.fix ? `<div class="note fix"><h3>What to do</h3>${cmd
+    ? `<div class="copyline"><code>${esc(cmd[1])}</code><button type="button" class="btn" data-act="copy-text" data-text="${esc(cmd[1])}" data-k="h-fix">Copy</button></div>`
+    : `<p class="wrap">${md(i.fix)}</p>`}</div>` : ''}
+    ${healthProof(i, `${esc(repo.name)}-${esc(i.id)}`)}
+    <div class="bk"><dl class="kv tight"><dt>Found by</dt><dd>${FOUND_BY[i.source] || esc(i.source)}</dd>
+      <dt>First seen</dt><dd>${i.since ? `${esc(i.since)}, ` : ''}${checks}</dd>
+      <dt>To dismiss</dt><dd class="row"><span class="mono wrap">${esc(dismiss)}</span>${copyLink(dismiss, 'h-dismiss')}</dd></dl></div>`;
+}
+function healthView(rt) {
+  const page = (facts, body) => `<main class="main" id="main"><header class="hd"><h1>Health</h1>${facts ? `<span class="d">${facts}</span>` : ''}</header>${body}</main>`;
+  if (S.health && S.health.error) {
+    return page('', `<div class="sc" data-s="health"><div class="empty"><p class="wrap">${esc(S.health.error)}</p>
+      <p class="d">Fix the file by hand; the dashboard only reads it.</p></div></div>`);
+  }
+  const repos = healthRepos();
+  const all = repos.flatMap((repo) => repo.items.map((item) => ({ repo, item, sev: item.sev })));
+  // The address names the item; without one, or when it is gone, the most serious item is open.
+  const cur = all.find((x) => x.repo.name === rt.repo && x.item.id === rt.id) || bySeverity(all)[0];
+  const hot = healthHot();
+  const list = `${repos.map((repo) => healthGroup(repo, cur && cur.item)).join('')}
+    <p class="d pad">Read from <span class="mono">.the-factory/HEALTH.md</span>. A repository is listed when it is in the Repos table of PROJECT.md. Items leave this list when a later check finds them fixed, or when you dismiss them.</p>`;
+  return page(`${plural(repos.length, 'repository', 'repositories')} · ${plural(all.length, 'open item')} · ${hot} ${hot === 1 ? 'is' : 'are'} P0 or P1`,
+    cur ? `<div class="ib"><div class="l" data-s="health-list">${list}</div>
+      <section class="dt" data-s="health-${esc(cur.repo.name)}-${esc(cur.item.id)}" aria-label="The chosen finding">${healthDetail(cur.repo, cur.item)}</section></div>`
+      : `<div class="sc" data-s="health-list">${list}</div>`);
+}
+
 // ---------- cost and history: topics side by side ----------
 function usageDetail(topic) {
   const u = topic.usage;
@@ -920,7 +1024,7 @@ function render() {
   const fk = focusK && app.contains(focusK) ? focusK.dataset.k : null;
   const ta = $('#note-ta');
   const draft = ta ? { text: ta.value, a: ta.selectionStart, b: ta.selectionEnd } : null;
-  const view = rt.view === 'topic' ? topicView(rt.topic) : rt.view === 'review' ? reviewView(rt.topic, rt.n, rt.task) : rt.view === 'tcost' ? topicCostView(rt.topic) : rt.view === 'cost' ? costView() : inboxView();
+  const view = rt.view === 'topic' ? topicView(rt.topic) : rt.view === 'review' ? reviewView(rt.topic, rt.n, rt.task) : rt.view === 'tcost' ? topicCostView(rt.topic) : rt.view === 'cost' ? costView() : rt.view === 'health' ? healthView(rt) : inboxView();
   app.innerHTML = sidebar(rt) + view;
   app.querySelectorAll('[data-s]').forEach((el) => { if (tops.has(el.dataset.s)) el.scrollTop = tops.get(el.dataset.s); });
   app.querySelectorAll('[data-sx]').forEach((el) => {
@@ -934,13 +1038,14 @@ function render() {
   if (fk) { const el = app.querySelector(`[data-k="${CSS.escape(fk)}"]`); if (el) el.focus({ preventScroll: true }); }
   window.scrollTo(0, y);
   const n = (S.waiting || []).length;
-  const where = rt.view === 'review' ? `${rt.n == null ? 'Changes' : `Attempt ${rt.n}`} · ${rt.topic}` : rt.view === 'topic' ? rt.topic : rt.view === 'tcost' ? `Cost · ${rt.topic}` : rt.view === 'cost' ? 'Cost and history' : 'Inbox';
+  const where = rt.view === 'review' ? `${rt.n == null ? 'Changes' : `Attempt ${rt.n}`} · ${rt.topic}` : rt.view === 'topic' ? rt.topic : rt.view === 'tcost' ? `Cost · ${rt.topic}` : rt.view === 'cost' ? 'Cost and history' : rt.view === 'health' ? 'Health' : 'Inbox';
   document.title = `${n ? `(${n}) ` : ''}${where} · the-factory`;
   need(rt);
 }
 
 function tick() {
   document.querySelectorAll('[data-started]').forEach((el) => { el.textContent = elapsed(el.dataset.started); });
+  document.querySelectorAll('[data-day]').forEach((el) => { el.textContent = daysAgo(el.dataset.day); });
 }
 
 // Fetch what the current page shows and does not have yet. Each answer renders again, which asks again.
@@ -1151,6 +1256,11 @@ function toggleRead() {
   render();
 }
 
+// On a narrow window the chosen item is below the list: go to it.
+function showDetail() {
+  if (matchMedia('(max-width:900px)').matches) { const d = $('.dt'); if (d) d.scrollIntoView({ block: 'start' }); }
+}
+
 document.addEventListener('click', async (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
@@ -1169,7 +1279,13 @@ document.addEventListener('click', async (ev) => {
   if (act === 'pick') {
     ui.pick = el.dataset.key;
     render();
-    if (matchMedia('(max-width:900px)').matches) { const d = $('.dt'); if (d) d.scrollIntoView({ block: 'start' }); }
+    showDetail();
+    return;
+  }
+  if (act === 'health') { // not location.hash: the page would jump to its heading and leave the list
+    if (location.hash !== el.dataset.href) history.pushState(null, '', el.dataset.href);
+    render();
+    showDetail();
     return;
   }
   if (act === 'task') {
@@ -1225,6 +1341,10 @@ document.addEventListener('click', async (ev) => {
   if (act === 'copy-cmd') {
     const ok = await copy(el.dataset.cmd);
     return toast(ok ? `Copied ${el.dataset.cmd}. Send it in a Claude session in this home.` : `Copy failed: type ${el.dataset.cmd} yourself.`, !ok);
+  }
+  if (act === 'copy-text') {
+    const ok = await copy(el.dataset.text);
+    return toast(ok ? 'Copied.' : `Copy failed: type ${el.dataset.text} yourself.`, !ok);
   }
   if (act === 'close') return closeModal();
   if (act === 'copy-line') {
