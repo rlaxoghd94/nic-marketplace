@@ -34,8 +34,8 @@ from dataclasses import dataclass, field
 from datetime import date
 
 import usage
-from health_base import (HealthError, ResultError, file_hash, git, is_scratch, listed_files, nul_list, read_lines,
-                         repo_path, write_atomic)
+from health_base import (HealthError, ResultError, file_hash, git, is_scratch, listed_files, nul_list, pipe_rows,
+                         read_lines, repo_path, write_atomic)
 
 # Constants and strings
 
@@ -339,22 +339,6 @@ def language(home):
     if is_scratch(home):  # it has no PROJECT.md
         return "en"
     return "ko" if re.search(r"(?m)^language:[ \t]*ko\s*$", read_profile(home)) else "en"
-
-
-def pipe_rows(text):
-    """The cells of every table row in `text`, rule rows left out. `\\|` stays in its cell and becomes `|`."""
-    rows = []
-    for line in text.split("\n"):
-        line = line.strip()
-        if not line.startswith("|"):
-            continue
-        cells = re.split(r"(?<!\\)\|", line[1:])
-        if len(cells) > 1 and not cells[-1]:
-            cells.pop()
-        cells = [c.strip().replace("\\|", "|") for c in cells]
-        if not all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
-            rows.append(cells)
-    return rows
 
 
 def cell(value):

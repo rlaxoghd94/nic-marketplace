@@ -3,6 +3,7 @@ Standard library only.
 """
 import hashlib
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -54,6 +55,22 @@ def listed_files(top):
     listed = dict.fromkeys(nul_list(git(top, "ls-files", "--cached", "--others", "--exclude-standard", "-z")))
     full = {path: os.path.join(top, path) for path in listed}
     return [path for path in listed if os.path.isfile(full[path]) or os.path.islink(full[path])]
+
+
+def pipe_rows(text):
+    """The cells of every table row in `text`, rule rows left out. `\\|` stays in its cell and becomes `|`."""
+    rows = []
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = re.split(r"(?<!\\)\|", line[1:])
+        if len(cells) > 1 and not cells[-1]:
+            cells.pop()
+        cells = [c.strip().replace("\\|", "|") for c in cells]
+        if not all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
+            rows.append(cells)
+    return rows
 
 
 def read_lines(top, path):
