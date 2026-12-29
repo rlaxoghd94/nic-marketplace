@@ -364,7 +364,8 @@ class StateTests(Case):
             "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "map_left": [],
             "files": {}, "units": {},
             "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
-            "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True})
+            "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True,
+            "name": "", "costs_partial": False, "unread": []})
 
     def test_the_empty_state_is_not_shared(self):
         health_run.load_state(self.folder)["costs"]["map"] = 1.0
@@ -647,6 +648,18 @@ class NextTests(NextCase):
         self.assertTrue(os.path.exists(first[0]["brief"]))
         self.finish(ctx, "unit-a-r1")
         self.assertEqual(health_run.next_tasks(ctx), first[1:])
+
+    def test_old_work_file_is_not_taken_for_a_new_result(self):
+        ctx = self.ctx(map=None)
+        (first,) = health_run.next_tasks(ctx)
+        with open(first["work"], "w", encoding="utf-8") as f:
+            f.write("STATUS: DONE\nnot a map\n")
+        self.assertEqual(health_run.next_tasks(ctx), [first])
+        self.assertTrue(os.path.exists(first["work"]))  # it waits to be taken
+        health_run.give_up(ctx, first["id"])
+        health_run.start_check(ctx)
+        self.assertEqual(health_run.next_tasks(ctx), [first])
+        self.assertFalse(os.path.exists(first["work"]))
 
     def test_units_in_a_ring_come_together(self):
         ctx = self.after_settings({"a": ["b"], "b": ["a"], "c": ["a"]})

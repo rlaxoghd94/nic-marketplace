@@ -95,6 +95,23 @@ class Lint(Case):
         self.assertEqual(one["evidence"][1]["line"], 1)  # the ledger has no line 0
         self.survives_the_ledger([one])
 
+    def test_code_of_a_long_line_is_cut(self):
+        self.write({"a.js": "x" * 200 + "\n" + "y" * 201 + "\n"})
+        (one,), _ = self.items([health.lint_hit("a.js", n, "semi", "m") for n in (1, 2)])
+        self.assertEqual([place["code"] for place in one["evidence"]], ["x" * 200, "y" * 199 + "…"])
+
+    def test_rerun_is_the_command_that_found_it(self):
+        hits = [dict(health.lint_hit("a.py", 1, rule, "m"), command=command)
+                for rule, command in (("F1", "ruff"), ("semi", "eslint"), ("-", "ruff"), ("-", "eslint"))]
+        items, _ = self.items(hits, commands=("ruff", "eslint"))
+        self.assertEqual({i["function"]: i["rerun"] for i in items}, {"F1": "ruff", "semi": "eslint", "-": "ruff"})
+
+    def test_rules_the_ledger_knows_are_kept_over_the_limit(self):
+        hits = [health.lint_hit("a.py", 1, "E%03d" % rule, "x") for rule in range(1, 13)]
+        items, more = self.items(hits, keep={"E012", "gone"})
+        self.assertEqual([i["function"] for i in items], ["E%03d" % rule for rule in (*range(1, 11), 12)])
+        self.assertEqual(more, 1)
+
     def test_order_of_the_hits_does_not_matter(self):
         hits = [health.lint_hit(path, n, rule, "x")
                 for path in ("b.py", "a.py") for n in (10, 9) for rule in ("E1", "F1")]
@@ -136,6 +153,10 @@ class Cycles(Case):
     def test_files_outside_the_areas_do_not_count(self):
         self.assertEqual(self.items("a", [edge("a/x.py", "setup.py", 1), edge("setup.py", "a/x.py", 1)]), [])
 
+    def test_an_area_may_have_any_name(self):
+        (one,) = self.items(["settings", "a"], [edge("a/x.py", "settings/x.py", 1), edge("settings/x.py", "a/x.py", 1)])
+        self.assertEqual(one["function"], "a <-> settings")
+
     def test_six_directions_and_separate_rings(self):
         edges = [edge(a + "/x.py", b + "/x.py", 1) for a in "abc" for b in "abc" if a != b]
         self.assertEqual([len(i["evidence"]) for i in self.items("abc", edges)], [6])
@@ -154,7 +175,7 @@ class Cycles(Case):
 class LongFunctions(Case):
     def items(self, text, churn=None, **more):
         self.write({"a.py": text})
-        return health_checks.long_function_items(self.repo, ["a.py"], churn or {}, **more)
+        return health_checks.long_function_items(self.repo, ["a.py"], churn or {}, **more)[0]
 
     def test_length_and_branch_limits(self):
         items = self.items(fn("ok", lines=80) + fn("long", lines=81) + fn("branchy", ifs=16) + fn("fine", ifs=15))
@@ -184,14 +205,15 @@ class LongFunctions(Case):
 
     def test_files_that_are_not_readable_python(self):
         self.write({"bad.py": "def f(:\n" * 90, "a.js": fn("f", lines=90)})
-        self.assertEqual(health_checks.long_function_items(self.repo, ["bad.py", "a.js", "gone.py"], {}), [])
+        self.assertEqual(health_checks.long_function_items(self.repo, ["bad.py", "a.js", "gone.py"], {}),
+                         ([], ["bad.py"]))
 
     def test_same_result_for_any_order_of_paths(self):
         self.write({"b.py": fn("g", lines=99), "a.py": fn("z", lines=99) + fn("b", lines=99)})
-        got = health_checks.long_function_items(self.repo, ["b.py", "a.py"], {})
+        got, _ = health_checks.long_function_items(self.repo, ["b.py", "a.py"], {})
         self.assertEqual([(i["path"], i["function"]) for i in got], [("a.py", "b"), ("a.py", "z"), ("b.py", "g")])
         self.assertEqual(json.dumps(got),
-                         json.dumps(health_checks.long_function_items(self.repo, ["a.py", "b.py"], {})))
+                         json.dumps(health_checks.long_function_items(self.repo, ["a.py", "b.py"], {})[0]))
 
     def test_what_counts_as_a_branch(self):
         for source, count in (
@@ -237,6 +259,13 @@ class NotChecked(unittest.TestCase):
             self.assertNotIn("web", rings)
             self.assertIn("Go, TypeScript", functions)
             self.assertNotIn("Rust", functions)
+
+
+    def test_python_that_cannot_be_parsed(self):
+        for lang in ("en", "ko"):
+            (line,) = self.lines(["app"], ["app/a.py"], lang=lang, unparsed=["app/%d.py" % n for n in range(12)])
+            self.assertIn("app/0.py, app/1.py", line)
+            self.assertTrue(line.endswith("app/9.py (+2)"), line)
 
 
 class Strings(unittest.TestCase):

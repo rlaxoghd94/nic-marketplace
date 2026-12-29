@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 from health_base import HealthError, ResultError, file_hash, pipe_rows, read_lines, repo_path, write_atomic
-from health_checks import LINT_PLACES, LONG_LINES, MAX_BRANCHES
+from health_checks import LINT_PLACES, LONG_LINES, MAX_BRANCHES, MAX_CODE
 from health_map import (STR as MAP_STR, TABLES as MAP_TABLES, Map, assign, candidates as map_candidates,
                         changed_settings, folder_summary, merge_update, one_line, owners, parse_map, problems,
                         render_map, row_names, stale)
@@ -26,7 +26,6 @@ DEEP_ROLES = ("entry", "core", "adapter")  # read more than once
 ROLE_ORDER = (*DEEP_ROLES, "support", "settings")
 TASK_ORDER = ("map", "verify", "link", "unit")
 MAX_SUGGESTIONS = 3  # kept for a unit
-MAX_CODE = 200  # characters of an evidence line in a brief; a minified file is one line
 LANGUAGES = {"en": "English", "ko": "Korean"}  # what the texts in a work file are written in
 
 SEVERITIES = ("P0", "P1", "P2")
@@ -35,10 +34,9 @@ ANSWERS = ("still", "resolved", "unchecked")
 VERDICTS = ("confirmed", "refuted")
 SUMMARY_PARTS = ("Provides", "Expects", "Uses")
 FINDING_PARTS = ("severity", "file", "function", "kind", "title", "scenario", "fix")  # `evidence` follows them
-# The tables of the work files. "Findings" is a table only in the single work file that health.py's parse_result reads.
+# The tables of the work files.
 RESULT_COLUMNS = {
     "Open items": ("id", "answer", "evidence"),
-    "Findings": ("severity", "file", "function", "kind", "scenario", "fix"),
     "Suggestions": ("file", "function", "suggestion"),
 }
 VERDICT_COLUMNS = ("candidate", "verdict", "severity", "evidence")
@@ -47,6 +45,9 @@ EMPTY_STATE = {
     "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "map_left": [], "files": {},
     "units": {}, "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
     "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True,
+    # Of health.py: the repository's name, whether the cost of some agent is unknown, and the files that nobody read in
+    # full in the last check that ran agents. A state from before them does not have them.
+    "name": "", "costs_partial": False, "unread": [],
 }
 
 # The reasons of a ResultError by its `what`, and of an unreadable state.
@@ -153,14 +154,6 @@ def split_headings(text, titles, mark="##"):
         if title not in titles:
             raise ResultError("bad_title", "%s %s" % (mark, title))
     return pieces[0], dict(zip(found, pieces[2::2]))
-
-
-def result_parts(text):
-    """The text under each of the four headings of the single work file that health.py's parse_result reads."""
-    status = re.search(r"(?m)^STATUS:(.*)$", text)
-    if not status or status[1].strip() != "DONE":
-        raise ResultError("bad_status")
-    return split_headings(text, (*RESULT_COLUMNS, "Not read"))[1]
 
 
 def read_status(text):
@@ -678,6 +671,8 @@ def next_tasks(ctx):
     tasks = [listing(ctx, name) for name in sorted(out, key=lambda name: order(name, out[name]))]
     os.makedirs(ctx.work, exist_ok=True)
     for task in tasks:
+        if fresh and os.path.exists(task["work"]):  # ids come again; an old file must not pass for the new result
+            os.remove(task["work"])
         if fresh or not os.path.exists(task["brief"]):
             write_atomic(task["brief"], brief_text(ctx, task))
     if fresh:  # after the briefs: a task is out only when its brief is there

@@ -5,9 +5,11 @@ and `checks`. Standard library only.
 import ast
 import collections
 import os
+import sys
 import warnings
 
 from health_base import read_lines
+from health_units import components, readable
 
 LONG_LINES = 80
 MAX_BRANCHES = 15
@@ -16,8 +18,10 @@ HOT_COMMITS = 3
 CHURN_DAYS = 30
 LINT_PLACES = 3
 CYCLE_PLACES = 6
+MAX_CODE = 200  # characters of an evidence line; a minified file is one line
+MAX_PATHS = 10  # named in one line for the report
 
-# The languages by file extension, and those whose imports the script reads.
+# The languages by file extension.
 LANGUAGES = {
     ".py": "Python", ".kt": "Kotlin", ".kts": "Kotlin", ".java": "Java",
     ".js": "JavaScript", ".jsx": "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript",
@@ -28,7 +32,6 @@ LANGUAGES = {
     ".exs": "Elixir", ".erl": "Erlang", ".hs": "Haskell", ".lua": "Lua", ".pl": "Perl", ".r": "R", ".jl": "Julia",
     ".zig": "Zig", ".sh": "Shell", ".bash": "Shell", ".zsh": "Shell", ".ps1": "PowerShell",
 }
-IMPORTS_READ = {"Python", "Kotlin", "Java", "JavaScript", "TypeScript"}
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 # match_case is not there before Python 3.10
@@ -56,6 +59,7 @@ STR = {
         "long_fix": "Split it into smaller functions that do one thing each.",
         "imports_not_read": "Import rings: the imports of these areas cannot be read: {areas}",
         "functions_not_measured": "Long functions: only Python is measured, not {languages}",
+        "python_not_parsed": "Long functions: these files are not Python that {version} can read: {paths}",
     },
     "ko": {
         "lint_title": "{rule} · {n}곳",
@@ -74,6 +78,7 @@ STR = {
         "long_fix": "한 가지 일만 하는 작은 함수로 나눕니다.",
         "imports_not_read": "순환 import: 다음 영역은 import를 읽지 못합니다: {areas}",
         "functions_not_measured": "긴 함수: Python만 잽니다. 재지 않은 언어: {languages}",
+        "python_not_parsed": "긴 함수: 다음 파일은 {version}의 문법으로 읽지 못합니다: {paths}",
     },
 }
 
@@ -88,8 +93,13 @@ def in_order(items):
     return sorted(items, key=lambda item: (item["source"], item["path"], item["function"]))
 
 
+def clipped(code):
+    code = code.strip()
+    return code if len(code) <= MAX_CODE else code[:MAX_CODE - 1] + "…"
+
+
 def place(path, line, code, note):
-    return {"path": path, "line": line, "code": code.strip(), "note": " ".join(note.split())}
+    return {"path": path, "line": line, "code": clipped(code), "note": " ".join(note.split())}
 
 
 def line_text(lines, number):
@@ -99,53 +109,45 @@ def line_text(lines, number):
 
 # Lint
 
-def lint_items(top, lint, lang="en"):
-    """One item for each of the rules with the most violations, and how many rules are left over."""
+def lint_items(top, lint, lang="en", keep=()):
+    """One item for each of the rules with the most violations, and how many rules are left over. The rules in `keep`
+    get one too: an item in the ledger must not seem to be gone because other rules have more. A hit may name the
+    `command` that found it."""
     s = STR[lang]
     rules = collections.defaultdict(list)
     for hit in lint["hits"]:
         # some linters print line 0 for a whole file; the ledger counts from 1
-        rules[hit["rule"]].append((hit["path"], max(1, hit["line"] or 1), hit["message"]))
+        rules[hit["rule"]].append((hit["path"], max(1, hit["line"] or 1), hit["message"],
+                                   hit.get("command", "")))
     ranked = sorted(rules, key=lambda rule: (-len(rules[rule]), rule))
-    rerun = lint["commands"][0] if lint["commands"] else ""
+    shown = ranked[:MAX_LINT_RULES] + [rule for rule in ranked[MAX_LINT_RULES:] if rule in keep]
     items = []
-    for rule in ranked[:MAX_LINT_RULES]:
+    for rule in shown:
         n = len(rules[rule])
+        commands = {command for *_, command in rules[rule]} - {""}
+        # two linters can share a name, such as the "-" for no rule; then the first command stands for both
+        rerun = commands.pop() if len(commands) == 1 else (lint["commands"] or [""])[0]
         evidence = [place(path, line, line_text(read_lines(top, path), line), message)
-                    for path, line, message in sorted(rules[rule])[:LINT_PLACES]]
+                    for path, line, message, _ in sorted(rules[rule])[:LINT_PLACES]]
         problem = s["lint_problem_unnamed" if rule == "-" else "lint_problem"].format(rule=rule, n=n)
         items.append(make_item("lint", "-", rule, s["lint_title"].format(rule=rule, n=n), problem, s["lint_fix"],
                                evidence, n, rerun))
-    return in_order(items), len(ranked[MAX_LINT_RULES:])
+    return in_order(items), len(ranked) - len(shown)
 
 
 # Import rings
 
-def reachable(needs, start):
-    """What `start` leads to; `start` itself only when a ring leads back to it."""
-    found, left = set(), [start]
-    while left:
-        for name in needs.get(left.pop(), ()):
-            if name not in found:
-                found.add(name)
-                left.append(name)
-    return found
-
-
 def cycle_items(m, assignment, edges, lang="en"):
     """One item for each group of areas that import each other, with one import for each direction."""
     s = STR[lang]
-    first, needs = {}, collections.defaultdict(set)  # first: (area, area) -> the import to show
+    first, needs = {}, {row["name"]: set() for row in m.areas}  # first: (area, area) -> the import to show
     for e in sorted(edges, key=lambda e: (e["src"], e["line"], e["dst"], e["code"])):
         (kind, src), (other, dst) = (assignment.get(e[end], ("", "")) for end in ("src", "dst"))
         if kind == other == "area" and src != dst:
             first.setdefault((src, dst), e)
             needs[src].add(dst)
-    reach = {row["name"]: reachable(needs, row["name"]) for row in m.areas}
-    rings = {tuple(sorted(other for other in reach[name] if name in reach[other]))
-             for name in reach if name in reach[name]}
     items = []
-    for ring in rings:
+    for ring in (sorted(names) for names in components(needs) if len(names) > 1):
         ways = sorted(way for way in first if way[0] in ring and way[1] in ring)
         evidence = [place(first[way]["src"], first[way]["line"], first[way]["code"],
                           s["cycle_note"].format(src=way[0], dst=way[1])) for way in ways[:CYCLE_PLACES]]
@@ -210,15 +212,17 @@ def long_functions(tree):
 
 
 def long_function_items(top, paths, churn, lang="en"):
-    """One item for each Python function over a limit. `churn` is path -> commits in the last CHURN_DAYS days."""
+    """One item for each Python function over a limit, and the Python files that cannot be parsed. `churn` is
+    path -> commits in the last CHURN_DAYS days."""
     s = STR[lang]
-    items = []
-    for path in paths:
+    items, unparsed = [], []
+    for path in sorted(paths):
         if not path.endswith(".py"):
             continue
         lines = read_lines(top, path)
         tree = parse(lines)
         if tree is None:
+            unparsed.append(path)
             continue
         problem = s["long_problem"].format(max_lines=LONG_LINES, max_branches=MAX_BRANCHES)
         if churn.get(path, 0) >= HOT_COMMITS:
@@ -228,27 +232,33 @@ def long_function_items(top, paths, churn, lang="en"):
             title = s["long_title"].format(function=name, lines=length, branches=count)
             items.append(make_item("complexity", path, name, title, problem, s["long_fix"],
                                    [place(path, node.lineno, line_text(lines, node.lineno), note)], 1))
-    return in_order(items)
+    return in_order(items), unparsed
 
 
 # What these checks leave out
 
-def not_checked(m, assignment, paths, lang="en"):
-    """The lines for the report: the areas in none of whose files imports can be read, and the languages whose
-    functions are not measured."""
+def not_checked(m, assignment, paths, lang="en", unparsed=()):
+    """The lines for the report: the areas in none of whose files imports can be read, the languages whose functions
+    are not measured, and the Python files that could not be parsed."""
     s = STR[lang]
-    used = collections.defaultdict(set)  # area -> its languages
+    used, read = collections.defaultdict(set), set()  # used: area -> its languages; read: areas with imports to read
     for path in paths:
         kind, area = assignment.get(path, ("", ""))
         language = LANGUAGES.get(os.path.splitext(path)[1].lower())
         if kind == "area" and language:
             used[area].add(language)
+            if readable(path):
+                read.add(area)
     unread = ["%s (%s)" % (row["name"], ", ".join(sorted(used[row["name"]]))) for row in m.areas
-              if used[row["name"]] and not used[row["name"]] & IMPORTS_READ]
+              if used[row["name"]] and row["name"] not in read]
     unmeasured = sorted(set().union(*used.values()) - {"Python"})
     out = []
     if unread:
         out.append(s["imports_not_read"].format(areas=", ".join(unread)))
     if unmeasured:
         out.append(s["functions_not_measured"].format(languages=", ".join(unmeasured)))
+    if unparsed:
+        more = " (+%d)" % (len(unparsed) - MAX_PATHS) if len(unparsed) > MAX_PATHS else ""
+        out.append(s["python_not_parsed"].format(version="Python %d.%d" % sys.version_info[:2],
+                                                 paths=", ".join(unparsed[:MAX_PATHS]) + more))
     return out

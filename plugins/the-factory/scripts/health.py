@@ -1,60 +1,62 @@
 #!/usr/bin/env python3
 """The codebase health check of /the-factory:check-health and its ledger, `<home>/.the-factory/HEALTH.md`.
 
-    health.py scan <repo> [--lang en|ko] [--out <json>] [--brief <md>] [--work <work file path>]
-    health.py save <repo> --scan <json> --work <work file> [--session <uuid>] [--lang en|ko]
-    health.py ignore <repo> <ID> --reason <text> [--lang en|ko]
+    health.py scan <repo> [--dir <d>] [--move-leftover] [--lang en|ko]
+    health.py next <repo> [--dir <d>] [--lang en|ko]
+    health.py take <repo> <id>[=<session uuid>] ... [--dir <d>] [--lang en|ko]
+    health.py take <repo> --give-up <id>[=<session uuid>] [--dir <d>] [--lang en|ko]
+    health.py save <repo> [--dir <d>] [--lang en|ko]
+    health.py ignore <repo> <ID> --reason <text> [--dir <d>] [--lang en|ko]
 
-`scan` gathers the signals, lints, picks what to read and prints a summary. `--out` writes the whole result as JSON,
-`--brief` the reviewer's brief, unless there is nothing to look at. It changes no file of the repository.
-`save` checks the reviewer's result in the work file, merges it and the scan's JSON into the ledger as it is now, and
-prints the report. A result that breaks the format changes nothing. `--session` is the reviewer's own session when it
-ran in a rex pane; without it the cost is that of this session's newest health-reviewer that names the work file.
-`ignore` moves an open item of the repository at <repo> to its ignored list. The ledger holds one `## <name>`
-section per repository; only that section is rewritten. A ledger that cannot be read is left as it is.
-The name is the one in PROJECT.md's Repos table, else the path of the main worktree from the home.
+A check is `scan`, then `next` and `take` in turns until `next` says it is done, then `save`.
+`scan` lints, computes the checks that need no agent, finds what has to be read again and prints a summary. Files that
+an earlier check left in the work folder are named first, `LEFTOVER <n>` and a line for each; `--move-leftover` moves
+them aside. Without a home and without `--dir` it writes nothing.
+`next` writes the briefs of the tasks that can be done now and prints them as one line of JSON. Tasks that are out come
+again until they are taken.
+`take` moves the work files of finished tasks into the state of the check. One that breaks its format changes nothing:
+`<work file>: <reason>` on stderr, exit 1. `--give-up` notes that a task has failed. The uuid is the agent's own session
+when it ran in a rex pane; without it the cost is that of this session's health-reviewer that names the work file.
+`save` merges the check into the ledger as it is now, prints the report and removes the work folder.
+`ignore` moves an open item of the repository at <repo> to its ignored list.
+
+The ledger holds one `## <name>` section per repository; only that section is rewritten. The map, the summaries and the
+state are in `health/<name>/` beside it, briefs and work files in `work/health-<name>/`. `--dir` is a folder that stands
+for `.the-factory` where there is no home. A file that cannot be read is left as it is. No file of the repository is
+changed. The name is the one in PROJECT.md's Repos table, else the path of the main worktree from the home.
 `--lang` is for messages when no factory home is found; otherwise PROJECT.md's `language` is used.
 Standard library only. Exits 1 with a message on stderr when it could not do what was asked.
 """
 import argparse
-import ast
 import collections
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
-import warnings
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
+import health_run
 import usage
 from health_base import (HealthError, ResultError, file_hash, git, is_scratch, listed_files, nul_list, pipe_rows,
                          read_lines, repo_path, write_atomic)
-from health_run import (KINDS, RESULT_COLUMNS, SEVERITIES, function_name, is_blank, parse_answers, require,
-                        result_lines, result_parts, result_rows)
+from health_checks import (CHURN_DAYS, MAX_LINT_RULES, MAX_PATHS, clipped, cycle_items, lint_items,
+                           long_function_items, not_checked)
+from health_map import assign, candidates, parse_map, stale
+from health_run import KINDS, SEVERITIES, function_name
+from health_units import JS_SUFFIXES, by_number, file_edges
 
 # Constants and strings
 
-TOTAL_CAP = 150 * 1024  # bytes to read in one check
-FILE_CAP = 50 * 1024  # bytes to read of one file
-WHOLE_FILE = 40 * 1024  # a changed file up to this size is read whole
-CONTEXT_LINES = 60
-CHURN_DAYS = 30
 MAX_SUGGESTIONS = 3
+REPORT_ITEMS = 10  # open items shown in the report; the ledger has them all
 LINT_TIMEOUT = 120
 TAIL_LINES = 20
 FIXTURE_DIRS = {"fixtures", "mock"}
-SKIPPED_DIRS = FIXTURE_DIRS | {"node_modules", ".the-factory"}
-SKIPPED_SUFFIXES = (".md", ".txt", ".rst", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".ttf",
-                    ".woff", ".woff2", ".lock", ".min.js", ".min.css")
-SKIPPED_NAMES = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum", "gradle.lockfile"}
-JS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 
 SOURCES = ("review", "lint", "cycle", "complexity")
 # table name -> the item keys of its columns, "location" being `path` and function together
@@ -69,8 +71,8 @@ OLD_COLUMNS = {
 }
 DETAILS = ("problem", "fix", "evidence", "rerun")  # the parts of an item's detail block, in their order
 
-# What `save` needs of the JSON `scan` wrote.
-SCAN_KEYS = {"top", "name", "head", "lint", "open", "ignored", "unread", "unread_before", "skipped", "excluded"}
+# What the commands after `scan` need of the JSON it wrote.
+SCAN_KEYS = {"top", "head", "lint", "rules_left", "items", "unparsed", "open"}
 
 STR = {
     "en": {
@@ -112,42 +114,13 @@ STR = {
         "skip_no_linter": "No lint command, linter settings or ruff for Python",
         "skip_js": "JavaScript and TypeScript were not linted",
         "skip_python": "Python was not linted",
-        "skip_complexity": "Complexity was not measured: it needs ruff and covers Python only",
-        "skip_complexity_failed": "Complexity was not measured: ruff gave no usable answer",
-        "skip_long_line": "A line over the reading limit of one file was left out",
-        "skip_base": "The commit of the last check is gone; the comparison was made as for a first check",
         "no_commits": "{top}: no commits yet, nothing to check.",
         "sum_title": "{name}, commit {head}",
-        "sum_last": "Compared with the last check, commit {base}",
-        "sum_days": "Compared with {days} days ago, commit {base}",
-        "sum_whole": "Compared with nothing: the whole history was looked at",
         "sum_lint_none": "Lint: not checked",
         "sum_lint_ok": "Lint: passed",
-        "sum_lint_hits": "Lint: {n} findings ({rules})",
         "sum_lint_failed": "Lint: failed, positions could not be read: {last}",
         "sum_lint_changed": "The linter changed files in the repository",
-        "sum_complexity": "Complexity: {n} Python functions over the limit",
-        "sum_todos": "TODO, FIXME, HACK: {n}",
         "sum_items": "Open items: {open}, ignored: {ignored}",
-        "sum_excluded": "Changed files of a kind that is not read: {n}",
-        "sum_ranges": "To read: {n} ranges, {kb} KB",
-        "sum_unread": "Left for next time: {n} ranges",
-        "sum_dropped": "Not kept for next time, and not looked at until they change again: {n} ranges",
-        "sum_unread_no_home": "Did not fit this check, and cannot be remembered without a factory home: {n} ranges",
-        "sum_skipped": "Not checked:",
-        "nothing": "Nothing to look at: {why}",
-        "nothing_changed": "no open items, and no changed code to read",
-        "nothing_excluded": "{n} changed files are of a kind that is not read, and nothing else is left to read",
-        "bad_scan": "{path}: not a scan of {top}; nothing was written",
-        "bad_result": "{path}: {why}; nothing was written",
-        "bad_status": "the first STATUS line is not DONE",
-        "bad_heading": "this heading must be there exactly once",
-        "bad_title": "unknown heading",
-        "bad_line_in": "cannot read this line",
-        "bad_value": "value not allowed",
-        "bad_id": "answer for an unknown item, or a second answer for one",
-        "bad_evidence": "resolved without evidence",
-        "bad_scenario": "finding without a scenario",
         "P0": "P0, now",
         "P1": "P1, this week",
         "P2": "P2, when you touch it",
@@ -156,23 +129,74 @@ STR = {
         "unchecked": "not checked this time",
         "rep_summary": "New {new}, still there {still}, not checked this time {unchecked}, resolved {resolved}, "
                        "ignored {ignored}",
-        "rep_when": "When it goes wrong: {text}",
-        "rep_found": "Found this time: {severity}, {scenario}",
-        "rep_ledger": "{severity} in the ledger",
-        "rep_fix": "Fix: {text}",
-        "rep_overflow": "Over the limit of {limit} open items: {n}. They are left out of the ledger, and their code "
-                        "heads the list of what is not read yet",
         "rep_resolved": "Resolved",
         "rep_gone": "Location is gone",
-        "rep_ignored_gone": "Removed from the ignored items: file or function is gone",
-        "rep_dropped": "Named a file that is not in the repository, not kept: {n}",
         "rep_suggestions": "Suggestions (not kept in the ledger)",
         "rep_more": "- Left out: {n} more",
-        "rep_cost": "Agent cost: {cost}. The main session's own share is not included",
         "rep_lint_hint": "Lint used ruff's bug rules because the repository sets up no linter. To use your own "
                          "command, write it in the lint column of the Repos table in PROJECT.md",
         "cost_unknown": "unknown",
         "cost_partial": "at least {cost}",
+        "shared": "{path}: this is the record of another repository, {other}. Give {name} a name of its own in the "
+                  "Repos table of PROJECT.md; nothing was written",
+        "no_scan": "{path}: no usable scan of {top}. Run `health.py scan` first; nothing was written",
+        "no_map": "{name}: the map of the project could not be made, so nothing was reviewed. Run the check again to "
+                  "try once more; nothing was written",
+        "unfinished": "{name}: the check is not finished. Still to do: {tasks}. Nothing was written",
+        "sum_lint_hits": "Lint: {n} findings ({rules})",
+        "sum_more_rules": "and {n} more rules",
+        "sum_map_none": "Map: none yet. A check makes it first",
+        "sum_map_current": "Map: fits the code ({path})",
+        "sum_map_stale": "Map: must be updated",
+        "sum_units": "Review units: {total}, to be read: {due}",
+        "sum_plan": "Estimate for them: {reads} reads, ${low:.2f} to ${high:.2f}",
+        "sum_no_units": "Review units: none yet. They follow from the map",
+        "sum_resume": "A check was cut off here and goes on: {done} tasks over, {out} waiting for their result",
+        "sum_long": "Long functions: {n}",
+        "sum_cycles": "Areas that import each other: {n} rings",
+        "sum_no_cycles": "Areas that import each other: not counted, this needs a map that fits the code",
+        "sum_skipped": "Not checked:",
+        "cov_all": "Covered: all of the code ({total} units) was read once, and {twice} of the units twice or more.",
+        "cov_part": "Covered: {done} of {total} units were read once, and {twice} of these twice or more.",
+        "cov_none": "Covered: the map has no code to review.",
+        "cov_confirmed": "         Only findings that were confirmed are listed. Candidates refuted: {n}.",
+        "cov_quiet": "Nothing had to be read again, so no agent ran. This is the result of the last check.",
+        "rep_nothing": "No confirmed findings in what was covered",
+        "rep_problem": "Problem: {text}",
+        "rep_fix": "Fix: {text}",
+        "rep_seen": "Seen at: {places}",
+        "rep_seen_part": "Seen at: {places} ({n} places in all)",
+        "rep_others": "And {n} more, in {path}",
+        "rep_ignored_gone": "Removed from the ignored items: no longer there",
+        "rep_rules": "Lint rules without an item of their own, since others have more findings: {n}",
+        "tgt_code": "Looked at: {areas} areas ({files} files), {settings} project settings files",
+        "tgt_excluded": "Not looked at: {paths} ({why}), {files} files",
+        "tgt_excluded_more": "Not looked at: {paths} ({why}) and {n} more places, {files} files",
+        "tgt_map": "Map: {path}",
+        "fail_map": "The map could not be updated; the old one was used",
+        "fail_unit": "Unit {unit}: its first read failed, so it was not reviewed",
+        "fail_read": "Unit {unit}: read {n} failed. The next check reads the unit again",
+        "fail_verify": "Unit {unit}: findings could not be confirmed, {n} of them are left out. The next check reads "
+                       "the unit again",
+        "fail_link": "Unit {unit}: its use of other units could not be checked. The next check reads the unit again",
+        "left_files": "Files not read in full: {n}, {paths}",
+        "left_tests": "Files in test areas: {n}. They are not reviewed on their own; reviewers open them when they "
+                      "need to",
+        "left_note": "Note on the map that no row could be found for: {text}",
+        "left_row": "Written for the map but not taken, since the update was not about it: {text}",
+        "left_to_fix": "Said by the agent that made the map: {text}",
+        "left_line": "Note on the map that came after its last update: {text}",
+        "not_tests": "Tests were not run",
+        "not_dependencies": "Dependencies were not looked up for known vulnerabilities",
+        "rep_cost": "Agent cost: {cost} ({parts}). The main session's own share is not included",
+        "rep_cost_unknown": "Agent cost: {cost}",
+        "rep_no_cost": "Agent cost: none, no agent ran",
+        "rep_forgotten": "Nothing is remembered without a factory home: the next check costs the same again. "
+                         "/the-factory:init changes that",
+        "map": "map",
+        "unit": "reads of units",
+        "verify": "confirmation",
+        "link": "use of other units",
     },
     "ko": {
         "open": "열린 항목",
@@ -213,42 +237,13 @@ STR = {
         "skip_no_linter": "린트 명령, 린터 설정, Python용 ruff가 모두 없습니다",
         "skip_js": "JavaScript와 TypeScript는 린트하지 않았습니다",
         "skip_python": "Python은 린트하지 않았습니다",
-        "skip_complexity": "복잡도를 재지 못했습니다. ruff가 필요하고 Python만 잽니다",
-        "skip_complexity_failed": "복잡도를 재지 못했습니다. ruff가 쓸 수 있는 답을 주지 않았습니다",
-        "skip_long_line": "한 줄이 파일 하나의 읽기 상한보다 길어 그 줄을 뺐습니다",
-        "skip_base": "지난 점검 커밋을 찾을 수 없어 첫 점검처럼 비교했습니다",
         "no_commits": "{top}: 커밋이 없어 점검할 것이 없습니다.",
         "sum_title": "{name}, 커밋 {head}",
-        "sum_last": "비교 기준: 지난 점검, 커밋 {base}",
-        "sum_days": "비교 기준: {days}일 전, 커밋 {base}",
-        "sum_whole": "비교 기준: 없음, 전체 이력을 봤습니다",
         "sum_lint_none": "린트: 검사 안 함",
         "sum_lint_ok": "린트: 통과",
-        "sum_lint_hits": "린트: 지적 {n}개 ({rules})",
         "sum_lint_failed": "린트: 실패, 위치를 읽지 못함: {last}",
         "sum_lint_changed": "린터가 저장소의 파일을 바꿨습니다",
-        "sum_complexity": "복잡도: 기준을 넘은 Python 함수 {n}개",
-        "sum_todos": "TODO, FIXME, HACK: {n}개",
         "sum_items": "열린 항목: {open}개, 무시한 항목: {ignored}개",
-        "sum_excluded": "읽지 않는 종류의 바뀐 파일: {n}개",
-        "sum_ranges": "읽을 범위: {n}개, {kb}KB",
-        "sum_unread": "다음으로 미룬 범위: {n}개",
-        "sum_dropped": "다음으로 넘기지 못해 다시 바뀔 때까지 보지 않는 범위: {n}개",
-        "sum_unread_no_home": "이번에 다 읽지 못했고 팩토리 홈이 없어 기억하지 못하는 범위: {n}개",
-        "sum_skipped": "검사 안 함:",
-        "nothing": "볼 것 없음: {why}",
-        "nothing_changed": "열린 항목이 없고 바뀐 코드 중 읽을 것이 없습니다",
-        "nothing_excluded": "바뀐 파일 {n}개는 읽지 않는 종류이고, 그 밖에 읽을 것이 없습니다",
-        "bad_scan": "{path}: {top}의 scan 결과가 아닙니다. 아무것도 쓰지 않았습니다",
-        "bad_result": "{path}: {why}. 아무것도 쓰지 않았습니다",
-        "bad_status": "첫 STATUS 줄이 DONE이 아닙니다",
-        "bad_heading": "이 제목이 정확히 한 번 있어야 합니다",
-        "bad_title": "모르는 제목입니다",
-        "bad_line_in": "이 줄을 읽을 수 없습니다",
-        "bad_value": "정해진 값이 아닙니다",
-        "bad_id": "모르는 항목에 대한 답이거나 같은 항목에 대한 두 번째 답입니다",
-        "bad_evidence": "근거 없이 resolved로 답했습니다",
-        "bad_scenario": "문제가 되는 상황이 비어 있습니다",
         "P0": "P0 지금",
         "P1": "P1 이번 주",
         "P2": "P2 만질 때",
@@ -257,23 +252,73 @@ STR = {
         "unchecked": "이번에 확인 안 함",
         "rep_summary": "새로 생김 {new}개, 아직 있음 {still}개, 이번에 확인 안 함 {unchecked}개, 해결됨 {resolved}개, "
                        "무시 {ignored}개",
-        "rep_when": "상황: {text}",
-        "rep_found": "이번 지적: {severity}, {scenario}",
-        "rep_ledger": "장부에는 {severity}",
-        "rep_fix": "수정 방향: {text}",
-        "rep_overflow": "열린 항목 상한 {limit}개를 넘은 항목: {n}개. 장부에서 빼고, 그 코드를 못 읽은 범위의 "
-                        "맨 앞에 넣었습니다",
         "rep_resolved": "해결됨",
         "rep_gone": "위치가 없어짐",
-        "rep_ignored_gone": "무시한 항목에서 지움: 파일이나 함수가 없어짐",
-        "rep_dropped": "저장소에 없는 파일을 가리켜 버림: {n}개",
         "rep_suggestions": "개선 제안 (장부에 적지 않음)",
         "rep_more": "- 싣지 않은 제안: {n}개",
-        "rep_cost": "에이전트 비용: {cost}. 메인 세션 몫은 빠져 있습니다",
         "rep_lint_hint": "저장소에 린터 설정이 없어 ruff의 버그 규칙으로 검사했습니다. 쓰는 명령이 있으면 PROJECT.md "
                          "저장소 표의 lint 칸에 적으세요",
         "cost_unknown": "알 수 없음",
         "cost_partial": "{cost} 이상",
+        "shared": "{path}: 다른 저장소 {other}의 기록입니다. PROJECT.md 저장소 표에서 {name}에 겹치지 않는 이름을 "
+                  "주세요. 아무것도 쓰지 않았습니다",
+        "no_scan": "{path}: {top}의 scan 결과가 없거나 읽을 수 없습니다. 먼저 `health.py scan`을 실행하세요. 아무것도 "
+                   "쓰지 않았습니다",
+        "no_map": "{name}: 프로젝트 지도를 만들지 못해 아무것도 검토하지 못했습니다. 점검을 다시 실행하면 한 번 더 "
+                  "시도합니다. 아무것도 쓰지 않았습니다",
+        "unfinished": "{name}: 점검이 아직 끝나지 않았습니다. 남은 작업: {tasks}. 아무것도 쓰지 않았습니다",
+        "sum_lint_hits": "린트: 지적 {n}개 ({rules})",
+        "sum_more_rules": "그 밖의 규칙 {n}개",
+        "sum_map_none": "지도: 아직 없음. 점검하면 먼저 만듭니다",
+        "sum_map_current": "지도: 코드와 맞음 ({path})",
+        "sum_map_stale": "지도: 고쳐야 함",
+        "sum_units": "묶음: {total}개, 검토가 필요한 묶음: {due}개",
+        "sum_plan": "그 예상: 읽기 {reads}번, ${low:.2f}~${high:.2f}",
+        "sum_no_units": "묶음: 아직 없음. 지도를 만든 뒤에 나눕니다",
+        "sum_resume": "중간에 끊긴 점검을 이어 합니다. 끝난 작업: {done}개, 결과를 기다리는 작업: {out}개",
+        "sum_long": "긴 함수: {n}개",
+        "sum_cycles": "서로 import하는 영역의 고리: {n}개",
+        "sum_no_cycles": "서로 import하는 영역의 고리: 세지 않음. 코드와 맞는 지도가 있어야 합니다",
+        "sum_skipped": "검사 안 한 것:",
+        "cov_all": "본 범위: 코드 전체(묶음 {total}개)를 한 번 읽었고, 그중 {twice}개는 두 번 이상 읽었습니다.",
+        "cov_part": "본 범위: 묶음 {total}개 중 {done}개를 한 번 읽었고, 그중 {twice}개는 두 번 이상 읽었습니다.",
+        "cov_none": "본 범위: 지도에 검토할 코드가 없습니다.",
+        "cov_confirmed": "         확인을 통과한 지적만 실었습니다. 확인에서 기각된 후보 {n}개.",
+        "cov_quiet": "다시 읽을 것이 없어 에이전트를 띄우지 않았습니다. 지난 점검의 결과입니다.",
+        "rep_nothing": "본 범위에서 확인된 지적 없음",
+        "rep_problem": "문제: {text}",
+        "rep_fix": "고칠 방향: {text}",
+        "rep_seen": "근거: {places}",
+        "rep_seen_part": "근거: {places} (모두 {n}곳)",
+        "rep_others": "외 {n}개. 전체는 {path}에 있습니다",
+        "rep_ignored_gone": "무시한 항목에서 지움: 이제 코드에 없음",
+        "rep_rules": "지적이 더 많은 규칙에 밀려 항목으로 올리지 않은 린트 규칙: {n}개",
+        "tgt_code": "대상: 영역 {areas}개(파일 {files}개), 프로젝트 설정 {settings}개",
+        "tgt_excluded": "보지 않는 것: {paths} ({why}), 파일 {files}개",
+        "tgt_excluded_more": "보지 않는 것: {paths} ({why}) 외 {n}곳, 파일 {files}개",
+        "tgt_map": "지도: {path}",
+        "fail_map": "지도를 고치지 못해 이전 지도를 그대로 썼습니다",
+        "fail_unit": "묶음 {unit}: 첫 읽기가 실패해 검토하지 못했습니다",
+        "fail_read": "묶음 {unit}: {n}번째 읽기가 실패했습니다. 다음 점검에서 이 묶음을 다시 읽습니다",
+        "fail_verify": "묶음 {unit}: 지적을 확인하지 못해 {n}개를 싣지 않았습니다. 다음 점검에서 이 묶음을 다시 읽습니다",
+        "fail_link": "묶음 {unit}: 다른 묶음을 쓰는 곳을 확인하지 못했습니다. 다음 점검에서 이 묶음을 다시 읽습니다",
+        "left_files": "끝까지 읽지 못한 파일: {n}개, {paths}",
+        "left_tests": "테스트 영역의 파일: {n}개. 따로 검토하지 않고, 코드를 검토할 때 필요하면 찾아 읽습니다",
+        "left_note": "지도에서 해당하는 줄을 찾지 못한 메모: {text}",
+        "left_row": "지도에 쓰였지만 이번에 고칠 것과 상관없어 넣지 않은 줄: {text}",
+        "left_to_fix": "지도를 만든 에이전트가 남긴 말: {text}",
+        "left_line": "지도를 마지막으로 고친 뒤에 나온 메모: {text}",
+        "not_tests": "테스트를 실행하지 않았습니다",
+        "not_dependencies": "의존성의 알려진 취약점을 조회하지 않았습니다",
+        "rep_cost": "에이전트 비용: {cost} ({parts}). 메인 세션 몫은 빠져 있습니다",
+        "rep_cost_unknown": "에이전트 비용: {cost}",
+        "rep_no_cost": "에이전트 비용: 없음. 에이전트를 띄우지 않았습니다",
+        "rep_forgotten": "팩토리 홈이 없어 아무것도 기억하지 않습니다. 다시 점검하면 같은 비용이 듭니다. "
+                         "/the-factory:init을 실행하면 기억합니다",
+        "map": "지도",
+        "unit": "묶음 읽기",
+        "verify": "지적 확인",
+        "link": "다른 묶음과의 연결 확인",
     },
 }
 
@@ -790,9 +835,9 @@ def work_state(top):
 
 def run_lint(top, command, files):
     """Lint the repository with the profile's command, else its own linters, else ruff's bug rules.
-    `files` are the relative paths of the tracked and new files."""
+    `files` are the relative paths of the tracked and new files. `read` has the commands whose outcome could be read."""
     result = {"source": "none", "commands": [], "ok": None, "hits": [], "tail": "", "skipped": [],
-              "changed_files": False}
+              "changed_files": False, "read": []}
     tails, tried = [], set()  # tried: linters run, failed or found missing
 
     def skip(what, detail=""):
@@ -808,7 +853,9 @@ def run_lint(top, command, files):
             skip(got["skip"], ": ".join(filter(None, (shown, got["why"]))))
             return
         result["ok"] = got["ok"] and result["ok"] is not False
-        result["hits"] += got["hits"]
+        result["hits"] += [dict(hit, command=shown) for hit in got["hits"]]
+        if got["ok"] or got["hits"]:
+            result["read"].append(shown)
         tails.append(got["tail"])
 
     before = work_state(top)
@@ -859,11 +906,7 @@ def rule_counts(hits):
             for rule, at in sorted(places.items(), key=lambda entry: -len(entry[1]))]
 
 
-# Choosing what to read
-
-def empty_tree(top):
-    return git(top, "hash-object", "-t", "tree", os.devnull)
-
+# Git history
 
 def find_commit(top, recorded):
     """The full hash of a commit the ledger names, or None when the repository does not have it."""
@@ -884,354 +927,10 @@ def is_ancestor(top, recorded, head):
         return False
 
 
-def base_commit(top, recorded):
-    """(commit to compare with, whether it is the recorded one). Without the recorded commit it is the last one
-    before the churn window, and the empty tree when the repository is younger than that."""
-    commit = find_commit(top, recorded)
-    if commit:
-        return commit, True
-    old = git(top, "rev-list", "-1", "--before=%d.days" % CHURN_DAYS, "HEAD")
-    return old or empty_tree(top), False
-
-
-def new_files(top):
-    """The files git does not track and does not ignore."""
-    return nul_list(git(top, "ls-files", "--others", "--exclude-standard", "-z"))
-
-
-def changed_files(top, base):
-    """Paths that differ between `base` and the work folder, new files included. Deleted ones are named too."""
-    changed = nul_list(git(top, "diff", "--name-only", "-z", "--no-ext-diff", "--no-color", "--no-renames", base))
-    return list(dict.fromkeys(changed + new_files(top)))
-
-
-def is_code(top, path):
-    """Whether a file's name, kind and first bytes let it be read."""
-    *folders, name = path.split("/")
-    if SKIPPED_DIRS.intersection(folders) or name in SKIPPED_NAMES or name.lower().endswith(SKIPPED_SUFFIXES):
-        return False
-    full = os.path.join(top, path)
-    try:
-        if not stat.S_ISREG(os.lstat(full).st_mode):
-            return False
-        with open(full, "rb") as f:
-            return b"\0" not in f.read(8000)
-    except OSError:
-        return False
-
-
-def reviewable(top, paths):
-    """`paths` without documents, images, fixtures, lock files, binaries, links and generated files."""
-    code = [path for path in paths if is_code(top, path)]
-    marks = git(top, "check-attr", "-z", "--stdin", "linguist-generated",
-                stdin="".join(path + "\0" for path in code)).split("\0")
-    generated = {path for path, value in zip(marks[::3], marks[2::3]) if value in ("set", "true")}
-    return [path for path in code if path not in generated]
-
-
-def range_lines(top, r):
-    return read_lines(top, r["path"])[max(1, r["start"]) - 1:r["end"]]
-
-
-def runs(numbers):
-    """Line numbers as [start, end] pairs of neighbours."""
-    pairs = []
-    for n in sorted(numbers):
-        if pairs and n == pairs[-1][1] + 1:
-            pairs[-1][1] = n
-        else:
-            pairs.append([n, n])
-    return pairs
-
-
-def around(start, end, total):
-    return max(1, start - CONTEXT_LINES), min(total, end + CONTEXT_LINES)
-
-
-def parse_python(lines):
-    """The syntax tree, or None when Python cannot read the file."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        try:
-            return ast.parse(b"".join(lines))
-        except (SyntaxError, ValueError, RecursionError, MemoryError):
-            return None
-
-
-def node_lines(node):
-    return min([node.lineno] + [d.lineno for d in node.decorator_list]), node.end_lineno
-
-
-def outer_functions(node):
-    """Line ranges of the functions and methods below `node` that are not inside another function."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield node_lines(child)
-        elif not isinstance(child, ast.expr):
-            yield from outer_functions(child)
-
-
-def definitions(node, scope=""):
-    """(qualified name, line range) of every function and class below `node`."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            yield scope + child.name, node_lines(child)
-            yield from definitions(child, scope + child.name + ".")
-        elif not isinstance(child, ast.expr):
-            yield from definitions(child, scope)
-
-
-def locate_python(tree, function):
-    """The definition whose qualified name ends in `function`, else in its last name; the outermost one first."""
-    found = sorted(definitions(tree), key=lambda entry: entry[0].count("."))
-    for wanted in (function, function.split(".")[-1]):
-        for name, span in found:
-            if ("." + name).endswith("." + wanted):
-                return span
-    return None
-
-
-def locate_text(lines, name):
-    """The lines around what looks like the definition of `name`, else around its first mention."""
-    word = r"(?<![\w$])%s(?![\w$])" % re.escape(name)
-    definition = re.compile(
-        r"\b(?:function\*?|def|func|fn|class)\s+(?:\([^()]*\)\s*)?{0}"  # the parentheses hold a Go receiver
-        r"|{0}\s*=(?![=>])"
-        r"|{0}\s*:\s*(?:async\s+)?function\b"
-        r"|^\s*(?:[\w$<>\[\],*&]+\s+)*{0}\s*\((?:[^()]|\([^()]*\))*\)"
-        r"\s*(?:(?::|->|throws\b)[^;{{}}()]*)?\{{".format(word))
-    texts = [line.decode("utf-8", errors="replace") for line in lines]
-    for wanted in (definition, re.compile(word)):
-        for n, text in enumerate(texts, 1):
-            if name in text and wanted.search(text):
-                return around(n, n, len(lines))
-    return None
-
-
-def locate(top, path, function):
-    """The line range of `function` in a file of the repository: all of it for "-", None when it is not there."""
-    lines = read_lines(top, path) if repo_path(top, path) else []
-    function = function.split("(")[0].strip()
-    if not lines or not function:
-        return None
-    if function == "-":
-        return 1, len(lines)
-    tree = parse_python(lines) if path.endswith(".py") else None
-    return locate_python(tree, function) if tree else locate_text(lines, function.split(".")[-1])
-
-
-def changed_lines(top, base, path):
-    """Numbers of the lines that differ from `base`. Where lines were only deleted, the line before stands for them."""
-    diff = git(top, "--literal-pathspecs", "diff", "-U0", "--inter-hunk-context=0", "--text", "--no-ext-diff",
-               "--no-textconv", "--no-color", "--no-renames", base, "--", path)
-    changed = set()
-    for start, count in re.findall(r"(?m)^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff):
-        first = max(1, int(start))
-        changed.update(range(first, first + max(1, int(count or 1))))
-    return changed
-
-
-def changed_ranges(top, base, path, is_new, flagged):
-    """The line ranges to read of a changed file. All of a file git does not track is changed, also when `base` has
-    it. `flagged` are the lines with a complexity finding."""
-    lines = read_lines(top, path)
-    if is_new or sum(map(len, lines)) <= WHOLE_FILE:
-        return [(1, len(lines))]
-    changed = changed_lines(top, base, path)
-    tree = parse_python(lines) if path.endswith(".py") else None
-    functions = {span: set(range(span[0], span[1] + 1)) for span in (outer_functions(tree) if tree else ())}
-    touched = [span for span, body in functions.items() if body & changed]
-    outside = changed.difference(*functions.values())
-    complex_ones = [span for span, body in functions.items() if body & flagged and span not in touched]
-    # in the file's order, so that a cap cuts the changed code once
-    return sorted(touched + [around(start, end, len(lines)) for start, end in runs(outside)]) + complex_ones
-
-
-def as_ranges(numbers_by_path):
-    return [{"path": path, "start": start, "end": end}
-            for path, numbers in numbers_by_path.items() for start, end in runs(numbers)]
-
-
-def in_order(left):
-    """The ranges of `left`, by path the place in the queue of each line: a range stands where its first line does."""
-    return sorted(as_ranges(left),
-                  key=lambda r: min(left[r["path"]][n] for n in range(r["start"], r["end"] + 1)))
-
-
-def choose(top, wanted):
-    """Split `wanted`, the most important first, into (what to read, what does not fit the caps). Lines a file does
-    not have and lines over FILE_CAP, which never fit, are in neither. The ranges of one file are merged. What does
-    not fit keeps its order, also inside a file: it is the next check's queue, where nothing may wait forever."""
-    taken, left = collections.defaultdict(set), collections.defaultdict(dict)
-    total, used, closed, full = 0, collections.Counter(), set(), False
-    for place, r in enumerate(wanted):
-        path = r["path"]
-        lines = read_lines(top, path)
-        for n in range(max(1, r["start"]), min(r["end"], len(lines)) + 1):
-            size = len(lines[n - 1])
-            if n in taken[path] or size > FILE_CAP:
-                continue
-            full = full or (path not in closed and total + size > TOTAL_CAP)
-            if not full and used[path] + size > FILE_CAP:
-                closed.add(path)
-            if full or path in closed:  # both for good, so no line left is taken later
-                left[path].setdefault(n, place)
-            else:
-                taken[path].add(n)
-                total += size
-                used[path] += size
-    return as_ranges(taken), in_order(left)
-
-
 def commit_counts(top):
     """How many commits touched each path in the churn window."""
     return collections.Counter(nul_list(git(top, "log", "--since=%d.days" % CHURN_DAYS, "--name-only", "-z",
                                             "--format=", "--no-show-signature", "--no-renames", "HEAD")))
-
-
-def todo_hits(top, paths):
-    """The TODO, FIXME and HACK comments, as lint findings with the word as their rule."""
-    word, marker = re.compile(rb"\b(TODO|FIXME|HACK)\b"), re.compile(rb"#|//|/\*|<!--|--|^\s*\*")
-    hits = []
-    for path in paths:
-        for n, line in enumerate(read_lines(top, path), 1):
-            # two searches: one pattern for both takes quadratic time on a long line
-            comment = word.search(line) and marker.search(line)
-            m = comment and word.search(line, comment.end())
-            if m:
-                text = line.decode("utf-8", errors="replace").strip()
-                hits.append(lint_hit(path, n, m[1].decode(), text[:200]))
-    return hits
-
-
-def by_weight(paths, churn, findings):
-    """Often changed files with findings first."""
-    found = collections.Counter(h["path"] for h in findings)
-    return sorted(paths, key=lambda path: (-max(1, churn[path]) * (1 + min(found[path], 5)), path))
-
-
-def item_range(top, item):
-    """The lines of an item's function. When it is gone it may have been renamed: the whole file tells."""
-    span = locate(top, item["path"], item["function"]) or locate(top, item["path"], "-")
-    return span and {"path": item["path"], "start": span[0], "end": span[1]}
-
-
-def is_large_file(top, r):
-    """Whether a range is all of a file over WHOLE_FILE."""
-    lines = read_lines(top, r["path"])
-    return (r["start"], r["end"]) == (1, len(lines)) and sum(map(len, lines)) > WHOLE_FILE
-
-
-def wanted_ranges(top, base, section, code, changed, complex_hits):
-    """What there is to read, the most important first: open items, what was left last time, changed code. An item
-    that asks for a whole large file, which it does at every check, comes after all of these.
-    `code` are the reviewable paths, `changed` those that changed, in order."""
-    of_items = list(filter(None, (item_range(top, item) for item in section.open if item["path"] in code)))
-    whole = [r for r in of_items if is_large_file(top, r)]
-    wanted = [r for r in of_items if r not in whole]
-    wanted += [r for r in section.unread if r["path"] in code]
-    new = set(new_files(top))
-    for path in changed:
-        flagged = {h["line"] for h in complex_hits if h["path"] == path}
-        wanted += [{"path": path, "start": start, "end": end}
-                   for start, end in changed_ranges(top, base, path, path in new, flagged)]
-    return wanted + whole
-
-
-def not_checked(top, section, recorded, files, complex_hits, wanted):
-    """What the scan itself could not check, in the form of run_lint's `skipped`."""
-    skipped = []
-    if complex_hits is None:
-        failed = shutil.which("ruff") and any(path.endswith(".py") for path in files)
-        skipped.append({"what": "skip_complexity_failed" if failed else "skip_complexity", "detail": ""})
-    if section.commit and not recorded:
-        skipped.append({"what": "skip_base", "detail": section.commit})
-    long = dict.fromkeys(r["path"] for r in wanted if any(len(line) > FILE_CAP for line in range_lines(top, r)))
-    return skipped + [{"what": "skip_long_line", "detail": path} for path in long]
-
-
-def scan(top, lang):
-    """Everything one check knows before an agent reads: the signals, the ledger's items and what to read.
-    `lang` is used without a home. `skipped` holds the lint step's entries too."""
-    home = find_home(top)
-    repo = profile(home, top)
-    lang = repo["lang"] if home else lang
-    try:
-        head = git(top, "rev-parse", "--verify", "--quiet", "HEAD")
-    except HealthError:
-        raise HealthError(STR[lang]["no_commits"].format(top=top))
-    section = load_section(home, repo["name"]) if home else Section()
-    base, recorded = base_commit(top, section.commit)
-    files = listed_files(top)
-    lint = run_lint(top, repo["lint"], files)
-    complex_hits = None
-    code = set(reviewable(top, files))
-    changed = set(changed_files(top, base)).intersection(files)
-    counts = commit_counts(top)
-    ordered = by_weight(changed & code, counts, lint["hits"] + (complex_hits or []))
-    wanted = wanted_ranges(top, base, section, code, ordered, complex_hits or [])
-    ranges, unread = choose(top, wanted)
-    skipped = lint["skipped"] + not_checked(top, section, recorded, files, complex_hits, wanted)
-    return {"top": top, "name": repo["name"], "home": home, "lang": lang, "head": head, "base": base,
-            "base_recorded": recorded, "lint": lint, "complexity": complex_hits,
-            "todos": todo_hits(top, sorted(code)), "churn": {path: counts[path] for path in ordered},
-            "ranges": ranges, "unread": unread, "unread_before": section.unread, "open": section.open,
-            "ignored": section.ignored, "skipped": skipped, "excluded": len(changed - code)}
-
-
-# Merging the reviewer's result
-
-def parse_findings(parts):
-    findings = []
-    for row in result_rows(parts, "Findings"):
-        require(row, "severity", SEVERITIES)
-        require(row, "kind", KINDS)
-        if is_blank(row["scenario"]):
-            raise ResultError("bad_scenario", row["file"])
-        findings.append({"severity": row["severity"], "path": row["file"].strip("`"),
-                         "function": function_name(row["function"]), "kind": row["kind"],
-                         "scenario": row["scenario"], "fix": "" if is_blank(row["fix"]) else row["fix"]})
-    return findings
-
-
-def parse_not_read(parts):
-    ranges = []
-    for line in result_lines(parts["Not read"]):
-        found = parse_range(line[2:].replace("`", "")) if line.startswith("- ") else None
-        # a second range on the line would end up in the path
-        if not found or found["start"] > found["end"] or re.search(r" L\d+(?:-\d|[,;])", found["path"]):
-            raise ResultError("bad_line_in", line)
-        ranges.append(found)
-    return ranges
-
-
-def parse_result(text):
-    """The reviewer's work file: `answers` by item ID as (answer, evidence), `findings`, `suggestions`, `not_read`.
-    Raises ResultError when it breaks the format."""
-    parts = result_parts(text)
-    suggestions = [{"path": row["file"].strip("`"), "function": function_name(row["function"]),
-                    "suggestion": row["suggestion"]} for row in result_rows(parts, "Suggestions")]
-    return {"answers": parse_answers(parts), "findings": parse_findings(parts),
-            "suggestions": suggestions, "not_read": parse_not_read(parts)}
-
-
-def item_key(item):
-    """What makes two items the same one."""
-    if item["source"] != "review":
-        return item["source"], item["path"], item["function"]
-    return item["path"], function_name(item["function"]), item["kind"]
-
-
-def split_known(top, entries):
-    """`entries` with their path relative to the repository, and those that name no file of it."""
-    known, unknown = [], []
-    for entry in entries:
-        path = repo_path(top, entry["path"])
-        if path:
-            known.append(dict(entry, path=path))
-        else:
-            unknown.append(entry)
-    return known, unknown
 
 
 def names_function(text, item):
@@ -1266,214 +965,338 @@ def seen_removals(top, commit, head, items):
             if before[item["path"]] is not None and names_function(before[item["path"]], item)]
 
 
-def judge_open(section, scanned, answers, findings, removed):
-    """The ledger's open items by what became of them, each with the `fix` or `evidence` the reviewer gave. `found` is
-    this run's finding on the item when it says something else than the ledger. One whose file is missing is gone
-    when it is in `removed`, else unchecked, whatever the reviewer answered."""
-    # an item added or moved by hand after the scan is not the one the reviewer answered for
-    asked = {(item["id"], item_key(item)) for item in scanned["open"]}
-    outcome = {"still": [], "resolved": [], "unchecked": [], "gone": []}
-    for item in section.open:
-        key = item_key(item)
-        status, evidence = "unchecked", ""
-        if (item["id"], key) in asked:
-            status, evidence = answers.get(item["id"], (status, evidence))
-        finding = findings.get(key)
-        if finding:
-            status = "still"
-        if not repo_path(scanned["top"], item["path"]):
-            status = "gone" if item in removed else "unchecked"
-        differs = finding and any(finding[k] != item[k] for k in ("severity", "scenario"))
-        outcome[status].append(dict(item, fix=finding["fix"] if finding else "", evidence=evidence,
-                                    found=finding if differs else None))
-    return outcome
+# One check
+
+@dataclass
+class Place:
+    """The repository of a command and where its records are."""
+    top: str
+    name: str
+    lint: "str | None"  # the command in the profile
+    lang: str
+    home: "str | None"
+    root: "str | None"  # the home or the `--dir` folder, None without either
+
+    @property
+    def base(self):
+        return os.path.dirname(ledger_path(self.root))
+
+    @property
+    def folder(self):
+        return os.path.join(self.base, "health", self.name.replace("/", "-"))
+
+    @property
+    def work(self):
+        return os.path.join(self.base, "work", "health-" + self.name.replace("/", "-"))
 
 
-def shown_severity(item):
-    """The graver one of the ledger's severity and this run's."""
-    return min(item["severity"], (item.get("found") or item)["severity"])
+def find_place(a, needs_root=True):
+    top = git(a.repo, "rev-parse", "--show-toplevel")
+    home = find_home(top)
+    repo = profile(home, top)
+    lang = repo["lang"] if home else a.lang
+    root = os.path.abspath(a.dir) if a.dir else home and os.path.abspath(home)
+    if needs_root and not root:
+        raise HealthError(STR[lang]["no_home"])
+    return Place(top, repo["name"], repo["lint"], lang, home, root)
+
+
+def load_map(place):
+    """The map, or None when there is none yet."""
+    path = os.path.join(place.folder, "map.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse_map(f.read())
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError:
+        raise HealthError(STR[place.lang]["not_utf8"].format(path=path))
+    except HealthError as e:  # it names `map.md` and the line
+        raise HealthError(os.path.join(place.folder, str(e)))
+
+
+def open_check(place, found):
+    """The check of the repository as it is on disk. `found` is what `scan` found, of which `head` is always there."""
+    state, name = health_run.load_state(place.folder, place.lang), place.name
+    if (state.get("name") or name) != name:  # `a/b` and `a-b` have one folder
+        raise HealthError(STR[place.lang]["shared"].format(path=place.folder, other=state["name"], name=name))
+    state["name"] = name
+    checks = {"lint": found.get("lint"), "long": [i for i in found.get("items", ()) if i["source"] == "complexity"]}
+    ctx = health_run.Ctx(place.top, name, place.lang, place.folder, place.work, state, load_map(place),
+                         load_section(place.root, name), found["head"], checks)
+    ctx.stale = stale_reasons(ctx)
+    return ctx
+
+
+def stale_reasons(ctx, lang="en"):
+    """Why the map must be updated; those in the state's briefs are in English."""
+    return stale(ctx.map, candidates(ctx.top), ctx.top, ctx.state["setting_hashes"], lang) if ctx.map else []
+
+
+def scan_path(place):
+    return os.path.join(place.work, "scan.json")
+
+
+def read_scan(place):
+    """What `scan` found for this check."""
+    path = scan_path(place)
+    try:
+        with open(path, encoding="utf-8") as f:
+            found = json.load(f)
+    except (OSError, ValueError):
+        found = None
+    if not isinstance(found, dict) or not SCAN_KEYS <= found.keys() or found["top"] != place.top:
+        raise HealthError(STR[place.lang]["no_scan"].format(path=path, top=place.top))
+    return found
+
+
+# What the script computes
+
+def compute(place, section, head):
+    """The result of `scan`, which `save` reads again: the lint result, the items that need no map, the Python files
+    that could not be parsed, and what the ledger's open items were about."""
+    lint = run_lint(place.top, place.lint, listed_files(place.top))
+    known = {i["function"] for i in section.open + section.ignored if i["source"] == "lint"}
+    items, rules_left = lint_items(place.top, lint, place.lang, known)
+    long, unparsed = long_function_items(place.top, candidates(place.top), commit_counts(place.top), place.lang)
+    return {"top": place.top, "head": head, "lint": lint, "rules_left": rules_left, "items": items + long,
+            "unparsed": unparsed, "open": {i["id"]: list(item_key(i)) for i in section.open}}
+
+
+def add_map_checks(ctx, found):
+    """`found` with what the map adds: the areas that import each other, and no files that are not looked at. It is not
+    part of `scan`, since the first map comes later. `cycles` says whether the rings were computed."""
+    paths = candidates(ctx.top)
+    places = assign(ctx.map, paths)
+    items = [i for i in found["items"] if places.get(i["path"], ("", ""))[0] != "excluded"]
+    if not ctx.stale:
+        edges = file_edges(ctx.top, [path for path in paths if places[path][0] == "area"])
+        items += cycle_items(ctx.map, places, edges, ctx.lang)
+    unparsed = [path for path in found["unparsed"] if places.get(path, ("", ""))[0] != "excluded"]
+    return dict(found, items=items, unparsed=unparsed, cycles=not ctx.stale, paths=paths, places=places)
+
+
+def could_tell(item, found):
+    """Whether the check that makes such an item ran, so that the item is gone when the check did not find it."""
+    lint = found["lint"]
+    if item["source"] == "lint":
+        whole = bool(lint["commands"]) and lint["read"] == lint["commands"] and not lint["skipped"]
+        return whole or item.get("rerun") in lint["read"]
+    return found["cycles"] if item["source"] == "cycle" else item["path"] not in found["unparsed"]
+
+
+# Merging a check into the ledger
+
+def item_key(item):
+    """What makes two items the same one."""
+    if item["source"] != "review":
+        return item["source"], item["path"], one_line(item["function"].replace("`", ""))
+    return item["path"], function_name(item["function"]), item["kind"]
 
 
 def rank(item):
     return item["severity"], item["since"], int(item["id"][1:])
 
 
-def merge(section, scanned, result, today):
-    """(the ledger's section after this check, what became of every item). `section` is the ledger as it is now, which
-    a human may have changed since the scan. `unread` holds every range left, `unread_lost` how many do not fit."""
-    top = scanned["top"]
-    ids = {item["id"] for item in section.open + section.ignored + scanned["open"] + scanned["ignored"]}
-    for unknown_id in result["answers"].keys() - ids:
-        raise ResultError("bad_id", unknown_id)
-    known, dropped = split_known(top, result["findings"])
-    not_read, dropped_ranges = split_known(top, result["not_read"])
-    # the last one of a key stays: the most severe
-    findings = {item_key(f): f for f in sorted(known, key=lambda f: f["severity"], reverse=True)}
-    open_keys = {item_key(item) for item in section.open}
-    # an open item of the scan that the ledger no longer has was ignored or deleted by a human since
-    for key in {item_key(item) for item in section.ignored + scanned["open"]} - open_keys:
-        findings.pop(key, None)
-    removed = seen_removals(top, section.commit, scanned["head"], section.open + section.ignored)
-    outcome = judge_open(section, scanned, result["answers"], findings, removed)
-    fresh = sorted((f for key, f in findings.items() if key not in open_keys), key=lambda f: f["severity"])
-    first_id = past_ids(section)
-    outcome["new"] = [dict(f, id="H%d" % n, since=today) for n, f in enumerate(fresh, first_id)]
-    ranked = sorted(outcome["new"] + outcome["still"] + outcome["unchecked"],
-                    key=lambda item: (shown_severity(item), rank(item)))
-    kept, overflow = sorted(ranked[:MAX_OPEN], key=rank), ranked[MAX_OPEN:]
-    for status in ("new", "still", "unchecked"):
-        outcome[status] = [item for item in kept if item in outcome[status]]
-    again = list(filter(None, (item_range(top, item) for item in overflow)))
-    since_scan = [r for r in section.unread if r not in scanned["unread_before"]]
-    unread = list({show_range(r): r for r in again + since_scan + not_read + scanned["unread"]}.values())
-    ignored = [item for item in section.ignored if item not in removed]
-    outcome.update(overflow=overflow, dropped=dropped + dropped_ranges, ignored=ignored, unread=unread,
-                   ignored_gone=[item for item in section.ignored if item not in ignored],
-                   unread_lost=max(0, len(unread) - MAX_UNREAD))
-    return Section(commit=scanned["head"], date=today, next_id=first_id + len(fresh), open=kept, ignored=ignored,
-                   unread=unread[:MAX_UNREAD], unread_more=outcome["unread_lost"]), outcome
+def is_quiet(state):
+    """Whether no agent had anything to do in this check."""
+    return all(task["status"] == "pending" for task in state["tasks"].values())
+
+
+def confirmed_findings(state):
+    """item_key -> the item a confirmed candidate makes; of those that say the same, the gravest."""
+    out = {}
+    for name in sorted(state["candidates"], key=by_number):
+        c = state["candidates"][name]
+        if c["verdict"] != "confirmed":
+            continue
+        item = {"severity": c["severity"], "title": c["title"], "path": c["path"], "function": c["function"],
+                "kind": c["kind"], "source": "review", "problem": c["scenario"], "fix": c["fix"],
+                "evidence": [dict(e, code=clipped(e["code"])) for e in c["evidence"]],
+                "evidence_total": len(c["evidence"]), "rerun": ""}
+        key = item_key(item)
+        if key not in out or item["severity"] < out[key]["severity"]:
+            out[key] = item
+    return out
+
+
+def answer_for(ctx, found, item):
+    """The answer about an open item, None when nobody was asked or a person has pointed the item elsewhere since the
+    scan."""
+    asked = found["open"].get(item["id"])
+    return None if asked and asked != list(item_key(item)) else ctx.state["answers"].get(item["id"])
+
+
+def judge_review(ctx, found, item, finding, removed):
+    """(what became of an open item that a reviewer found, the item as it is now, the evidence that it is resolved)"""
+    answer = answer_for(ctx, found, item)
+    if not repo_path(ctx.top, item["path"]):
+        return ("gone" if item in removed else "unchecked"), item, ""
+    if finding:  # it counts more than any answer
+        new = {key: finding[key] for key in ("problem", "fix", "evidence", "evidence_total")}
+        severity = min(item["severity"], finding["severity"])
+        return "still", dict(item, severity=severity, checks=item["checks"] + 1, **new), ""
+    if answer is None:
+        read = ctx.state["files"].get(item["path"], {}).get("hash")
+        return ("still" if read else "unchecked"), item, ""
+    if answer["answer"] == "resolved" and answer["verdict"] == "confirmed":
+        return "resolved", item, answer["evidence"]
+    return ("still" if answer["answer"] == "still" else "unchecked"), dict(item, checks=item["checks"] + 1), ""
+
+
+def judge_computed(ctx, found, item, now, quiet):
+    """The same for an item of a check that the script computes; `now` is what it found this time."""
+    if now is None:
+        return ("resolved" if could_tell(item, found) else "unchecked"), item, ""
+    new = dict(item, **{key: now[key] for key in ("title", "problem", "fix", "evidence", "evidence_total", "rerun")})
+    if quiet:
+        # The problem tells how often the file changed lately, which depends on the day.
+        old, fresh = ([i["title"]] + detail_lines(dict(i, problem=""), STR[ctx.lang]) for i in (item, new))
+        return "still", item if old == fresh else new, ""
+    return "still", dict(new, checks=item["checks"] + 1), ""
+
+
+def merge(ctx, found, today):
+    """(the open items, the ignored items, what became of every item) after this check. The ledger in `ctx` is the one
+    of now, which a person may have changed since the scan."""
+    section, quiet = ctx.section, is_quiet(ctx.state)
+    reviews, computed = confirmed_findings(ctx.state), {item_key(i): i for i in found["items"]}
+    removed = seen_removals(ctx.top, section.commit, found["head"],
+                            [i for i in section.open + section.ignored if i["source"] == "review"])
+    outcome = {"new": [], "still": [], "unchecked": [], "resolved": [], "gone": [], "ignored_gone": []}
+    ignored = []
+    for item in section.open:
+        key = item_key(item)
+        status, item, evidence = (judge_review(ctx, found, item, reviews.get(key), removed)
+                                  if item["source"] == "review" else
+                                  judge_computed(ctx, found, item, computed.get(key), quiet))
+        outcome[status].append(dict(item, answer=evidence) if status == "resolved" else item)
+    for item in section.ignored:
+        gone = (item in removed if item["source"] == "review" else
+                item_key(item) not in computed and could_tell(item, found))
+        (outcome["ignored_gone"] if gone else ignored).append(item)
+    # an open item of the scan that the ledger no longer has was ignored or deleted by a person since
+    known = {item_key(i) for i in section.open + section.ignored} | {tuple(key) for key in found["open"].values()}
+    fresh = [i for key, i in {**reviews, **computed}.items() if key not in known]
+    fresh.sort(key=lambda i: i["severity"])
+    outcome["new"] = [dict(i, id="H%d" % n, since=today, checks=1) for n, i in enumerate(fresh, past_ids(section))]
+    kept = sorted(outcome["new"] + outcome["still"] + outcome["unchecked"], key=rank)
+    return kept, ignored, dict(outcome, ignored=ignored)
+
+
+def unread_files(ctx, found, covered):
+    """The files that nobody read in full, by the state before `close_check`. When no agent ran these are the ones of
+    the last check that are still there."""
+    if is_quiet(ctx.state):
+        return [path for path in ctx.state.get("unread", ()) if path in ctx.state["files"]]
+    out = set(covered["files_unread"]).union(*(health_run.changed_files(ctx, unit) for unit in covered["failed"]
+                                               if unit in ctx.state["units"]))
+    return sorted(out | set(found["paths"]) - found["places"].keys())
+
+
+def merged_section(ctx, found, kept, ignored, unread, covered, cost, today):
+    """The ledger's section after the check. When no agent ran, the check it tells of is still the last one."""
+    old = ctx.section
+    status = str(len(unread)) if unread else "" if covered["failed"] else "0"
+    section = Section(old.commit, old.date, old.cost, past_ids(old), status, kept, ignored)
+    section.next_id = past_ids(section)
+    if not (is_quiet(ctx.state) and old.date):
+        section.commit, section.date, section.cost = found["head"][:7], today, cost
+    return section
+
+
+def note_evidence(ctx, kept, outcome):
+    """Notes the content of the files that an item has evidence in besides its own. When one changes, a `link` task asks
+    about the item again. Until somebody has answered, the content of before stays."""
+    old, new = ctx.state["evidence_files"], {i["id"] for i in outcome["new"]}
+    findings = confirmed_findings(ctx.state)
+    ctx.state["evidence_files"] = files = {}
+    for item in kept:
+        name = item["id"]
+        if item["source"] != "review":
+            continue
+        answer = ctx.state["answers"].get(name, {"answer": ""})["answer"]
+        if name in new or item_key(item) in findings or answer in ("still", "resolved"):
+            others = dict.fromkeys(e["path"] for e in item["evidence"] if e["path"] != item["path"])
+            files[name] = {path: file_hash(os.path.join(ctx.top, path)) or "" for path in others}
+        elif name in old:
+            files[name] = old[name]
 
 
 # Reports
 
-def range_list(ranges, s):
-    """One line per range, the first MAX_UNREAD of them."""
-    more = len(ranges) - MAX_UNREAD
-    return ["- " + show_range(r) for r in ranges[:MAX_UNREAD]] + ([s["more"].format(n=more)] if more > 0 else [])
-
-
 def lint_summary(lint, s):
     if lint["hits"]:
-        rules = ", ".join("%s %d" % (r["rule"], r["count"]) for r in rule_counts(lint["hits"]))
-        return s["sum_lint_hits"].format(n=len(lint["hits"]), rules=rules)
+        counts = rule_counts(lint["hits"])
+        rules = ["%s %d" % (r["rule"], r["count"]) for r in counts[:MAX_LINT_RULES]]
+        if len(counts) > MAX_LINT_RULES:
+            rules.append(s["sum_more_rules"].format(n=len(counts) - MAX_LINT_RULES))
+        return s["sum_lint_hits"].format(n=len(lint["hits"]), rules=", ".join(rules))
     if lint["ok"] is None:
         return s["sum_lint_none"]
     return s["sum_lint_ok"] if lint["ok"] else s["sum_lint_failed"].format(last=lint["tail"].split("\n")[-1])
 
 
 def lint_lines(lint, s):
-    return [lint_summary(lint, s)] + ([s["sum_lint_changed"]] if lint["changed_files"] else [])
+    out = [lint_summary(lint, s)]
+    if lint["hits"] and lint["tail"]:  # one linter found something, another one failed
+        out.append(s["sum_lint_failed"].format(last=lint["tail"].split("\n")[-1]))
+    return out + ([s["sum_lint_changed"]] if lint["changed_files"] else [])
 
 
-def nothing_to_look_at(found):
-    return not found["ranges"] and not found["open"]
+def skipped_lint(lint, s):
+    return [": ".join(filter(None, (s[e["what"]], e["detail"]))) for e in lint["skipped"]]
 
 
-def reading_summary(found, s):
-    """What will be read, or why there is nothing to look at."""
-    if nothing_to_look_at(found):
-        why = s["nothing_excluded"].format(n=found["excluded"]) if found["excluded"] else s["nothing_changed"]
-        return [s["nothing"].format(why=why)]
-    size = sum(len(line) for r in found["ranges"] for line in range_lines(found["top"], r))
-    return [s["sum_ranges"].format(n=len(found["ranges"]), kb=round(size / 1024))] + range_list(found["ranges"], s)
+def bulleted(title, lines):
+    return [title] + ["- " + one_line(line) for line in lines] if lines else []
 
 
-def unread_summary(found, s):
-    """What did not fit, split by what the ledger will carry over: it lists MAX_UNREAD ranges."""
-    unread = found["unread"]
-    if not unread:
-        return []
-    if not found["home"]:
-        return [s["sum_unread_no_home"].format(n=len(unread))] + range_list(unread, s)
-    kept = unread[:MAX_UNREAD]
-    out = [s["sum_unread"].format(n=len(kept))] + range_list(kept, s)
-    if len(unread) > len(kept):
-        out.append(s["sum_dropped"].format(n=len(unread) - len(kept)))
+def paths_text(paths):
+    more = len(paths) - MAX_PATHS
+    return ", ".join(paths[:MAX_PATHS]) + (" (+%d)" % more if more > 0 else "")
+
+
+def map_place(place):
+    path = os.path.join(place.folder, "map.md")
+    return os.path.relpath(path, place.home) if place.root == place.home else path
+
+
+def map_summary(place, ctx, s):
+    """The state of the map and of the units, for `scan`."""
+    if ctx is None or ctx.map is None:
+        return [s["sum_map_none"], s["sum_no_units"]]
+    out = [s["sum_map_current"].format(path=map_place(place))]
+    if ctx.stale:
+        reasons = stale_reasons(ctx, ctx.lang)
+        out = bulleted(s["sum_map_stale"], reasons[:MAX_PATHS])
+        if len(reasons) > MAX_PATHS:
+            out.append("- (+%d)" % (len(reasons) - MAX_PATHS))
+    units, plan = ctx.state["units"], health_run.plan(ctx)
+    due = sum(health_run.is_waiting(ctx, unit) for unit in units)
+    out.append(s["sum_units"].format(total=len(units), due=due))
+    if plan["reads"]:
+        out.append(s["sum_plan"].format(reads=plan["reads"], low=plan["cost_low"], high=plan["cost_high"]))
     return out
 
 
-def base_summary(found, s):
-    if found["base_recorded"]:
-        return s["sum_last"].format(base=found["base"][:7])
-    if found["base"] == empty_tree(found["top"]):
-        return s["sum_whole"]
-    return s["sum_days"].format(days=CHURN_DAYS, base=found["base"][:7])
-
-
-def skipped_lines(found, s):
-    return [": ".join(filter(None, (s[e["what"]], e["detail"]))) for e in found["skipped"]]
-
-
-def skipped_summary(found, s):
-    return [s["sum_skipped"]] + ["- " + line for line in skipped_lines(found, s)] if found["skipped"] else []
-
-
-def excluded_summary(found, s):
-    return [s["sum_excluded"].format(n=found["excluded"])] if found["excluded"] else []
-
-
-def scan_summary(found):
-    """The scan for a human."""
-    s = STR[found["lang"]]
-    out = [s["sum_title"].format(name=found["name"], head=found["head"][:7]),
-           base_summary(found, s)] + lint_lines(found["lint"], s)
-    if found["complexity"] is not None:
-        out.append(s["sum_complexity"].format(n=len(found["complexity"])))
-    out += [s["sum_todos"].format(n=len(found["todos"])),
-            s["sum_items"].format(open=len(found["open"]), ignored=len(found["ignored"]))]
-    out += excluded_summary(found, s) + skipped_summary(found, s)
-    return "\n".join(out + reading_summary(found, s) + unread_summary(found, s))
-
-
-def lint_failure(lint):
-    """The lines about a linter that failed without a position to show for it."""
-    if not lint["tail"] and (lint["ok"] is not False or lint["hits"]):
-        return []
-    tail = lint["tail"].split("\n") if lint["tail"] else []
-    return ["- Lint failed, positions could not be read. The end of its output:"] + ["  " + line for line in tail]
-
-
-def signal_lines(found):
-    """The findings in reviewable files per rule, with up to three places each, and what was not checked."""
-    lint, failure = found["lint"], lint_failure(found["lint"])
-    signals = (("Lint", lint["hits"], lint["ok"] is not None),
-               ("Complexity", found["complexity"] or [], found["complexity"] is not None),
-               ("TODO", found["todos"], True))
-    code = set(reviewable(found["top"], {h["path"] for _, hits, _ in signals for h in hits}))
-    out = []
-    for title, hits, measured in signals:
-        counts = rule_counts([h for h in hits if h["path"] in code])
-        shown = "; ".join("%s x%d (%s)" % (c["rule"], c["count"], ", ".join(c["examples"])) for c in counts)
-        if title == "Lint" and failure:
-            out += (["- Lint: " + shown] if shown else []) + failure
-        else:
-            out.append("- %s: %s" % (title, shown or ("none" if measured else "not measured")))
-    return out + ["- Not checked: " + line for line in skipped_lines(found, STR[found["lang"]])]
-
-
-def target_line(found):
-    """The change behind the ranges; none without ranges, or when the base is the empty tree and all is new."""
-    top, base = found["top"], found["base"]
-    paths = dict.fromkeys(r["path"] for r in found["ranges"])
-    if not paths or base == empty_tree(top):
-        return []
-    return ["Target: changes since %s, uncommitted ones included    Diff command: git diff %s -- %s"
-            % (base[:12], base, " ".join(map(shlex.quote, paths)))]
-
-
-def brief_text(found, work):
-    """The reviewer's brief: the format of reference/standalone.md and what to read, check and leave alone."""
-    top = found["top"]
-    read = {r["path"] for r in found["ranges"]}
-    new = [path for path in new_files(top) if path in read]
-    if found["home"]:
-        checks = "Project profile: " + os.path.join(found["home"], ".the-factory", "PROJECT.md")
-    else:
-        checks = "Checks: " + ("; ".join("lint=" + c for c in found["lint"]["commands"]) or "none")
-    out = ["Work file: " + work if work else "Standalone run. No Work file: reply with the full result.",
-           "Language: " + found["lang"],
-           "Repo: %s    Work dir: %s" % (found["name"], top)] + target_line(found)
-    if new:
-        out.append("New files: " + ", ".join(new))
-    where = "`{path}` {function}"
-    lists = (("Read only", ["- " + show_range(r) for r in found["ranges"]]),
-             ("Open items", [("- {id} " + where + ", {kind}: {scenario}").format(**i) for i in found["open"]]),
-             ("Ignored", [("- " + where + ", {kind}").format(**i) for i in found["ignored"]]),
-             ("Signals", signal_lines(found)))
-    out.append(checks)
-    for title, lines in lists:
-        out += ["", title + ":"] + (lines or ["- none"])
-    return "\n".join(out) + "\n"
+def scan_summary(place, ctx, found, section):
+    """What `scan` found, for a person."""
+    s = STR[place.lang]
+    has_map = ctx is not None and ctx.map is not None
+    if has_map:
+        found = add_map_checks(ctx, found)
+    out = [s["sum_title"].format(name=place.name, head=found["head"][:7])] + map_summary(place, ctx, s)
+    statuses = [task["status"] for task in ctx.state["tasks"].values()] if ctx else []
+    if set(statuses) - {"pending"}:
+        out.append(s["sum_resume"].format(done=len(statuses) - statuses.count("out") - statuses.count("pending"),
+                                          out=statuses.count("out")))
+    count = collections.Counter(item["source"] for item in found["items"])
+    out += lint_lines(found["lint"], s) + [s["sum_long"].format(n=count["complexity"])]
+    out.append(s["sum_cycles"].format(n=count["cycle"]) if found.get("cycles") else s["sum_no_cycles"])
+    out.append(s["sum_items"].format(open=len(section.open), ignored=len(section.ignored)))
+    left = not_checked(ctx.map, found["places"], found["paths"], place.lang, found["unparsed"]) if has_map else []
+    return "\n".join(out + bulleted(s["sum_skipped"], skipped_lint(found["lint"], s) + left))
 
 
 def titled(title, lines):
@@ -1485,73 +1308,239 @@ def item_place(item):
     return "`{path}` {function}".format(**item)
 
 
-def open_lines(outcome, severity, s):
-    """The open items to show under one severity after the merge, the new ones first."""
-    out = []
-    for status in ("new", "still", "unchecked"):
-        for item in outcome[status]:
-            if shown_severity(item) != severity:
-                continue
-            label = s[status]
-            if item["severity"] != severity:
-                label += ", " + s["rep_ledger"].format(severity=item["severity"])
-            out += ["- %s [%s] %s, %s" % (item["id"], label, item_place(item), item["kind"]),
-                    "  " + s["rep_when"].format(text=item["scenario"])]
-            if item.get("found"):
-                out.append("  " + s["rep_found"].format(**item["found"]))
-            if item["fix"]:
-                out.append("  " + s["rep_fix"].format(text=item["fix"]))
+def coverage_lines(ctx, covered, unread, s):
+    total = covered["units_total"]
+    whole = not unread and not covered["failed"] and covered["units_done"] == total
+    key = "cov_none" if not total else "cov_all" if whole else "cov_part"
+    out = [s[key].format(total=total, done=covered["units_done"], twice=covered["units_twice"])]
+    if is_quiet(ctx.state):
+        return out + [s["cov_quiet"]]
+    return out + [s["cov_confirmed"].format(n=covered["refuted"])]
+
+
+def item_lines(label, item, s):
+    out = ["- %s [%s] %s" % (item["id"], label, one_line(item["title"])),
+           "  %s, %s, %s" % (item_place(item), item["kind"], item["source"])]
+    if item["problem"].strip():
+        out.append("  " + s["rep_problem"].format(text=one_line(item["problem"])))
+    if item["fix"].strip():
+        out.append("  " + s["rep_fix"].format(text=one_line(item["fix"])))
+    if item["evidence"]:
+        places = ", ".join("%s:%d" % (e["path"], e["line"]) for e in item["evidence"])
+        key = "rep_seen_part" if item["evidence_total"] > len(item["evidence"]) else "rep_seen"
+        out.append("  " + s[key].format(places=places, n=item["evidence_total"]))
     return out
 
 
-def dropped_line(entry):
-    """A finding, or a range the reviewer did not read, whose file is unknown."""
-    if "start" in entry:
-        return "- " + show_range(entry)
-    return "- %s %s, %s: %s" % (entry["severity"], item_place(entry), entry["kind"], entry["scenario"])
+def open_lines(place, outcome, s):
+    """The first REPORT_ITEMS open items by severity, the new ones first, and how many more there are."""
+    shown = sorted(((label, item) for label in ("new", "still", "unchecked") for item in outcome[label]),
+                   key=lambda entry: entry[1]["severity"])
+    out = []
+    for severity in SEVERITIES:
+        lines = [line for label, item in shown[:REPORT_ITEMS] if item["severity"] == severity
+                 for line in item_lines(s[label], item, s)]
+        out += titled(s[severity], lines)
+    if len(shown) > REPORT_ITEMS:
+        out += ["", s["rep_others"].format(n=len(shown) - REPORT_ITEMS, path=ledger_path(place.root))]
+    return out or ["", s["rep_nothing"]]
 
 
-def suggestion_lines(top, suggestions, s):
-    out = ["- %s: %s" % (item_place(dict(i, path=repo_path(top, i["path"]) or i["path"])), i["suggestion"])
-           for i in suggestions[:MAX_SUGGESTIONS]]
+def closed_lines(outcome, s):
+    """The items that are no longer in the ledger."""
+    out = titled(s["rep_resolved"], ["- %s %s, %s: %s" % (i["id"], item_place(i), i["kind"],
+                                                         one_line(i["answer"] or i["title"]))
+                                     for i in outcome["resolved"]])
+    out += titled(s["rep_gone"], ["- %s %s, %s" % (i["id"], item_place(i), i["kind"]) for i in outcome["gone"]])
+    return out + titled(s["rep_ignored_gone"], ["- %s %s, %s: %s" % (i["id"], item_place(i), i["kind"], i["reason"])
+                                                for i in outcome["ignored_gone"]])
+
+
+def suggestion_lines(suggestions, s):
+    out = ["- %s: %s" % (item_place(i), one_line(i["suggestion"])) for i in suggestions[:MAX_SUGGESTIONS]]
     more = len(suggestions) - MAX_SUGGESTIONS
     return out + ([s["rep_more"].format(n=more)] if more > 0 else [])
 
 
-def report_lint(lint, s):
-    out = lint_lines(lint, s)
-    if lint["hits"] and lint["tail"]:  # one linter found something, another one failed
-        out.append(s["sum_lint_failed"].format(last=lint["tail"].split("\n")[-1]))
+def test_areas(ctx):
+    return {row["name"] for row in ctx.map.areas if row["role"] == "test"}
+
+
+def target_lines(place, ctx, found, s):
+    """What the map has the check look at. Test areas are in no unit, so they are not counted here."""
+    tests = test_areas(ctx)
+    count = collections.Counter(kind if kind != "area" or name not in tests else "test"
+                                for kind, name in found["places"].values())
+    out = [s["tgt_code"].format(areas=len(ctx.map.areas) - len(tests), files=count["area"],
+                                settings=count["settings"])]
+    if ctx.map.excluded:
+        first, more = ctx.map.excluded[0], len(ctx.map.excluded) - 1
+        out.append(s["tgt_excluded_more" if more else "tgt_excluded"].format(
+            paths=", ".join(first["paths"]), why=first["why"], n=more, files=count["excluded"]))
+    return out + [s["tgt_map"].format(path=map_place(place))]
+
+
+def failure_lines(ctx, covered, s):
+    """The tasks that failed. A failed first read is in `covered`, a failed second try of it shows in the files."""
+    state = ctx.state
+    out = [s["fail_map"] if unit == "map" else s["fail_unit"].format(unit=unit) for unit in covered["failed"]]
+    for name in sorted(state["tasks"], key=by_number):
+        task = state["tasks"][name]
+        if task["status"] != "failed" or task["replaced"]:
+            continue
+        if task["kind"] == "verify":
+            out.append(s["fail_verify"].format(unit=task["unit"], n=len(task["candidates"])))
+        elif task["kind"] == "link":
+            out.append(s["fail_link"].format(unit=task["unit"]))
+        elif task["why"] == "again":
+            out.append(s["fail_read"].format(unit=task["unit"], n=task["read"]))
     return out
 
 
-def render(scanned, outcome, suggestions, cost, lang):
-    """The report of one check for a human."""
-    s = STR[lang]
-    counts = {k: len(outcome[k]) for k in ("new", "still", "unchecked", "resolved", "ignored")}
-    out = [s["sum_title"].format(name=scanned["name"], head=scanned["head"][:7]), s["rep_summary"].format(**counts)]
-    if outcome["overflow"]:
-        out.append(s["rep_overflow"].format(n=len(outcome["overflow"]), limit=MAX_OPEN))
-    for severity in SEVERITIES:
-        out += titled(s[severity], open_lines(outcome, severity, s))
-    out += titled(s["rep_resolved"], ["- %s %s, %s: %s" % (i["id"], item_place(i), i["kind"], i["evidence"])
-                                      for i in outcome["resolved"]])
-    out += titled(s["rep_gone"], ["- %s %s, %s" % (i["id"], item_place(i), i["kind"]) for i in outcome["gone"]])
-    out += titled(s["rep_ignored_gone"], ["- %s %s, %s: %s" % (i["id"], item_place(i), i["kind"], i["reason"])
-                                          for i in outcome["ignored_gone"]])
-    out += titled(s["rep_dropped"].format(n=len(outcome["dropped"])), list(map(dropped_line, outcome["dropped"])))
-    out += titled(s["rep_suggestions"], suggestion_lines(scanned["top"], suggestions, s))
-    for lines in (report_lint(scanned["lint"], s), excluded_summary(scanned, s), skipped_summary(scanned, s),
-                  unread_summary(dict(scanned, unread=outcome["unread"]), s), [s["rep_cost"].format(cost=cost)]):
-        out += [""] + lines if lines else []
-    if scanned["lint"]["source"] == "fallback":
+def not_checked_lines(ctx, found, covered, unread, s):
+    """What the check could not do or does not do."""
+    out = skipped_lint(found["lint"], s) + failure_lines(ctx, covered, s)
+    if unread:
+        out.append(s["left_files"].format(n=len(unread), paths=paths_text(unread)))
+    out += not_checked(ctx.map, found["places"], found["paths"], ctx.lang, found["unparsed"])
+    tests = test_areas(ctx)
+    in_tests = sum(kind == "area" and name in tests for kind, name in found["places"].values())
+    if in_tests:
+        out.append(s["left_tests"].format(n=in_tests))
+    if found["rules_left"]:
+        out.append(s["rep_rules"].format(n=found["rules_left"]))
+    out += [s["left_" + entry["what"]].format(text=entry["text"]) for entry in ctx.state["map_left"]]
+    out += [s["left_line"].format(text=line) for name in sorted(ctx.state["tasks"], key=by_number)
+            for line in ctx.state["tasks"][name].get("map_lines", ())]
+    return out + [s["not_tests"], s["not_dependencies"]]
+
+
+def cost_text(state, s):
+    """What the agents of the check cost, "" when none ran."""
+    total = sum(state["costs"].values())
+    if not state.get("costs_partial"):
+        return "" if is_quiet(state) else usage.money(total)
+    return s["cost_partial"].format(cost=usage.money(total)) if total else s["cost_unknown"]
+
+
+def cost_line(state, s):
+    cost = cost_text(state, s)
+    parts = ", ".join("%s %s" % (s[kind], usage.money(state["costs"][kind]))
+                      for kind in ("map", "unit", "verify", "link") if state["costs"][kind])
+    if not cost:
+        return s["rep_no_cost"]
+    return s["rep_cost" if parts else "rep_cost_unknown"].format(cost=cost, parts=parts)
+
+
+def render(place, ctx, found, outcome, covered, unread):
+    """The report of one check, for a person."""
+    s = STR[place.lang]
+    counts = {key: len(outcome[key]) for key in ("new", "still", "unchecked", "resolved", "ignored")}
+    out = [s["sum_title"].format(name=place.name, head=found["head"][:7])] + coverage_lines(ctx, covered, unread, s)
+    out += ["", s["rep_summary"].format(**counts)] + open_lines(place, outcome, s) + closed_lines(outcome, s)
+    out += titled(s["rep_suggestions"], suggestion_lines(ctx.state["suggestions"], s))
+    out += [""] + lint_lines(found["lint"], s)
+    out += [""] + target_lines(place, ctx, found, s)
+    out += [""] + bulleted(s["sum_skipped"], not_checked_lines(ctx, found, covered, unread, s))
+    out += ["", cost_line(ctx.state, s)]
+    if found["lint"]["source"] == "fallback":
         out += ["", s["rep_lint_hint"]]
+    if place.root != place.home:
+        out += ["", s["rep_forgotten"]]
     return "\n".join(out)
 
 
-def agent_cost(work, session, s):
-    """What the reviewer cost, as text: the pane `session`'s, else that of this session's subagent that names `work`.
-    A cost that cannot be told must not stop the save."""
+# Commands
+
+def left_over(ctx):
+    """The files in the work folder that no waiting task is about, and those that 1.6.0 left beside it."""
+    waiting = {name + end for name, task in ctx.state["tasks"].items() if task["status"] == "out"
+               for end in (".md", ".brief.md")}
+    names = sorted(os.listdir(ctx.work)) if os.path.isdir(ctx.work) else []
+    old = [ctx.work + end for end in (".brief.md", ".md", ".scan.json")]
+    return ([os.path.join(ctx.work, name) for name in names if name not in waiting | {"scan.json"}]
+            + [path for path in old if os.path.exists(path)])
+
+
+def move_aside(ctx, paths):
+    """Moves the files to a new folder beside the work folder; its path."""
+    stem = folder = "%s.old-%s" % (ctx.work, datetime.now().strftime("%Y%m%d-%H%M%S"))
+    number = 1
+    while os.path.exists(folder):
+        number += 1
+        folder = "%s-%d" % (stem, number)
+    os.makedirs(folder)
+    for path in paths:
+        os.rename(path, os.path.join(folder, os.path.basename(path)))
+    return folder
+
+
+def link_changed_evidence(ctx):
+    """Has the units asked again whose open items have evidence in another file that changed. A unit that is read in
+    this check answers for its items anyway, and a file is asked about once."""
+    state, changed = ctx.state, {}
+    for item in ctx.section.open:
+        unit = state["files"].get(item["path"], {}).get("unit")
+        if item["source"] == "review" and unit:
+            changed.setdefault(unit, set()).update(
+                path for path, before in state["evidence_files"].get(item["id"], {}).items()
+                if (file_hash(os.path.join(ctx.top, path)) or "") != before)
+    for unit, files in changed.items():
+        tasks = [task for task in state["tasks"].values() if task["unit"] == unit and task["kind"] in ("unit", "link")]
+        files = files.difference(*(task["files"] for task in tasks))
+        busy = any(task["kind"] == "unit" or task["status"] in ("pending", "out") for task in tasks)
+        if files and not busy and not health_run.is_waiting(ctx, unit):
+            health_run.add_link(state, unit, files=sorted(files))
+
+
+def prepare(ctx):
+    """Brings the state of the check up to the files of now."""
+    health_run.start_check(ctx)
+    ctx.stale = stale_reasons(ctx)
+    if ctx.map and not ctx.stale:
+        health_run.place_files(ctx, candidates(ctx.top))
+    link_changed_evidence(ctx)
+    health_run.store_state(ctx.folder, ctx.state)
+
+
+def cmd_scan(a):
+    place = find_place(a, needs_root=False)
+    try:
+        head = git(place.top, "rev-parse", "--verify", "--quiet", "HEAD")
+    except HealthError:
+        raise HealthError(STR[place.lang]["no_commits"].format(top=place.top))
+    ctx = open_check(place, {"head": head}) if place.root else None  # before the linters, which can take minutes
+    section = ctx.section if ctx else Section()
+    found = compute(place, section, head)
+    if ctx:
+        left = left_over(ctx)
+        if left and a.move_leftover:
+            print("MOVED " + move_aside(ctx, left))
+        elif left:
+            print("\n".join(["LEFTOVER %d" % len(left)] + left))
+        prepare(ctx)
+        os.makedirs(place.work, exist_ok=True)
+        write_atomic(scan_path(place), json.dumps(found, ensure_ascii=False, indent=1) + "\n")
+    print(scan_summary(place, ctx, found, section))
+
+
+def cmd_next(a):
+    place = find_place(a)
+    ctx = open_check(place, read_scan(place))
+    tasks = health_run.next_tasks(ctx)
+    if not tasks and ctx.map is None:
+        raise HealthError(STR[place.lang]["no_map"].format(name=place.name))
+    plan = health_run.plan(ctx)
+    print(json.dumps({"tasks": [{key: task[key] for key in ("id", "kind", "brief", "work", "prompt")}
+                                for task in tasks],
+                      "done": not tasks,
+                      "plan": {key: plan[key] for key in ("first", "units", "reads", "cost_low", "cost_high")}},
+                     ensure_ascii=False))
+
+
+def agent_cost(work, session):
+    """What an agent cost in dollars, and whether that is all of it: the pane `session`'s, else that of this session's
+    subagent that names `work`. None when it cannot be told, which must not stop the check."""
     try:
         if session:
             transcript = usage.session_transcript(session)
@@ -1559,84 +1548,91 @@ def agent_cost(work, session, s):
             transcript = usage.subagent_transcript(os.environ["CLAUDE_CODE_SESSION_ID"], "health-reviewer", work, ())
         run = usage.measure(transcript)
         if session and run["reported_cost_usd"] is not None:  # Claude Code's own total for an ended session is exact
-            return usage.money(run["reported_cost_usd"])
-        if run["cost_usd"] is None:
-            return s["cost_unknown"]
-        cost = usage.money(run["cost_usd"])
-        return s["cost_partial"].format(cost=cost) if run["unpriced_replies"] else cost
+            return run["reported_cost_usd"], True
+        return run["cost_usd"], run["cost_usd"] is not None and not run["unpriced_replies"]
     except Exception:  # no transcript, or one in a form usage.py does not know
-        return s["cost_unknown"]
+        return None, False
 
 
-# Commands
-
-def write_text(path, text):
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-
-
-def cmd_scan(a):
-    found = scan(git(a.repo, "rev-parse", "--show-toplevel"), a.lang)
-    if a.out:
-        write_text(a.out, json.dumps(found, ensure_ascii=False, indent=1) + "\n")
-    if a.brief and not nothing_to_look_at(found):
-        write_text(a.brief, brief_text(found, a.work))
-    print(scan_summary(found))
-
-
-def with_home(a):
-    """The repository's folder, its home and its profile, for the commands that write the ledger."""
-    top = git(a.repo, "rev-parse", "--show-toplevel")
-    home = find_home(top)
-    if home is None:
-        raise HealthError(STR[a.lang]["no_home"])
-    return top, home, profile(home, top)
-
-
-def read_scan(path, top, s):
-    """The JSON `scan --out` wrote for the repository at `top`."""
+def finish_task(ctx, entry, finish):
+    """Has `finish`, health_run's `take` or `give_up`, end the task in `<id>[=<session>]`. The message when it refuses,
+    which starts with the work file when that is at fault, and with the id when there is no such task to end."""
+    name, _, session = entry.partition("=")
+    work = os.path.join(ctx.work, name + ".md")
+    cost, whole = agent_cost(work, session)
     try:
-        with open(path, encoding="utf-8") as f:
-            found = json.load(f)
-    except (OSError, ValueError):
-        found = None
-    if not isinstance(found, dict) or not SCAN_KEYS <= found.keys() or found["top"] != top:
-        raise HealthError(s["bad_scan"].format(path=path, top=top))
-    return found
+        finish(ctx, name, cost)
+    except ResultError as e:
+        reason = health_run.STR[ctx.lang][e.what]
+        if e.what in ("unknown_task", "not_out"):
+            return "%s: %s" % (name, reason)
+        return "%s: %s" % (work, ": ".join(filter(None, (reason, e.detail))))
+    if not whole:
+        ctx.state["costs_partial"] = True
+        health_run.store_state(ctx.folder, ctx.state)
+    return ""
+
+
+def cmd_take(a):
+    place = find_place(a)
+    ctx = open_check(place, read_scan(place))
+    if a.give_up:
+        refused = [finish_task(ctx, a.give_up, health_run.give_up)]
+        if not refused[0]:
+            print("GAVE UP " + a.give_up.partition("=")[0])
+    else:
+        refused = []
+        for entry in a.tasks:
+            refused.append(finish_task(ctx, entry, health_run.take))
+            if not refused[-1]:  # all it says is in the state now
+                for end in (".md", ".brief.md"):
+                    path = os.path.join(ctx.work, entry.partition("=")[0] + end)
+                    if os.path.exists(path):
+                        os.remove(path)
+        print("TOOK %d" % refused.count(""))
+    if any(refused):
+        raise HealthError("\n".join(filter(None, refused)))
 
 
 def cmd_save(a):
-    top, home, repo = with_home(a)
-    name, lang, s = repo["name"], repo["lang"], STR[repo["lang"]]
-    found = dict(read_scan(a.scan, top, s), home=home)
-    with open(a.work, encoding="utf-8", errors="replace") as f:
-        text = f.read()
-    try:
-        result = parse_result(text)
-        cost = agent_cost(a.work, a.session, s)
-        section, outcome = merge(load_section(home, name), found, result, date.today().isoformat())
-    except ResultError as e:
-        why = ": ".join(filter(None, (s[e.what], e.detail)))
-        raise HealthError(s["bad_result"].format(path=a.work, why=why))
-    section.cost = cost
-    report = render(found, outcome, result["suggestions"], cost, lang)
-    store_section(home, name, section, lang)
+    place = find_place(a)
+    s = STR[place.lang]
+    found = read_scan(place)
+    ctx = open_check(place, found)
+    # not next_tasks: it would hand them out
+    left = [name for name, task in ctx.state["tasks"].items() if task["status"] == "out"] or health_run.ready_tasks(ctx)
+    if left:
+        raise HealthError(s["unfinished"].format(name=place.name, tasks=", ".join(sorted(left, key=by_number))))
+    if ctx.map is None:
+        raise HealthError(s["no_map"].format(name=place.name))
+    today = date.today().isoformat()
+    found, covered = add_map_checks(ctx, found), health_run.covered(ctx)
+    unread = unread_files(ctx, found, covered)
+    kept, ignored, outcome = merge(ctx, found, today)
+    section = merged_section(ctx, found, kept, ignored, unread, covered, cost_text(ctx.state, s), today)
+    report = render(place, ctx, found, outcome, covered, unread)
+    if section != ctx.section:
+        store_section(place.root, place.name, section, place.lang)
+    note_evidence(ctx, kept, outcome)
+    ctx.state.update(suggestions=[], costs=dict.fromkeys(ctx.state["costs"], 0.0), costs_partial=False, unread=unread)
+    health_run.close_check(ctx)
+    shutil.rmtree(place.work)
     print(report)
 
 
 def cmd_ignore(a):
-    _, home, repo = with_home(a)
-    s = STR[repo["lang"]]
+    place = find_place(a)
+    s = STR[place.lang]
     if not a.reason.strip():
         raise HealthError(s["need_reason"])
-    section = load_section(home, repo["name"])
+    section = load_section(place.root, place.name)
     item = next((i for i in section.open if i["id"] == a.id), None)
     if item is None:
-        raise HealthError(s["unknown_id"].format(id=a.id, name=repo["name"]))
+        raise HealthError(s["unknown_id"].format(id=a.id, name=place.name))
     section.open.remove(item)
     section.ignored.append(dict({k: item[k] for k in ("id", "path", "function", "kind", "source")}, reason=a.reason))
-    store_section(home, repo["name"], section, repo["lang"])
-    print(s["moved"].format(id=a.id, name=repo["name"]))
+    store_section(place.root, place.name, section, place.lang)
+    print(s["moved"].format(id=a.id, name=place.name))
 
 
 def stop(*_):
@@ -1648,27 +1644,22 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, stop)
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    q = sub.add_parser("scan")
-    q.set_defaults(run=cmd_scan)
-    q.add_argument("repo")
-    q.add_argument("--out")
-    q.add_argument("--brief")
-    q.add_argument("--work")
-    q.add_argument("--lang", choices=sorted(STR), default="en")
-    q = sub.add_parser("save")
-    q.set_defaults(run=cmd_save)
-    q.add_argument("repo")
-    q.add_argument("--scan", required=True)
-    q.add_argument("--work", required=True)
-    q.add_argument("--session")
-    q.add_argument("--lang", choices=sorted(STR), default="en")
-    q = sub.add_parser("ignore")
-    q.set_defaults(run=cmd_ignore)
-    q.add_argument("repo")
-    q.add_argument("id")
-    q.add_argument("--reason", required=True)
-    q.add_argument("--lang", choices=sorted(STR), default="en")
+    commands = {}
+    for name, run in (("scan", cmd_scan), ("next", cmd_next), ("take", cmd_take), ("save", cmd_save),
+                      ("ignore", cmd_ignore)):
+        commands[name] = q = sub.add_parser(name)
+        q.set_defaults(run=run)
+        q.add_argument("repo")
+        q.add_argument("--dir")
+        q.add_argument("--lang", choices=sorted(STR), default="en")
+    commands["scan"].add_argument("--move-leftover", action="store_true")
+    commands["take"].add_argument("tasks", nargs="*", metavar="id[=session]")
+    commands["take"].add_argument("--give-up", metavar="id[=session]")
+    commands["ignore"].add_argument("id")
+    commands["ignore"].add_argument("--reason", required=True)
     a = p.parse_args(argv)
+    if a.cmd == "take" and bool(a.tasks) == bool(a.give_up):
+        commands["take"].error("give either task ids or --give-up <id>")
     try:
         a.run(a)
     except (HealthError, OSError) as e:

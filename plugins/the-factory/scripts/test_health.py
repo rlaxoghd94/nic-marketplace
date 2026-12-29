@@ -733,8 +733,9 @@ class Lint(FakeTools):
     def test_both_position_formats(self):
         self.ruff("a.py:3: 메시지\na.py:3:7: F841 x\n", code=1)
         got = self.lint()
-        self.assertEqual(got["hits"], [{"path": "a.py", "line": 3, "rule": "-", "message": "메시지"},
-                                       {"path": "a.py", "line": 3, "rule": "F841", "message": "F841 x"}])
+        command = "ruff check --no-cache --no-fix --isolated --select E9,F,B --output-format concise ."
+        self.assertEqual(got["hits"], [{"path": "a.py", "line": 3, "rule": rule, "message": text, "command": command}
+                                       for rule, text in (("-", "메시지"), ("F841", "F841 x"))])
         self.assertEqual((got["ok"], got["tail"]), (False, ""))
 
     def test_hits_are_relative_however_printed(self):
@@ -775,12 +776,13 @@ class Lint(FakeTools):
         self.eslint(code=127)
         got = self.lint(files=["a.py", "b.js"])
         self.assertTrue(got["ok"])
+        self.assertEqual(got["read"], got["commands"][:1])
         self.assertEqual([what for what, _ in self.skipped(got)], ["skip_not_run"])
 
     def test_unreadable_output(self):
         self.ruff(b"".join(b"line %d \xff\n" % n for n in range(25)), code=1)
         got = self.lint()
-        self.assertEqual((got["hits"], got["ok"]), ([], False))
+        self.assertEqual((got["hits"], got["ok"], got["read"]), ([], False, []))
         self.assertEqual(got["tail"].split("\n"), ["line %d \ufffd" % n for n in range(5, 25)])
 
     def test_a_lot_of_output_does_not_hang(self):
@@ -861,356 +863,553 @@ class Lint(FakeTools):
             {"rule": "B006", "count": 1, "examples": ["b.py:9"]}])
 
 
-class Choosing(FakeTools):
-    """What `scan` picks to read. The profile names no lint command and, unless a test adds one, there is no ruff."""
+def long_function(count, name="long"):
+    """A Python function of `count` lines."""
+    return "def %s():\n%s" % (name, "    x = 1\n" * (count - 1))
+
+
+SUMMARY = {"Provides": ["`run`: runs"], "Expects": [], "Uses": []}
+
+
+class Check(FakeTools):
+    """Whole checks with the real commands; the test writes the agents' work files. The profile names no lint command
+    and, unless a test adds one, there is no ruff. Every folder is an area, and `needs` names what an area uses."""
 
     def setUp(self):
         super().setUp()
-        self.put(os.path.join(self.home, ".the-factory", "PROJECT.md"), PROJECT.replace(r"`ruff check . \| head`", "-"))
+        self.profile_lint("-")
+        self.config = self.scratch()
+        patch = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=self.config, CLAUDE_CODE_SESSION_ID="",
+                                XDG_CACHE_HOME=self.config)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.s = health.STR["ko"]
+        self.base = os.path.join(self.home, ".the-factory")
+        self.options = []  # for every command
+        # Area -> role other than support. Small areas side by side with one role would share a unit, so the files at
+        # the top, whose area stands between the others, have another role; they are read twice.
+        self.roles = {"root": "core"}
+        self.excluded = []  # folders the map leaves out
+        self.replies = {}  # task id or kind -> the parts of its work file that say something
+
+    def profile_lint(self, command, lang="ko"):
+        self.put(os.path.join(self.home, ".the-factory", "PROJECT.md"),
+                 PROJECT.replace(r"`ruff check . \| head`", command).replace("language: ko", "language: " + lang))
+
+    # commands
+
+    @property
+    def work(self):
+        return os.path.join(self.base, "work", "health-api")
+
+    def command(self, name, *args):
+        return self.run_it(name, self.repo, *args, *self.options)
+
+    def run_health(self, name, *args):
+        code, out, err = self.command(name, *args)
+        self.assertEqual((code, err), (0, ""), (name, args))
+        return out
+
+    def refused(self, name, *args):
+        """The message of a command that fails and leaves the ledger alone."""
+        before = self.section_text()
+        code, out, err = self.command(name, *args)
+        self.assertEqual((code, self.section_text()), (1, before), out)
+        self.assertTrue(err.strip())
+        self.assertNotIn("Traceback", err)
+        return err
+
+    def next(self):
+        return json.loads(self.run_health("next"))
+
+    def ids(self):
+        return [task["id"] for task in self.next()["tasks"]]
+
+    def section_text(self):
+        path = os.path.join(self.base, "HEALTH.md")
+        return self.read(path) if os.path.exists(path) else None
+
+    def section(self):
+        return health.load_section(self.base if self.options else self.home, "api")
+
+    def items(self, **wanted):
+        return [i for i in self.section().open if all(i[key] == value for key, value in wanted.items())]
+
+    def state(self):
+        with open(os.path.join(self.base, "health", "api", "state.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    # the agents
+
+    def map_text(self):
+        paths = health_map.candidates(self.repo)
+        folders = sorted({path.split("/")[0] for path in paths if "/" in path})
+        plain = sorted(path for path in paths if "/" not in path)
+        settings = [path for path in plain if path.endswith((".toml", ".cfg", ".gitattributes"))]
+        rest = [path for path in plain if path not in settings]
+        areas = [dict(name=f, paths=[f + "/**"], role=self.roles.get(f, "support"), needs=[], note="")
+                 for f in folders if f not in self.excluded]
+        if rest:
+            areas.append(dict(name="root", paths=rest, role=self.roles.get("root", "support"), needs=[], note=""))
+        areas.sort(key=lambda row: row["name"])
+        m = health_map.Map("abc1234", "2026-12-29", ["Runs things."], [], areas,
+                           [dict(paths=settings, what="tools")] if settings else [],
+                           [dict(paths=[f + "/**"], why="generated") for f in folders if f in self.excluded])
+        return "STATUS: DONE\n" + health_map.render_map("api", m, "en")
+
+    def reply(self, task):
+        """A valid work file for a task: finds nothing, says that open items are still there, confirms everything."""
+        entry = self.state()["tasks"][task["id"]]
+        said = self.replies.get(task["id"], self.replies.get(task["kind"], {}))
+        if task["kind"] == "map":
+            return said.get("text") or self.map_text()
+        if task["kind"] == "verify":
+            verdicts = said.get("verdicts", {})
+            rows = [key.split("/")[1] for key in entry["candidates"]] + entry["items"]
+            return "STATUS: DONE\n## Verdicts\n" + self.table(("candidate", "verdict", "severity", "evidence"), [
+                (row, verdicts.get(row, "confirmed"),
+                 "-" if row[0] == "H" or verdicts.get(row) == "refuted" else said.get("severity", "P1"), "seen")
+                for row in rows])
+        first, unit = entry["read"] == 1, task["kind"] == "unit"
+        out = "STATUS: %s\n" % ("PARTIAL" if said.get("not_read") else "DONE")
+        if unit and first:
+            out += "## Summary\n" + "".join("### %s\n%s" % (title, "".join("- %s\n" % line for line in lines))
+                                            for title, lines in dict(SUMMARY, **said.get("summary", {})).items())
+        if first:
+            answers = said.get("answers", {})
+            out += "## Open items\n" + self.table(("id", "answer", "evidence"), [
+                (item, answers.get(item, "still"), "looked") for item in entry["items"]])
+        out += "## Findings\n" + "".join(said.get("findings", []))
+        if unit:
+            out += "## Suggestions\n" + self.table(("file", "function", "suggestion"), said.get("suggestions", []))
+            out += "## Map\n" + "".join("- %s\n" % line for line in said.get("map", []))
+        return out + "## Not read\n" + "".join("- %s\n" % path for path in said.get("not_read", []))
+
+    def table(self, titles, rows):
+        return "".join("| %s |\n" % " | ".join(row) for row in (titles, ["---"] * len(titles), *rows))
+
+    def finding(self, number=1, file="src/a.py", function="load", kind="bug", title="빈 입력이면 죽음", line=1, more=()):
+        return ("### F%d\nseverity: P2\nfile: %s\nfunction: %s\nkind: %s\ntitle: %s\nscenario: %s\nfix: 먼저 검사\n"
+                "evidence:\n- %s:%d\n%s" % (number, file, function, kind, title, title + ", 그래서 멈춤", file, line,
+                                           "".join("- %s\n" % place for place in more)))
+
+    def do(self, tasks, failed=()):
+        for task in tasks:
+            if task["id"] in failed or task["kind"] in failed:
+                self.run_health("take", "--give-up", task["id"])
+            else:
+                self.put(task["work"], self.reply(task))
+                self.run_health("take", task["id"])
+
+    def agents(self, failed=()):
+        """Runs `next` and `take` until there is nothing left; the ids of all tasks."""
+        done = []
+        for _ in range(40):
+            got = self.next()
+            self.assertEqual(got["done"], not got["tasks"])
+            if got["done"]:
+                return done
+            done += [task["id"] for task in got["tasks"]]
+            self.do(got["tasks"], failed)
+        self.fail("the check does not end: %s" % done)
+
+    def full_check(self, failed=(), **replies):
+        """One whole check; its report. `replies` are kept for this check only."""
+        self.replies = {name.replace("_", "-"): said for name, said in replies.items()}
+        self.run_health("scan")
+        self.tasks = self.agents(failed)
+        self.replies = {}
+        return self.run_health("save")
+
+    def quiet_check(self):
+        """A check in which nothing may be left to do; its report."""
+        self.run_health("scan")
+        self.assertEqual(self.next()["tasks"], [])
+        return self.run_health("save")
 
     def head(self):
         return sh(self.repo, "git", "rev-parse", "HEAD")
 
-    def checked(self, **fields):
-        """A ledger whose last check was at the current commit."""
-        self.store(commit=self.head()[:7], **fields)
-
-    def scan(self):
-        return health.scan(self.repo, "en")
-
     def write(self, name, text):
         self.put(os.path.join(self.repo, name), text)
 
-    def paths(self, got):
-        return [r["path"] for r in got["ranges"]]
-
-    def spans(self, got, path, key="ranges"):
-        return [(r["start"], r["end"]) for r in got[key] if r["path"] == path]
-
-    def bytes_by_file(self, ranges):
-        """Bytes on disk of the lines in `ranges`, failing on a line that is counted twice."""
-        sizes, seen = {}, set()
-        for r in ranges:
-            lines = self.get(os.path.join(self.repo, r["path"])).split(b"\n")
-            for n in range(r["start"], r["end"] + 1):
-                self.assertNotIn((r["path"], n), seen)
-                seen.add((r["path"], n))
-                sizes[r["path"]] = sizes.get(r["path"], 0) + len(lines[n - 1]) + 1
-        return sizes
-
-    def skips(self, got):
-        return [e["what"] for e in got["skipped"]]
+    def files(self, folder):
+        return sorted(os.path.relpath(os.path.join(d, f), folder) for d, _, names in os.walk(folder) for f in names)
 
 
-def functions(count, body=20):
-    """A Python file of `count` functions f0, f1, ... of `body` + 1 lines each, two blank lines after each."""
-    line = "    x = 'some text that makes this line about sixty bytes long'\n"
-    return "".join("def f%d():\n%s\n\n" % (n, line * body) for n in range(count))
+class Flow(Check):
+    def test_second_check_of_unchanged_code_runs_nothing(self):
+        self.commit({"src/a.py": long_function(81, "load"), "lib/b.py": "x = 1\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(more=["lib/b.py:1"])]})
+        self.assertEqual(len(self.section().open), 2)
+        before = self.read(self.ledger)
+        for _ in range(2):
+            self.quiet_check()
+            self.assertEqual(self.read(self.ledger), before)
+
+    def test_unchanged_code_keeps_the_ledger_as_time_passes(self):
+        # the number of recent commits in the text of a long function depends on the day
+        for n in range(3):
+            self.commit({"b.py": long_function(81 + n)}, days_ago=29)
+        self.full_check()
+        self.assertIn("커밋 3개", self.read(self.ledger))
+        text = self.read(self.ledger).replace("커밋 3개", "커밋 7개")
+        text = re.sub("마지막 점검: [0-9-]+", "마지막 점검: 2026-01-01", text)
+        self.put(self.ledger, text)
+        self.quiet_check()
+        self.assertEqual(self.read(self.ledger), text)
+
+    def test_uncommitted_settings_file_does_not_restart_the_map(self):
+        self.full_check()
+        self.write("pyproject.toml", "[tool.ruff]\nline-length = 100\n")  # not committed
+        self.full_check()
+        # the summary of the new unit is news to the one that uses it
+        self.assertEqual(self.tasks, ["map-1", "unit-settings-r1", "link-root-1"])
+        self.run_health("scan")
+        self.assertEqual(self.ids(), [])
+
+    def test_changed_file_has_only_its_unit_read(self):
+        self.commit({"src/a.py": "import lib.b\n", "lib/b.py": "x = 1\n"})
+        self.full_check()
+        self.write("lib/b.py", "x = 2\n")
+        self.full_check()
+        self.assertEqual(self.tasks, ["unit-lib-r1"])  # its summary says the same: no link
+
+    def test_changed_summary_makes_a_link(self):
+        self.commit({"src/a.py": "import lib.b\n", "lib/b.py": "x = 1\n"})
+        self.full_check()
+        self.write("lib/b.py", "x = 2\n")
+        self.full_check(unit_lib_r1={"summary": {"Expects": ["`run`: called once"]}})
+        self.assertEqual(self.tasks, ["unit-lib-r1", "link-src-1"])
+
+    def test_changed_evidence_file_makes_a_link(self):
+        self.commit({"src/a.py": "def load(): pass\n", "lib/b.py": "x = 1\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(more=["lib/b.py:1"])]})
+        self.assertEqual(list(self.state()["evidence_files"]["H1"]), ["lib/b.py"])
+        self.write("lib/b.py", "x = 2\n")
+        self.run_health("scan")
+        self.run_health("scan")  # one that was cut off adds nothing
+        self.assertEqual(sorted(self.agents()), ["link-src-1", "unit-lib-r1"])
+        self.run_health("scan")  # nor does one after the link is over
+        self.assertEqual(self.ids(), [])
+        self.run_health("save")
+        self.assertEqual(self.section().open[0]["checks"], 2)
+        self.quiet_check()
+
+    def test_unchecked_answer_has_the_link_come_again(self):
+        self.commit({"src/a.py": "def load(): pass\n", "lib/b.py": "x = 1\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(more=["lib/b.py:1"])]})
+        self.write("lib/b.py", "x = 2\n")
+        self.full_check(link={"answers": {"H1": "unchecked"}})
+        self.full_check()
+        self.assertEqual(self.tasks, ["link-src-1"])
+        self.quiet_check()
+
+    def test_taken_tasks_do_not_come_again(self):
+        self.commit({"src/a.py": "x = 1\n", "lib/b.py": "x = 1\n"})
+        self.run_health("scan")
+        self.do(self.next()["tasks"])
+        first, *others = self.next()["tasks"]
+        self.do([first])
+        self.assertEqual(self.next()["tasks"], others)  # every command is a new process
+        self.assertFalse(os.path.exists(self.ledger))
+        self.run_health("scan")
+        self.assertEqual(self.next()["tasks"], others)
+
+    def test_next_prints_the_tasks_and_the_plan(self):
+        self.commit({"src/a.py": "x = 1\n"})
+        self.run_health("scan")
+        out = self.run_health("next")
+        self.assertEqual(out.count("\n"), 1)
+        got = json.loads(out)
+        brief, work = (os.path.join(self.work, "map-1" + end) for end in (".brief.md", ".md"))
+        self.assertEqual(got["tasks"], [{"id": "map-1", "kind": "map", "brief": brief, "work": work,
+                                         "prompt": "Read your brief at %s and carry it out. Work file: %s"
+                                                   % (brief, work)}])
+        self.assertEqual((got["done"], got["plan"]), (False, {"first": True, "units": 0, "reads": 0, "cost_low": 0,
+                                                              "cost_high": 0}))
+        self.do(got["tasks"])
+        plan = self.next()["plan"]
+        self.assertEqual((plan["first"], plan["units"], plan["reads"]), (True, 2, 3))
+        self.agents()
+        self.assertFalse(self.next()["plan"]["first"])
+
+    def test_brief_has_the_signals(self):
+        self.commit({"src/a.py": long_function(81)})
+        self.ruff("src/a.py:1:1: F841 x\n", code=1)
+        self.run_health("scan")
+        self.do(self.next()["tasks"])
+        (brief,) = [task["brief"] for task in self.next()["tasks"] if task["id"] == "unit-src-r1"]
+        self.assertIn("- Lint `F841`: 1, at src/a.py:1\n", self.read(brief))
+        self.assertIn("- Long function `long` at src/a.py:1", self.read(brief))
+
+    def test_commands_need_a_scan(self):
+        for command in (("next",), ("take", "map-1"), ("save",)):
+            self.assertIn("scan", self.refused(*command))
+        self.full_check()
+        self.assertIn("scan", self.refused("save"))
+
+    def test_scan_of_another_folder_is_refused(self):
+        self.run_health("scan")
+        path = os.path.join(self.work, "scan.json")
+        found = json.loads(self.read(path))
+        for text in (json.dumps(dict(found, top="/elsewhere")), "{", "[]", "{}"):
+            self.put(path, text)
+            self.assertIn(path, self.refused("next"))
+
+    def test_broken_map_or_ledger_stops_every_command(self):
+        self.full_check()
+        path = os.path.join(self.base, "health", "api", "map.md")
+        good = self.read(path)
+        self.run_health("scan")
+        for broken in (path, self.ledger):
+            text = self.read(broken)
+            self.put(broken, text + "내가 적은 글\n")
+            for command in ("scan", "next", "save"):
+                self.assertRegex(self.refused(command), re.escape(broken) + r":\d+: ")
+            self.assertEqual(self.read(broken), text + "내가 적은 글\n")
+            self.put(broken, text)
+        self.assertEqual(self.read(path), good)
+
+    def test_two_repositories_with_one_folder_name(self):
+        self.full_check()
+        path = os.path.join(self.base, "health", "api", "state.json")
+        self.put(path, json.dumps(dict(self.state(), name="other/api")))
+        self.assertIn("other/api", self.refused("scan"))
 
 
-def numbered(count, width=60):
-    return "".join(("line %d " % n).ljust(width - 1, "x") + "\n" for n in range(1, count + 1))
+class Take(Check):
+    def test_malformed_work_file(self):
+        self.commit({"src/a.py": "x = 1\n"})
+        self.run_health("scan")
+        self.do(self.next()["tasks"])
+        tasks = self.next()["tasks"]
+        self.assertEqual(len(tasks), 2)
+        for task in tasks:
+            self.put(task["work"], self.reply(task))
+        good = self.read(tasks[0]["work"])
+        self.put(tasks[0]["work"], good.replace("## Findings", "Findings"))
+        code, out, err = self.command("take", *(task["id"] for task in tasks))
+        self.assertEqual((code, out), (1, "TOOK 1\n"))  # the other one counts
+        self.assertTrue(err.startswith(tasks[0]["work"] + ": "), err)
+        self.assertIn(health_run.STR["ko"]["bad_heading"], err)
+        self.assertEqual(self.next()["tasks"], tasks[:1])
+        self.put(tasks[0]["work"], good)
+        self.assertEqual(self.run_health("take", tasks[0]["id"]), "TOOK 1\n")
+        self.assertNotIn(tasks[0]["id"], self.ids())
+
+    def test_id_that_waits_for_nothing(self):
+        self.run_health("scan")
+        self.next()
+        for args in (("unit-x-r1",), ("--give-up", "unit-x-r1"), ("map-1", "unit-x-r1")):
+            code, _, err = self.command("take", *args)
+            self.assertEqual(code, 1)
+            self.assertRegex(err, "(?m)^unit-x-r1: ")
+        self.assertEqual(self.command("take")[0], 2)
+
+    def test_missing_work_file(self):
+        self.run_health("scan")
+        (task,) = self.next()["tasks"]
+        self.assertTrue(self.refused("take", "map-1").startswith(task["work"] + ": "))
+
+    def test_files_of_a_taken_task_are_removed(self):
+        self.run_health("scan")
+        self.do(self.next()["tasks"])
+        self.assertEqual(os.listdir(self.work), ["scan.json"])
+
+    def test_given_up_unit_is_in_the_report(self):
+        self.commit({"src/a.py": "x = 1\n"})
+        out = self.full_check(failed=["unit-src-r1"])
+        part = out.split(self.s["sum_skipped"])[1]
+        self.assertIn(self.s["fail_unit"].format(unit="src"), part)
+        self.assertIn("src/a.py", part)
+        self.assertEqual(self.section().status, "1")
+        self.assertIn("묶음 2개 중 1개", out)
+        self.full_check()
+        self.assertEqual((self.tasks, self.section().status), (["unit-src-r1"], "0"))
+
+    def test_failed_first_map(self):
+        self.run_health("scan")
+        self.next()
+        self.assertEqual(self.run_health("take", "--give-up", "map-1"), "GAVE UP map-1\n")
+        for command in ("next", "save"):
+            self.assertIn(self.s["no_map"].format(name="api"), self.refused(command))
+        self.assertIsNone(self.section_text())
+        self.full_check()
+        self.assertEqual(self.tasks[0], "map-1")
+
+    # what the agents cost
+
+    def transcript(self, name, *replies, prompt="go"):
+        path = os.path.join(self.config, "projects", "p", name + ".jsonl")
+        test_usage.write_jsonl(path, [test_usage.prompt(1000, prompt), *replies])
+        return path
+
+    def test_cost_from_a_pane_session(self):
+        self.transcript("pane-1", test_usage.reply(1010, "a", o=100_000))
+        self.assertEqual(health.agent_cost("/w.md", "pane-1"), (2.0, True))
+        self.transcript("pane-1", test_usage.reply(1010, "a", o=100_000), {"type": "cost-state", "totalCostUSD": 2.5})
+        self.assertEqual(health.agent_cost("/w.md", "pane-1"), (2.5, True))  # Claude Code's own total wins
+
+    def test_cost_from_a_subagent_that_names_the_work_file(self):
+        self.transcript("main")
+        for n, (role, work) in enumerate((("health-reviewer", "/w.md"), ("health-reviewer", "/other.md"),
+                                          ("verifier", "/w.md"))):
+            path = self.transcript("main/subagents/agent-%d" % n, test_usage.reply(1010, "a", o=(n + 1) * 100_000),
+                                   prompt="Work file: " + work)
+            self.put(path[:-len(".jsonl")] + ".meta.json", json.dumps({"agentType": "the-factory:" + role}))
+        with mock.patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="main"):
+            self.assertEqual(health.agent_cost("/w.md", ""), (2.0, True))
+
+    def test_cost_that_cannot_be_told(self):
+        self.transcript("pane-1", test_usage.reply(1010, "a", o=100_000), test_usage.reply(1020, "b", "other", o=5))
+        self.assertEqual(health.agent_cost("/w.md", "pane-1"), (2.0, False))
+        self.assertEqual(health.agent_cost("/w.md", "nobody"), (None, False))
+        self.assertEqual(health.agent_cost("/w.md", ""), (None, False))
+        with mock.patch.object(health.usage, "session_transcript", side_effect=RuntimeError("boom")):
+            self.assertEqual(health.agent_cost("/w.md", "pane-1"), (None, False))
+
+    def test_costs_are_added_by_kind(self):
+        for name, tokens in (("pane-1", 100_000), ("pane-2", 50_000), ("pane-3", 25_000)):
+            self.transcript(name, test_usage.reply(1010, "a", o=tokens))
+        self.write("pyproject.toml", "")
+        self.run_health("scan")
+        for name, session in (("map-1", "pane-1"), ("unit-settings-r1", "pane-2")):
+            (task,) = self.next()["tasks"]
+            self.put(task["work"], self.reply(task))
+            self.run_health("take", name + "=" + session)
+        self.next()
+        self.run_health("take", "--give-up", "unit-root-r1=pane-3")  # what failed cost something too
+        out = self.run_health("save")
+        self.assertEqual(self.section().cost, "$3.50")
+        self.assertIn("$3.50 (지도 $2.00, 묶음 읽기 $1.50)", out)
+        self.assertEqual(set(self.state()["costs"].values()), {0.0})
+
+    def test_unknown_cost_does_not_stop_the_check(self):
+        out = self.full_check()
+        self.assertEqual(self.section().cost, self.s["cost_unknown"])
+        self.assertIn(self.s["cost_unknown"], out)
+        self.transcript("pane-1", test_usage.reply(1010, "a", o=100_000))
+        self.commit({"a.py": "x = 2\n", "src/b.py": "x = 1\n"})
+        self.run_health("scan")
+        self.do(self.next()["tasks"])  # the map, at an unknown cost
+        first, second = self.next()["tasks"]
+        self.put(first["work"], self.reply(first))
+        self.run_health("take", first["id"] + "=pane-1")
+        self.do([second])
+        self.agents()
+        self.run_health("save")
+        self.assertEqual(self.section().cost, self.s["cost_partial"].format(cost="$2.00"))
 
 
-def edited(text, number, line):
-    lines = text.split("\n")
-    lines[number - 1] = line
-    return "\n".join(lines)
-
-
-class Scan(Choosing):
-    @unittest.skip("rewritten in task 10")
-    def test_first_check_uses_thirty_days(self):
-        self.commit({"old.py": "x = 1\n"}, days_ago=40)
-        base = self.head()
-        self.commit({"new.py": "x = 1\n"}, days_ago=5)
-        got = self.scan()
-        self.assertEqual((self.paths(got), got["base"], got["base_recorded"]), (["new.py"], base, False))
-        self.assertEqual(got["churn"], {"new.py": 1})
-        self.assertNotIn("skip_base", self.skips(got))
-
-    @unittest.skip("rewritten in task 10")
-    def test_result_keys(self):
-        got = self.scan()
-        self.assertEqual(set(got), set("top name home lang head base base_recorded lint complexity todos churn ranges "
-                                       "unread unread_before open ignored skipped excluded".split()))
-        self.assertEqual((got["top"], got["name"], got["home"], got["lang"], got["head"]),
-                         (self.repo, "api", self.home, "ko", self.head()))
-
-    @unittest.skip("rewritten in task 10")
-    def test_young_repository_is_read_from_its_start(self):
-        self.assertEqual(self.paths(self.scan()), ["a.py"])
-
+class Scan(Check):
     def test_no_commits(self):
-        empty = os.path.join(self.home, "web")
-        self.init(empty)
-        with self.assertRaises(health.HealthError):
-            health.scan(empty, "en")
-        with self.assertRaises(health.HealthError):
-            health.base_commit(empty, None)
-
-    @unittest.skip("rewritten in task 10")
-    def test_without_a_home(self):
-        self.repo = os.path.join(self.scratch(), "lib")
+        self.repo = os.path.join(self.home, "web")
         self.init(self.repo)
-        self.commit({"b.py": "x = 1\n"})
-        got = self.scan()
-        self.assertEqual((got["home"], got["lang"], got["name"], self.paths(got)), (None, "en", "lib", ["b.py"]))
+        self.assertIn(self.s["no_commits"].format(top=self.repo), self.refused("scan"))
 
-    @unittest.skip("rewritten in task 10")
-    def test_later_check_uses_the_recorded_commit(self):
-        self.checked()
-        base = self.head()
-        self.commit({"b.py": "x = 1\n"})
-        got = self.scan()
-        self.assertEqual((self.paths(got), got["base"], got["base_recorded"]), (["b.py"], base, True))
+    def test_scan_writes_nothing_in_the_repository(self):
+        self.commit({"src/b.py": "x = 1\n"})
+        self.full_check()
+        self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--ignored"), "")
+        self.assertEqual(self.files(self.base), [
+            "HEALTH.md", "PROJECT.md", "health/api/map.md", "health/api/state.json", "health/api/units/root.md",
+            "health/api/units/src.md"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_unknown_recorded_commit_falls_back(self):
-        for commit in ("deadbee", "main", "--all"):
-            self.store(commit=commit)
-            got = self.scan()
-            self.assertFalse(got["base_recorded"], commit)
-            self.assertIn({"what": "skip_base", "detail": commit}, got["skipped"])
-            self.assertEqual(self.paths(got), ["a.py"])
+    def test_without_a_home(self):
+        self.repo = os.path.join(self.scratch(), "api")
+        self.init(self.repo)
+        self.commit({"a.py": long_function(81)})
+        before = self.files(os.path.dirname(self.repo))
+        for lang in health.STR:
+            out = self.run_health("scan", "--lang", lang)
+            self.assertIn(health.STR[lang]["sum_map_none"], out)
+            self.assertIn(health.STR[lang]["sum_long"].format(n=1), out)
+        self.assertEqual(self.files(os.path.dirname(self.repo)), before)
+        for command in (("next",), ("take", "map-1"), ("save",), ("ignore", "H1", "--reason", "why")):
+            code, _, err = self.command(*command)
+            self.assertEqual(code, 1)
+            self.assertIn("/the-factory:init", err)
 
-    @unittest.skip("rewritten in task 10")
-    def test_uncommitted_and_new_files_count(self):
-        self.commit({"gone.py": "x = 1\n"})
-        self.checked()
-        self.write("a.py", "x = 2\n")
-        self.write("새 파일.py", "x = 1\n")
-        os.remove(os.path.join(self.repo, "gone.py"))
-        got = self.scan()
-        self.assertEqual(self.paths(got), ["a.py", "새 파일.py"])
-        self.assertEqual(got["excluded"], 0)
+    def test_folder_instead_of_a_home(self):
+        self.repo = os.path.join(self.scratch(), "api")
+        self.init(self.repo)
+        self.commit({"a.py": long_function(81)})
+        self.base = os.path.join(self.scratch(), ".the-factory")
+        self.options = ["--dir", self.base, "--lang", "ko"]
+        out = self.full_check()
+        self.assertTrue(out.rstrip().endswith(self.s["rep_forgotten"]), out)
+        self.assertEqual(self.files(self.base), ["HEALTH.md", "health/api/map.md", "health/api/state.json",
+                                                 "health/api/units/root.md"])
+        self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--ignored"), "")
+        self.run_health("ignore", "H1", "--reason", "의도")
+        self.assertEqual([i["id"] for i in self.section().ignored], ["H1"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_excluded_files(self):
-        self.checked()
-        self.commit({"README.md": "x\n", "LOGO.PNG": "x\n", "package-lock.json": "{}\n", "fixtures/x.py": "x = 1\n",
-                     "mock/x.json": "{}\n", "blob.dat": "a\0b\n", "gen.py": "x = 1\n", "kept.py": "x = 1\n",
-                     "lib.min.js": "x\n", "lib.min.css": "x\n", "go.sum": "x\n", "npm-shrinkwrap.json": "{}\n",
-                     "app/gradle.lockfile": "x\n", ".the-factory/login/usage.jsonl": "{}\n",
-                     "not_gen.py": "x = 1\n", "mock.py": "x = 1\n",
-                     ".gitattributes": "gen.py linguist-generated\nnot_gen.py linguist-generated=false\n"})
-        os.symlink("a.py", os.path.join(self.repo, "link.py"))
-        got = self.scan()
-        self.assertEqual(self.paths(got), [".gitattributes", "kept.py", "mock.py", "not_gen.py"])
-        self.assertEqual(got["excluded"], 14)
+    def test_left_over_files(self):
+        work = os.path.join(self.base, "work")
+        old = [os.path.join(work, "health-api" + end) for end in (".md", ".scan.json", ".brief.md")]
+        lost = os.path.join(self.work, "unit-core-r1.md")
+        for path in (*old, lost, os.path.join(work, "other.md")):
+            self.put(path, "x\n")
+        lines = self.run_health("scan").split("\n")
+        self.assertEqual((lines[0], sorted(lines[1:5])), ("LEFTOVER 4", sorted((*old, lost))))
+        self.assertTrue(all(map(os.path.exists, (*old, lost))))
+        lines = self.run_health("scan", "--move-leftover").split("\n")
+        self.assertRegex(lines[0], "^MOVED %s$" % (re.escape(self.work) + r"\.old-\d{8}-\d{6}"))
+        self.assertEqual(self.files(lines[0].split(" ", 1)[1]),
+                         sorted(["health-api.md", "health-api.scan.json", "health-api.brief.md", "unit-core-r1.md"]))
+        self.assertFalse(any(map(os.path.exists, (*old, lost))))
+        self.assertTrue(os.path.exists(os.path.join(work, "other.md")))
+        self.assertNotRegex(self.run_health("scan", "--move-leftover"), "LEFTOVER|MOVED")
 
-    @unittest.skip("rewritten in task 10")
-    def test_total_and_file_caps(self):
-        self.checked()
-        self.commit({"s%d.py" % n: numbered(39 * 1024 // 60) for n in range(6)})
-        self.commit({"big.js": numbered(200 * 1024 // 60)})
-        self.commit({"big.js": numbered(200 * 1024 // 60, 61)})  # changed twice, so it comes first
-        got = self.scan()
-        sizes = self.bytes_by_file(got["ranges"])
-        self.assertLessEqual(sum(sizes.values()), health.TOTAL_CAP)
-        self.assertGreater(sum(sizes.values()), health.TOTAL_CAP - 100)
-        self.assertLessEqual(max(sizes.values()), health.FILE_CAP)
-        self.assertGreater(sizes["big.js"], health.FILE_CAP - 100)
-        [(_, end)] = self.spans(got, "big.js")
-        self.assertEqual(self.spans(got, "big.js", "unread"), [(end + 1, 200 * 1024 // 60)])
-        self.assertEqual({r["path"] for r in got["ranges"] + got["unread"]},
-                         {"big.js"} | {"s%d.py" % n for n in range(6)})
+    def test_files_of_tasks_that_are_out_are_not_left_over(self):
+        self.commit({"src/a.py": "x = 1\n"})
+        self.run_health("scan")
+        self.do(self.next()["tasks"])
+        first, second = self.next()["tasks"]
+        self.do([first])
+        self.put(second["work"], self.reply(second))
+        self.assertNotIn("LEFTOVER", self.run_health("scan"))
+        self.run_health("scan", "--move-leftover")
+        self.run_health("take", second["id"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_large_python_reads_the_changed_function(self):
-        text = functions(45)
-        self.commit({"big.py": text})
-        self.checked()
-        start = text.split("\n").index("def f7():") + 1
-        self.write("big.py", edited(text, start + 5, "    x = 2"))
-        self.assertEqual(self.spans(self.scan(), "big.py"), [(start, start + 20)])
+    def test_summary(self):
+        s = self.s
+        self.commit({"src/a.py": long_function(81), "lib/b.py": "x = 1\n"})
+        out = self.run_health("scan")
+        for wanted in (s["sum_map_none"], s["sum_long"].format(n=1), s["sum_no_cycles"], s["skip_no_linter"],
+                       s["sum_items"].format(open=0, ignored=0)):
+            self.assertIn(wanted, out)
+        self.agents()
+        self.run_health("save")
+        self.commit({"src/a.py": "import lib.b\n" + long_function(81), "lib/b.py": "import src.a\n"})
+        out = self.run_health("scan")
+        for wanted in ("health/api/map.md", s["sum_units"].format(total=3, due=2), s["sum_cycles"].format(n=1),
+                       s["sum_items"].format(open=1, ignored=0)):
+            self.assertIn(wanted, out)
+        self.do(self.next()["tasks"][:1])
+        self.assertIn(s["sum_resume"].format(done=1, out=1), self.run_health("scan"))
+        self.commit({"docs/c.py": "x = 1\n"})
+        out = self.run_health("scan")
+        self.assertIn(s["sum_map_stale"], out)
+        self.assertIn(health_map.STR["ko"]["unmatched"].format(path="docs/c.py"), out)
 
-    @unittest.skip("rewritten in task 10")
-    def test_large_python_cuts_at_methods_and_decorators(self):
-        text = "class A:\n    @property\n    def one(self):\n        return 1\n\n"
-        text += "    def two(self):\n        return 2\n\n\n"
-        text += functions(45)
-        self.commit({"big.py": text})
-        self.checked()
-        self.write("big.py", edited(text, 4, "        return 3"))
-        self.assertEqual(self.spans(self.scan(), "big.py"), [(2, 4)])
-
-    @unittest.skip("rewritten in task 10")
-    def test_new_large_python_is_cut_once(self):
-        # functions, the blank lines between them and the code around are not scattered over read and unread
-        self.checked()
-        self.commit({"big.py": functions(60)})
-        got = self.scan()
-        [(start, end)] = self.spans(got, "big.py")
-        self.assertEqual((start, self.spans(got, "big.py", "unread")), (1, [(end + 1, 60 * 23)]))
-
-    @unittest.skip("rewritten in task 10")
-    def test_large_python_outside_a_function(self):
-        text = "X = 1\n" * 200 + functions(45)
-        self.commit({"big.py": text})
-        self.checked()
-        self.write("big.py", edited(text, 100, "X = 2"))
-        self.assertEqual(self.spans(self.scan(), "big.py"), [(40, 160)])
-
-    @unittest.skip("rewritten in task 10")
-    def test_large_python_adds_complex_functions(self):
-        text = functions(45)
-        self.commit({"big.py": text})
-        self.checked()
-        lines = text.split("\n")
-        first, other = lines.index("def f7():") + 1, lines.index("def f30():") + 1
-        self.write("big.py", edited(text, first + 5, "    x = 2"))
-        self.ruff("big.py:%d:5: C901 `f30` is too complex (12 > 10)\n" % other, code=1)
-        self.assertEqual(self.spans(self.scan(), "big.py"), [(first, first + 20), (other, other + 20)])
-
-    @unittest.skip("rewritten in task 10")
-    def test_large_js_reads_sixty_lines_around(self):
-        text = numbered(2000)
-        self.commit({"big one.js": text})
-        self.checked()
-        self.write("big one.js", edited(text, 1000, "changed"))
-        self.assertEqual(self.spans(self.scan(), "big one.js"), [(940, 1060)])
-
-    @unittest.skip("rewritten in task 10")
-    def test_deleted_lines_are_read_around(self):
-        lines = numbered(2000).split("\n")
-        self.commit({"big.js": "\n".join(lines)})
-        self.checked()
-        self.write("big.js", "\n".join(lines[:500] + lines[510:]))
-        self.assertEqual(self.spans(self.scan(), "big.js"), [(440, 560)])
-
-    @unittest.skip("rewritten in task 10")
-    def test_python_with_a_syntax_error(self):
-        text = numbered(2000)
-        self.commit({"big.py": text})
-        self.checked()
-        self.write("big.py", edited(text, 1000, "changed"))
-        self.assertEqual(self.spans(self.scan(), "big.py"), [(940, 1060)])
-
-    @unittest.skip("rewritten in task 10")
-    def test_a_whole_large_file_of_an_open_item_comes_last(self):
-        self.commit({"big.js": numbered(1000), "y.py": numbered(9)})
-        self.checked(open=[item(id="H1", path="big.js", function="-"), item(id="H2", path="big.js", function="gone"),
-                           item(id="H3", path="y.py", function="-")], unread=[dict(path="a.py", start=1, end=1)])
-        self.commit({"b.py": "x = 1\n"})
-        self.assertEqual(self.paths(self.scan()), ["y.py", "a.py", "b.py", "big.js"])
-
-    @unittest.skip("rewritten in task 10")
-    def test_open_item_whose_function_or_file_is_gone(self):
-        self.checked(open=[item(id="H1", path="a.py", function="gone"), item(id="H2", path="gone.py")])
-        got = self.scan()
-        self.assertEqual(got["ranges"], [dict(path="a.py", start=1, end=1)])
-        self.assertEqual([i["id"] for i in got["open"]], ["H1", "H2"])
-
-    @unittest.skip("rewritten in task 10")
-    def test_a_line_over_the_cap_is_named_and_stops_nothing(self):
-        self.checked()
-        self.commit({"one.js": "a\n" + "x" * 60_000 + "\nb\n"})
-        got = self.scan()
-        self.assertEqual((self.spans(got, "one.js"), got["unread"]), ([(1, 1), (3, 3)], []))
-        self.assertIn({"what": "skip_long_line", "detail": "one.js"}, got["skipped"])
-
-    @unittest.skip("rewritten in task 10")
-    def test_large_untracked_file_that_the_base_has(self):
-        text = numbered(1000)
-        self.commit({"big.js": text})
-        self.checked()
-        sh(self.repo, "git", "rm", "-q", "--cached", "big.js")
-        got = self.scan()
-        [(start, end)] = self.spans(got, "big.js")
-        self.assertEqual((start, self.spans(got, "big.js", "unread")), (1, [(end + 1, 1000)]))
-
-    @unittest.skip("rewritten in task 10")
-    def test_distant_changes_stay_apart_whatever_git_is_set_to(self):
-        text = numbered(2000)
-        self.commit({"big.js": text})
-        self.checked()
-        sh(self.repo, "git", "config", "diff.interHunkContext", "5000")
-        self.write("big.js", edited(edited(text, 500, "changed"), 1500, "changed"))
-        self.assertEqual(self.spans(self.scan(), "big.js"), [(440, 560), (1440, 1560)])
-
-    @unittest.skip("rewritten in task 10")
-    def test_hot_and_flagged_code_comes_first(self):
-        self.commit({"ruff.toml": ""})
-        self.checked()
-        names = ("cold.py", "flagged.py", "hot.py", "fixtures/x.py")
-        self.commit({n: "x = 1\n" for n in names})
-        self.commit({"hot.py": "x = 2\n"})
-        self.commit({"hot.py": "x = 3\n"})
-        self.ruff("".join("%s:1:1: F841 x\n" % n for n in ("flagged.py", "fixtures/x.py")), code=1)
-        # hot: 3 commits; flagged: 1 commit x (1 + one finding)
-        self.assertEqual(self.paths(self.scan()), ["hot.py", "flagged.py", "cold.py"])
-        self.ruff("flagged.py:1:1: F841 x\n" * 9, code=1)
-        self.assertEqual(self.paths(self.scan()), ["flagged.py", "hot.py", "cold.py"])
-
-    @unittest.skip("rewritten in task 10")
-    def test_complexity_without_ruff_is_not_measured(self):
-        got = self.scan()
-        self.assertIsNone(got["complexity"])
-        self.assertIn("skip_complexity", self.skips(got))
-        self.ruff()
-        got = self.scan()
-        self.assertEqual((got["complexity"], got["skipped"]), ([], []))
-        self.ruff("broken\n", code=2)
-        got = self.scan()
-        self.assertIsNone(got["complexity"])
-        self.assertEqual(self.skips(got), ["skip_complexity_failed"])
-
-    @unittest.skip("rewritten in task 10")
-    def test_todos(self):
-        self.commit({"t.py": "x = 1  # TODO: later\ny = 'TODO'\n", "t.js": "/**\n * FIXME this\n */\n",
-                     "fixtures/t.py": "# HACK\n"})
-        self.assertEqual([(h["path"], h["line"], h["rule"]) for h in self.scan()["todos"]],
-                         [("t.js", 2, "FIXME"), ("t.py", 1, "TODO")])
-
-    def test_todos_on_a_long_line(self):
-        self.commit({"long.css": "--v:1;" * 40_000 + "\n" + "--v:1;" * 40_000 + "TODO\n"})
-        start = time.monotonic()
-        self.assertEqual([h["line"] for h in health.todo_hits(self.repo, ["long.css"])], [2])
-        self.assertLess(time.monotonic() - start, 3)
-
-    def test_locate_goes_by_the_class_first(self):
-        self.commit({"b.py": "class A:\n    def __init__(self):\n        pass\n\n    def one(self):\n        pass\n\n\n"
-                             "class B:\n    def __init__(self):\n        pass\n"})
-        for function, want in (("A.__init__", (2, 3)), ("B.__init__", (10, 11)), ("__init__", (2, 3)),
-                               ("B.one", (5, 6)), ("B", (9, 11))):
-            self.assertEqual(health.locate(self.repo, "b.py", function), want, function)
-
-    def test_locate_prefers_a_definition_to_a_mention(self):
-        mentions = ("import { load } from './x'\nload(1)\nif (load(2)) {\n}\nload(function () {\n})\n"
-                    "xs.map(load => 1)\nif (load === 1) y()\n")
-        for definition in ("function load() {", "export async function load(a) {", "const load = () => {",
-                           "  load: function () {", "  async load(a, b = f()) {", "public static int load(int a) {",
-                           "def load", "func (s *Server) load(a int) error {", "pub fn load(a: i32) {", "class load {"):
-            self.commit({"c.js": mentions + "\n" * 200 + definition + "\n"})
-            self.assertEqual(health.locate(self.repo, "c.js", "load"), (149, 209), definition)
-        self.commit({"c.js": mentions})
-        self.assertEqual(health.locate(self.repo, "c.js", "load"), (1, 8))
-
-    def test_locate(self):
-        self.commit({"b.py": "class A:\n    def run(self):\n        def deep():\n            pass\n\nx = run\n",
-                     "c.js": numbered(200) + "  loadAll()\n  load()\n", "e.py": ""})
-        for path, function, want in (("b.py", "A.run", (2, 4)), ("b.py", "deep", (3, 4)), ("b.py", "run()", (2, 4)),
-                                     ("b.py", "-", (1, 6)), ("b.py", "x", None), ("c.js", "load", (142, 202)),
-                                     ("c.js", "nope", None), ("gone.py", "-", None), ("e.py", "-", None),
-                                     ("../.the-factory/PROJECT.md", "-", None)):
-            self.assertEqual(health.locate(self.repo, path, function), want, (path, function))
-
-
-class ScanCommand(Choosing):
-    def setUp(self):
-        super().setUp()
-        out = self.scratch()
-        self.out, self.brief = os.path.join(out, "scan.json"), os.path.join(out, "brief.md")
-
-    def command(self, *args, repo=None):
-        code, out, err = self.run_it("scan", repo or self.repo, "--out", self.out, "--brief", self.brief, *args)
-        self.assertEqual((code, err), (0, ""))
-        return out, json.loads(self.get(self.out))
+    def test_subfolder_and_worktree(self):
+        self.commit({"src/b.py": "x = 1\n"})
+        self.full_check()
+        self.repo = os.path.join(self.repo, "src")
+        self.assertIn("api", self.run_health("scan"))
+        self.assertEqual(self.ids(), [])
+        self.repo = os.path.dirname(self.repo)
+        tree = os.path.join(self.scratch(), "wt")
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", "other", tree)
+        self.put(os.path.join(self.repo, ".git", "info", "the-factory-home"), self.home + "\n")
+        self.repo = os.path.join(tree, "src")
+        self.run_health("scan")
+        self.assertEqual(self.ids(), [])  # the same code, the same record
 
     def test_sigterm_stops_the_linter_and_its_children(self):
-        self.put(os.path.join(self.home, ".the-factory", "PROJECT.md"),
-                 PROJECT.replace(r"`ruff check . \| head`", "`touch started; (sleep 2; touch late) & sleep 30`"))
+        self.profile_lint("`touch started; (sleep 2; touch late) & sleep 30`")
         process = subprocess.Popen([sys.executable, "-B", SCRIPT, "scan", self.repo], stdout=subprocess.DEVNULL,
                                    stderr=subprocess.PIPE)
         self.addCleanup(process.stderr.close)
@@ -1224,679 +1423,447 @@ class ScanCommand(Choosing):
         time.sleep(2.5)
         self.assertFalse(os.path.exists(os.path.join(self.repo, "late")))
 
-    @unittest.skip("rewritten in task 10")
-    def test_nothing_to_read(self):
-        self.checked()
-        out, got = self.command()
-        self.assertEqual((got["ranges"], got["open"]), ([], []))
-        self.assertIn("볼 것 없음", out)
-        self.assertFalse(os.path.exists(self.brief))
 
-    @unittest.skip("rewritten in task 10")
-    def test_nothing_to_read_because_all_was_excluded(self):
-        self.checked()
-        self.commit({"README.md": "x\n", "NOTES.md": "x\n"})
-        out, got = self.command()
-        self.assertEqual(got["excluded"], 2)
-        self.assertIn(health.STR["ko"]["nothing_excluded"].format(n=2), out)
-        self.assertFalse(os.path.exists(self.brief))
+class Tools(Check):
+    """Items that the script computes."""
 
-    @unittest.skip("rewritten in task 10")
-    def test_scan_leaves_no_trace(self):
-        self.store(open=[item(path="a.py", function="-")])
-        self.commit({"b.js": numbered(2000)})
+    def test_vanished_tool_item_is_reported_once(self):
+        self.commit({"a.py": long_function(81)})
+        self.full_check()
+        self.assertIn("complexity", self.read(self.ledger))
+        self.commit({"a.py": "x = 1\n"})
+        report = self.full_check()
+        self.assertIn("해결됨", report)
+        self.assertIn("## 해결됨\n- H1 ", report)
+        self.assertNotIn("complexity", self.read(self.ledger))
+        self.assertNotIn("H1", self.quiet_check())
 
-        def snapshot():
-            return sorted(os.path.join(d, f) for d, _, files in os.walk(self.home) for f in files)
-        before, ledger = snapshot(), self.get(self.ledger)
-        self.command()
-        self.assertEqual((snapshot(), self.get(self.ledger)), (before, ledger))
-        self.assertEqual(sh(self.repo, "git", "status", "--porcelain"), "")
+    def test_changed_tool_item_is_updated(self):
+        self.commit({"a.py": long_function(81)})
+        self.full_check()
+        self.commit({"a.py": long_function(90)})
+        self.full_check()
+        (one,) = self.items(source="complexity")
+        self.assertEqual((one["id"], one["checks"]), ("H1", 2))
+        self.assertIn("90줄", one["title"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_brief_names_ranges_items_and_work_file(self):
-        self.store(open=[item(path="a.py", function="-")],
-                   ignored=[dict(id="H2", path="b.py", function="run", kind="security", reason="r")])
-        self.write("새 파일.py", "x = 1  # TODO: y\n")
-        self.ruff("a.py:1:1: F841 unused\n", code=1)
-        self.command("--work", "/w/health-api.md")
-        brief = self.get(self.brief).decode()
-        for wanted in ("Work file: /w/health-api.md\n", "Language: ko\n", "Repo: api    Work dir: %s\n" % self.repo,
-                       "New files: 새 파일.py\n", "Project profile: %s/.the-factory/PROJECT.md\n" % self.home,
-                       "- a.py L1-1\n", "- 새 파일.py L1-1\n", "- H3 `a.py` -, bug: 빈 입력이면 죽음\n",
-                       "- `b.py` run, security\n", "F841 x1 (a.py:1)", "TODO x1 (새 파일.py:1)"):
-            self.assertIn(wanted, brief)
-        self.assertNotIn("No Work file", brief)
-        self.command()
-        self.assertIn("No Work file: reply with the full result.\n", self.get(self.brief).decode())
+    def test_change_that_no_agent_reads_updates_the_item_alone(self):
+        self.roles["tests"] = "test"
+        self.commit({"tests/t.py": long_function(81)})
+        self.full_check()
+        header = self.read(self.ledger).split("\n")[1]
+        self.commit({"tests/t.py": long_function(90)})
+        self.quiet_check()
+        (one,) = self.items(source="complexity")
+        self.assertIn("90줄", one["title"])
+        self.assertEqual((one["checks"], self.read(self.ledger).split("\n")[1]), (1, header))
 
-    @unittest.skip("rewritten in task 10")
-    def test_diff_command_covers_what_is_read(self):
-        self.command()
-        self.assertNotIn("Diff command", self.get(self.brief).decode())  # the base is the empty tree
-        self.checked()
-        self.commit({"it's b.py": "x = 1\n", "README.md": "x\n"})
-        self.command()
-        line = next(n for n in self.get(self.brief).decode().split("\n") if "Diff command: " in n)
-        shown = sh(self.repo, "sh", "-c", line.split("Diff command: ")[1])
-        self.assertIn("b.py", shown)
-        self.assertNotIn("README.md", shown)
+    def test_ring_of_areas(self):
+        self.commit({"one/a.py": "import two.b\n", "two/b.py": "import one.a\n"})
+        self.full_check()
+        (one,) = self.items(source="cycle")
+        self.assertEqual(one["function"], "one <-> two")
+        self.quiet_check()
+        self.commit({"two/b.py": "x = 1\n"})
+        self.assertIn("## 해결됨", self.full_check())
+        self.assertEqual(self.items(source="cycle"), [])
 
-    @unittest.skip("rewritten in task 10")
-    def test_no_diff_command_without_ranges(self):
-        self.checked(open=[item(path="gone.py")])
-        self.command()
-        self.assertNotIn("Diff command", self.get(self.brief).decode())
+    def test_ignored_tool_item_stays_silent_until_it_is_gone(self):
+        self.ruff("a.py:1:1: F841 x\n", code=1)
+        self.full_check()
+        self.run_health("ignore", "H1", "--reason", "의도")
+        self.commit({"a.py": "x = 2\n"})
+        self.assertNotIn("F841 ·", self.full_check())
+        self.assertEqual((self.section().open, [i["function"] for i in self.section().ignored]), ([], ["F841"]))
+        self.ruff()
+        out = self.quiet_check()
+        self.assertIn("## %s\n- H1 " % self.s["rep_ignored_gone"], out)
+        self.assertEqual(self.section().ignored, [])
 
-    @unittest.skip("rewritten in task 10")
-    def test_brief_says_what_was_not_checked(self):
-        self.command()
-        s, brief = health.STR["ko"], self.get(self.brief).decode()
-        for what in ("skip_no_linter", "skip_complexity"):
-            self.assertIn("- Not checked: %s\n" % s[what], brief)
+    def test_lint_item_outlives_a_linter_that_did_not_run(self):
+        self.commit({"ruff.toml": ""})
+        self.ruff("a.py:1:1: F841 x\n", code=1)
+        self.full_check()
+        before = self.read(self.ledger)
+        os.remove(os.path.join(self.bin, "ruff"))
+        self.assertIn(self.s["skip_no_exe"], self.quiet_check())
+        self.assertEqual(self.read(self.ledger), before)
+        self.ruff("broken\n", code=2)  # it ran, but nobody can tell what it found
+        self.quiet_check()
+        self.assertEqual(self.read(self.ledger), before)
+        self.ruff()
+        self.quiet_check()
+        self.assertEqual(self.items(source="lint"), [])
 
-    @unittest.skip("rewritten in task 10")
-    def test_brief_says_none_only_when_lint_found_nothing(self):
-        for out, code, none in (("", 0, True), ("boom\n", 2, False), ("", 2, False)):
-            self.ruff(out, code)
-            self.command()
-            brief = self.get(self.brief).decode()
-            self.assertEqual("- Lint: none\n" in brief, none, (out, code))
-            self.assertEqual("- Lint failed, positions could not be read" in brief, not none, (out, code))
+    def test_only_the_items_of_the_linter_that_ran_can_go(self):
+        self.commit({"ruff.toml": "", "eslint.config.js": "", "b.js": "x\n", ".gitignore": "node_modules\n"})
+        self.ruff("a.py:1:1: F841 x\n", code=1)
+        found = [{"filePath": os.path.join(self.repo, "b.js"), "messages": [
+            {"ruleId": "semi", "line": 1, "message": "m"}]}]
+        self.eslint(json.dumps(found), code=1)
+        self.full_check()
+        self.assertEqual({i["function"]: i["rerun"].split()[0] for i in self.items(source="lint")},
+                         {"F841": "ruff", "semi": "node_modules/.bin/eslint"})
+        self.ruff()
+        self.eslint("Oops\n", code=2)
+        self.quiet_check()
+        self.assertEqual([i["function"] for i in self.items(source="lint")], ["semi"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_summary_names_the_base(self):
-        s = health.STR["ko"]
-        self.assertIn(s["sum_whole"], self.command()[0])
-        self.commit({"old.py": "x = 1\n"}, days_ago=40)
-        out, got = self.command()
-        self.assertIn(s["sum_days"].format(days=health.CHURN_DAYS, base=got["base"][:7]), out)
+    def test_item_of_a_rule_that_falls_behind_is_not_resolved(self):
+        self.ruff("a.py:1:1: Z100 x\n", code=1)
+        self.full_check()
+        self.ruff("a.py:1:1: Z100 x\n" + "".join("a.py:1:1: A%d x\n" % n * 2 for n in range(100, 111)), code=1)
+        out = self.quiet_check()
+        self.assertIn("Z100", [i["function"] for i in self.items(source="lint")])
+        self.assertIn(self.s["rep_rules"].format(n=1), out)
+        self.assertEqual(len(self.items(source="lint")), 11)
 
-    @unittest.skip("rewritten in task 10")
-    def test_brief_leaves_out_findings_in_excluded_files(self):
-        self.commit({"fixtures/x.py": "x = 1\n"})
-        self.ruff("fixtures/x.py:1:1: F841 unused\n", code=1)
-        out, _ = self.command()
-        self.assertIn("F841", out)
-        self.assertNotIn("F841", self.get(self.brief).decode())
+    def test_long_function_of_a_file_that_cannot_be_parsed_stays(self):
+        self.commit({"a.py": long_function(81)})
+        self.full_check()
+        before = self.items(source="complexity")
+        self.commit({"a.py": long_function(81) + "def (:\n"})
+        out = self.full_check()
+        self.assertEqual(self.items(source="complexity"), before)
+        self.assertRegex(out.split(self.s["sum_skipped"])[1], "Python 3.*: a.py\n")
 
-    @unittest.skip("rewritten in task 10")
-    def test_summary(self):
-        self.store(commit="deadbee", open=[item(path="a.py", function="-")])
-        self.commit({"README.md": "x\n"})
-        out, _ = self.command()
-        s = health.STR["ko"]
-        for wanted in (s["skip_base"] + ": deadbee", s["skip_complexity"], s["skip_no_linter"], "- a.py L1-1",
-                       s["sum_excluded"].format(n=1), s["sum_items"].format(open=1, ignored=0)):
-            self.assertIn(wanted, out)
-
-    @unittest.skip("rewritten in task 10")
-    def test_subfolder_and_worktree_paths(self):
-        self.commit({"src/b.py": "x = 1\n"})
-        self.assertEqual(self.command(repo=os.path.join(self.repo, "src"))[1]["top"], self.repo)
-        tree = os.path.join(self.scratch(), "wt")
-        sh(self.repo, "git", "worktree", "add", "-q", "-b", "other", tree)
-        got = self.command(repo=os.path.join(tree, "src"))[1]
-        self.assertEqual((got["top"], got["name"]), (tree, "api"))
+    def test_files_not_looked_at_have_no_items(self):
+        self.excluded = ["gen"]
+        self.commit({"gen/a.py": long_function(81)})
+        out = self.full_check()
+        self.assertEqual(self.section().open, [])
+        self.assertIn("보지 않는 것: gen/** (generated), 파일 1개", out)
 
 
-class Save(Choosing):
-    """`save` with a hand-written result of the reviewer. `src/a.py` has the function `load`."""
+class Save(Check):
+    """`save` after reviews. `src/a.py` has the functions `load` and `run`."""
 
     def setUp(self):
         super().setUp()
-        out = self.scratch()
-        self.scan_file, self.work = os.path.join(out, "scan.json"), os.path.join(out, "health-api.md")
-        self.config = self.scratch()
-        patch = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=self.config, CLAUDE_CODE_SESSION_ID="",
-                                XDG_CACHE_HOME=self.config)
-        patch.start()
-        self.addCleanup(patch.stop)
         self.commit({"src/a.py": "def load():\n    pass\n\n\ndef run():\n    pass\n"})
-        self.s = health.STR["ko"]
 
-    def finding(self, severity="P1", file="src/a.py", function="run", kind="bug", scenario="빈 입력이면 죽음",
-                fix="먼저 검사"):
-        return (severity, file, function, kind, scenario, fix)
+    def edit(self, text="# changed\n"):
+        self.write("src/a.py", text + self.read(os.path.join(self.repo, "src/a.py")))
 
-    def result(self, answers=(), findings=(), suggestions=(), not_read=()):
-        def table(title, rows):
-            columns = health.RESULT_COLUMNS[title]
-            return ["## " + title] + ["| %s |" % " | ".join(row) for row in (columns, ["---"] * len(columns), *rows)]
-        lines = ["STATUS: DONE", ""] + table("Open items", answers) + table("Findings", findings)
-        lines += table("Suggestions", suggestions) + ["## Not read"] + ["- " + r for r in not_read]
-        return "\n".join(lines) + "\n"
+    def found(self, *items, **fields):
+        """A finished check, with `items` in the ledger as if it had found them."""
+        self.full_check()
+        section = self.section()
+        for key, value in dict(fields, open=list(items)).items():
+            setattr(section, key, value)
+        health.store_section(self.home, "api", section, "ko")
 
-    def scanned(self, **over):
-        """Scan, with `over` in place of what was found, and write the JSON."""
-        found = dict(self.scan(), **over)
-        self.put(self.scan_file, json.dumps(found, default=vars))
-        return found
+    def test_unfinished_check_is_not_saved(self):
+        self.run_health("scan")
+        self.assertIn("map-1", self.refused("save"))  # not handed out
+        self.next()
+        self.assertIn("map-1", self.refused("save"))
+        self.do(self.next()["tasks"])
+        self.assertIn("unit-src-r1", self.refused("save"))
+        self.assertTrue(all(task["status"] != "out" for task in self.state()["tasks"].values()))
+        self.agents()
+        self.run_health("save")
+        self.assertFalse(os.path.exists(self.work))
 
-    def save(self, text, *args):
-        self.put(self.work, text)
-        return self.run_it("save", self.repo, "--scan", self.scan_file, "--work", self.work, *args)
-
-    def saved(self, text, *args):
-        """The report and the ledger after a save that works."""
-        code, out, err = self.save(text, *args)
-        self.assertEqual((code, err), (0, ""))
-        return out, health.load_section(self.home, "api")
-
-    def merged(self, text):
-        """The outcome of a merge into the ledger as it is now."""
-        with open(self.scan_file, encoding="utf-8") as f:
-            found = json.load(f)
-        return health.merge(health.load_section(self.home, "api"), found, health.parse_result(text), "2026-12-28")
-
-    def ids(self, items):
-        return [i["id"] for i in items]
-
-    def refused(self, text, *args):
-        """The message of a save that fails and leaves ledger and work file alone."""
-        before = self.get(self.ledger) if os.path.exists(self.ledger) else None
-        code, out, err = self.save(text, *args)
-        self.assertEqual((code, out), (1, ""), text)
-        self.assertTrue(err.strip())
-        self.assertNotIn("Traceback", err)
-        self.assertEqual(self.get(self.ledger) if os.path.exists(self.ledger) else None, before)
-        self.assertEqual(self.get(self.work).decode(), text)
-        return err
-
-    @unittest.skip("rewritten in task 10")
-    def test_new_still_resolved_unchecked(self):
-        self.checked(next_id=5, open=[item(id="H%d" % n, function="f%d" % n) for n in (1, 2, 3, 4)])
-        self.scanned()
-        text = self.result([("H1", "still", ""), ("H2", "resolved", "f2가 \\| 검사함"), ("H3", "unchecked", "")],
-                           [self.finding()])
-        _, outcome = self.merged(text)
-        self.assertEqual({k: self.ids(outcome[k]) for k in ("new", "still", "resolved", "unchecked")},
-                         dict(new=["H5"], still=["H1"], resolved=["H2"], unchecked=["H3", "H4"]))
-        out, got = self.saved(text)
-        self.assertEqual(self.ids(got.open), ["H1", "H3", "H4", "H5"])
-        self.assertEqual({k: got.open[3][k] for k in ("severity", "path", "function", "kind", "scenario")},
-                         dict(severity="P1", path="src/a.py", function="run", kind="bug", scenario="빈 입력이면 죽음"))
-        self.assertRegex(got.open[3]["since"], r"^\d{4}-\d\d-\d\d$")
-        self.assertEqual(got.open[3]["since"], got.date)
-        self.assertIn(self.s["rep_summary"].format(new=1, still=1, unchecked=2, resolved=1, ignored=0), out)
-        self.assertIn("f2가 | 검사함", out)
-
-    @unittest.skip("rewritten in task 10")
-    def test_ids_are_not_reused(self):
-        self.checked(next_id=8, open=[item(id="H7")])
-        self.scanned()
-        _, got = self.saved(self.result([("H7", "resolved", "고침")], [self.finding()]))
-        self.assertEqual((self.ids(got.open), got.next_id), (["H8"], 9))
-
-    @unittest.skip("rewritten in task 10")
-    def test_finding_beats_a_resolved_answer(self):
-        self.checked(open=[item(function="load()")])
-        self.scanned()
-        out, got = self.saved(self.result([("H3", "resolved", "고침")],
-                                          [self.finding(function="`load`", scenario="다른 말")]))
-        self.assertEqual([(i["id"], i["scenario"]) for i in got.open], [("H3", "빈 입력이면 죽음")])
-        self.assertIn("먼저 검사", out)
-        self.assertIn(self.s["rep_found"].format(severity="P1", scenario="다른 말"), out)
-        self.assertNotIn("고침", out)
-
-    @unittest.skip("rewritten in task 10")
-    def test_a_graver_finding_is_shown_on_the_item_it_matches(self):
-        self.checked(open=[item(severity="P2", scenario="분기가 겹침"), item(id="H4", severity="P0", function="run")])
-        self.scanned()
-        out, got = self.saved(self.result(findings=[
-            self.finding("P0", function="load", scenario="데이터가 지워짐"), self.finding("P2", scenario="작은 일")]))
-        self.assertEqual([(i["id"], i["severity"], i["scenario"]) for i in got.open],
-                         [("H4", "P0", "빈 입력이면 죽음"), ("H3", "P2", "분기가 겹침")])
-        s = self.s
-        self.assertNotIn("## " + s["P2"], out)
-        label = "[%s, %s]" % (s["still"], s["rep_ledger"].format(severity="P2"))
-        for wanted in ("- H3 %s `src/a.py` load" % label, "- H4 [%s] `src/a.py` run" % s["still"],
-                       s["rep_when"].format(text="분기가 겹침"),
-                       s["rep_found"].format(severity="P0", scenario="데이터가 지워짐"),
-                       s["rep_found"].format(severity="P2", scenario="작은 일")):
+    def test_new_item(self):
+        self.commit({"lib/b.py": "x = `1`\n"})
+        out = self.full_check(unit_src_r1={"findings": [self.finding(line=5, function="def run()",
+                                                                      more=["lib/b.py:1", "src/a.py:1"])]})
+        (one,) = self.section().open
+        self.assertEqual({k: one[k] for k in ("id", "severity", "title", "path", "function", "kind", "source", "checks",
+                                              "problem", "fix", "evidence_total")},
+                         dict(id="H1", severity="P1", title="빈 입력이면 죽음", path="src/a.py", function="run",
+                              kind="bug", source="review", checks=1, problem="빈 입력이면 죽음, 그래서 멈춤",
+                              fix="먼저 검사", evidence_total=3))
+        self.assertEqual(one["evidence"][0], place("src/a.py", 5, "def run():"))
+        self.assertEqual(one["since"], self.section().date)
+        self.assertEqual(self.section().commit, self.head()[:7])
+        for wanted in ("## P1 이번 주\n- H1 [새로 생김] 빈 입력이면 죽음\n", "`src/a.py` run", "먼저 검사"):
             self.assertIn(wanted, out)
+        self.assertEqual(list(self.state()["evidence_files"]["H1"]), ["lib/b.py"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_a_finding_that_says_the_same_is_not_repeated(self):
-        self.checked(open=[item()])
-        self.scanned()
-        out, _ = self.saved(self.result(findings=[self.finding(function="load")]))
-        self.assertEqual(out.count("빈 입력이면 죽음"), 1)
+    def test_answers(self):
+        self.found(*[item(id="H%d" % n, function="f%d" % n) for n in (1, 2, 3, 4)], next_id=5)
+        self.edit()
+        out = self.full_check(unit_src_r1={"answers": {"H2": "resolved", "H3": "unchecked", "H4": "resolved"},
+                                           "findings": [self.finding(function="run")]},
+                              verify={"verdicts": {"H4": "refuted"}})
+        self.assertEqual([(i["id"], i["checks"]) for i in self.section().open],
+                         [("H1", 2), ("H3", 2), ("H4", 2), ("H5", 1)])
+        self.assertIn(self.s["rep_summary"].format(new=1, still=2, unchecked=1, resolved=1, ignored=0), out)
+        self.assertIn("## 해결됨\n- H2 ", out)
+        self.assertIn("looked", out)
+        self.assertNotIn("H2", self.quiet_check())
 
-    @unittest.skip("rewritten in task 10")
-    def test_a_graver_finding_keeps_its_item_under_the_limit(self):
-        self.checked(open=[item(id="H%d" % n, function="f%d" % n) for n in range(1, 11)]
-                     + [item(id="H11", severity="P2")])
-        self.scanned()
-        out, got = self.saved(self.result(findings=[self.finding("P0", function="load", scenario="데이터가 지워짐")]))
-        self.assertEqual(self.ids(got.open), ["H%d" % n for n in (*range(1, 10), 11)])
-        self.assertIn("데이터가 지워짐", out)
+    def test_item_of_a_unit_that_was_not_read_stays_as_it_is(self):
+        self.commit({"lib/b.py": "x = 1\n"})
+        self.found(item())
+        self.write("lib/b.py", "x = 2\n")
+        out = self.full_check()
+        self.assertEqual(self.section().open, [item()])
+        self.assertIn("- H3 [아직 있음] ", out)
 
-    @unittest.skip("rewritten in task 10")
-    def test_spellings_of_one_function_are_one_function(self):
-        ignored = dict(id="H4", path="src/a.py", function="def run", kind="bug", reason="의도")
-        whole = dict(id="H5", path="src/a.py", function="<module>", kind="bug", reason="의도")
-        self.checked(open=[item(function="load(self)")], ignored=[ignored, whole])
-        self.scanned()
-        names = ("load", "load(a, b=f())", "def load", "async def load(self)", "function load()", "`load()`",
-                 "run", "run(path)", "async run", "<module>", "module", "Module level", "none", "N/A", "-", "")
-        _, got = self.saved(self.result(findings=[self.finding(function=name) for name in names]))
-        self.assertEqual((self.ids(got.open), self.ids(got.ignored)), (["H3"], ["H4", "H5"]))
+    def test_finding_beats_a_resolved_answer(self):
+        self.found(item(severity="P2", function="load()", problem="옛 문제"))
+        self.edit()
+        out = self.full_check(unit_src_r1={"answers": {"H3": "resolved"}, "findings": [self.finding(title="다른 말")]},
+                              verify={"severity": "P0"})
+        (one,) = self.section().open
+        self.assertEqual((one["id"], one["severity"], one["problem"], one["checks"], one["since"]),
+                         ("H3", "P0", "다른 말, 그래서 멈춤", 2, "2026-12-21"))
+        self.assertEqual(one["evidence"], [place("src/a.py", 1, "# changed")])
+        self.assertNotIn("## 해결됨", out)
 
-    @unittest.skip("rewritten in task 10")
-    def test_methods_with_a_go_receiver_stay_apart(self):
-        self.scanned()
-        _, got = self.saved(self.result(findings=[
-            self.finding(function="(s *Server) %s(a int)" % name) for name in ("load", "run")]))
-        self.assertEqual([i["function"] for i in got.open], ["load", "run"])
+    def test_the_graver_severity_stays(self):
+        self.found(item(severity="P0"))
+        self.edit()
+        self.full_check(unit_src_r1={"findings": [self.finding()]}, verify={"severity": "P2"})
+        self.assertEqual(self.section().open[0]["severity"], "P0")
 
-    @unittest.skip("rewritten in task 10")
+    def test_unconfirmed_candidates_reach_no_ledger(self):
+        findings = {"findings": [self.finding(), self.finding(2, function="run")]}
+        out = self.full_check(unit_src_r1=findings, verify={"verdicts": {"F1": "refuted"}})
+        self.assertEqual([i["function"] for i in self.section().open], ["run"])
+        self.assertIn("기각된 후보 1개", out)
+        self.edit()
+        out = self.full_check(failed=["verify"], unit_src_r1={"answers": {"H1": "resolved"}, "findings": [
+            self.finding()]})
+        self.assertEqual([(i["id"], i["function"]) for i in self.section().open], [("H1", "run")])
+        self.assertIn(self.s["fail_verify"].format(unit="src", n=1), out)
+        self.full_check()
+        self.assertEqual(self.tasks, ["unit-src-r1"])  # it is read again
+
+    def test_one_problem_seen_from_two_units_is_one_item(self):
+        self.commit({"lib/b.py": "x = 1\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(function="load()")]},
+                        unit_lib_r1={"findings": [self.finding(function="def load", title="큰 일")]},
+                        verify_lib_r1={"severity": "P0"})
+        self.assertEqual([(i["id"], i["severity"], i["title"]) for i in self.section().open], [("H1", "P0", "큰 일")])
+
     def test_ignored_item_stays_silent(self):
-        ignored = [dict(id="H2", path="src/a.py", function="run", kind="bug", reason="의도")]
-        self.checked(ignored=ignored)
-        self.scanned()
-        out, got = self.saved(self.result(findings=[self.finding(file="./src/a.py")]))
-        self.assertEqual((got.open, got.ignored), ([], ignored))
+        ignored = [dict(id="H2", path="src/a.py", function="load", kind="bug", source="review", reason="의도")]
+        self.found(ignored=ignored)
+        self.edit()
+        out = self.full_check(unit_src_r1={"findings": [self.finding()]})
+        self.assertEqual((self.section().open, self.section().ignored), ([], ignored))
         self.assertNotIn("빈 입력이면 죽음", out)
+        self.assertIn(self.s["rep_nothing"], out)
 
-    @unittest.skip("rewritten in task 10")
-    def test_ignore_between_scan_and_save_is_kept(self):
-        self.checked(open=[item(), item(id="H4", function="run"), item(id="H5", kind="security")])
-        self.scanned()
-        self.assertEqual(self.run_it("ignore", self.repo, "H3", "--reason", "의도")[0], 0)
-        now = health.load_section(self.home, "api")
-        now.open = [dict(now.open[0], severity="P0", scenario="사람이 고침")]  # and H5 was deleted
-        now.open.append(item(id="H9", function="-", kind="security"))
+    def test_hand_edits_during_a_check_are_kept(self):
+        self.found(item(), item(id="H4", function="run"), item(id="H5", kind="security"), item(id="H6", function="-"))
+        self.edit()
+        self.run_health("scan")
+        self.replies = {"unit": {"answers": {"H4": "resolved", "H6": "resolved"}, "findings": [
+            self.finding(), self.finding(2, kind="security")]}}
+        self.agents()
+        self.run_health("ignore", "H3", "--reason", "의도")
+        now = self.section()  # H5 is deleted, H4 is about something else, H6 is graver
+        now.open = [dict(now.open[0], function="other"), dict(now.open[2], severity="P0")]
         health.store_section(self.home, "api", now, "ko")
-        text = self.result([("H3", "still", ""), ("H4", "still", ""), ("H5", "still", ""), ("H9", "resolved", "x")],
-                           [self.finding(function="load"), self.finding(function="load", kind="security")])
-        _, got = self.saved(text)
-        self.assertEqual([(i["id"], i["severity"], i["scenario"]) for i in got.open],
-                         [("H4", "P0", "사람이 고침"), ("H9", "P1", "빈 입력이면 죽음")])
-        self.assertEqual(self.ids(got.ignored), ["H3"])
+        self.run_health("save")
+        self.assertEqual([(i["id"], i["function"]) for i in self.section().open], [("H4", "other")])
+        self.assertEqual([i["id"] for i in self.section().ignored], ["H3"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_an_answer_does_not_count_for_an_item_moved_by_hand(self):
-        self.checked(open=[item()])
-        self.scanned()
-        self.checked(open=[item(function="run")])
-        _, got = self.saved(self.result([("H3", "resolved", "load를 고침")]))
-        self.assertEqual(self.ids(got.open), ["H3"])
+    def test_ids_are_not_reused(self):
+        self.found(item(id="H7"), next_id=8)
+        self.edit()
+        self.full_check(unit_src_r1={"answers": {"H7": "resolved"}, "findings": [self.finding(function="run")]})
+        self.assertEqual(([i["id"] for i in self.section().open], self.section().next_id), (["H8"], 9))
 
-    @unittest.skip("rewritten in task 10")
-    def test_commit_between_scan_and_save_is_seen_next_time(self):
-        self.checked()
-        self.commit({"early.py": "x = 1\n"})  # the scan's head is not its base
-        head = self.head()
-        self.assertNotEqual(self.scanned()["base"], head)
-        self.commit({"late.py": "x = 1\n"})
-        _, got = self.saved(self.result())
-        self.assertEqual(got.commit, head)
-        self.assertEqual(self.paths(self.scan()), ["late.py"])
-
-    @unittest.skip("rewritten in task 10")
     def test_open_items_are_sorted(self):
         rows = (("H10", "P1", "2026-12-01"), ("H9", "P1", "2026-12-01"), ("H2", "P1", "2026-12-20"),
                 ("H3", "P0", "2026-12-21"))
-        self.checked(open=[item(id=i, severity=p, since=d, function=i) for i, p, d in rows])
-        self.scanned()
-        self.assertEqual(self.ids(self.saved(self.result())[1].open), ["H3", "H9", "H10", "H2"])
+        self.found(*[item(id=i, severity=p, since=d, function=i) for i, p, d in rows])
+        self.edit()
+        self.full_check()
+        self.assertEqual([i["id"] for i in self.section().open], ["H3", "H9", "H10", "H2"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_missing_file_is_gone(self):
-        def ignored(ident, path, function):
-            return dict(id=ident, path=path, function=function, kind="bug", reason="의도")
-        now = self.get(os.path.join(self.repo, "src/a.py")).decode()
-        self.commit({"gone.py": "load = 1\n", "src/a.py": now + "loa = 1\n"})
-        self.checked(open=[item(path="gone.py")],
-                     ignored=[ignored("H4", "gone.py", "-"), ignored("H5", "src/a.py", "loa"),
-                              ignored("H6", "src/a.py", "A.load"), ignored("H7", "src/a.py", "-")])
-        os.remove(os.path.join(self.repo, "gone.py"))
-        self.commit({"src/a.py": now})
-        self.scanned()
-        out, got = self.saved(self.result([("H3", "resolved", "파일을 지움")]))
-        self.assertEqual((got.open, self.ids(got.ignored)), ([], ["H6", "H7"]))
-        self.assertEqual(out.count("H3"), 1)
-        self.assertIn(self.s["rep_gone"], out)
-        self.assertNotIn("## " + self.s["rep_resolved"], out)
-        for line in ("- H4 `gone.py` -, bug: 의도", "- H5 `src/a.py` loa, bug: 의도"):
-            self.assertIn(line, out.split("## " + self.s["rep_ignored_gone"])[1])
-        for ident in ("H6", "H7"):
-            self.assertNotIn(ident, out)
+    def test_twelve_open_items(self):
+        self.found(*[item(id="H%d" % n, function="f%d" % n) for n in range(1, 13)])
+        out = self.quiet_check()
+        self.assertEqual(len(self.section().open), 12)
+        self.assertEqual(len(re.findall(r"(?m)^- H\d+ \[", out)), 10)
+        self.assertIn("외 2개", out)
 
-    def on_an_older_branch(self, **fields):
-        """Record a check of main, which has `only.py`, then go to a branch that never had that file."""
-        sh(self.repo, "git", "branch", "older")
-        self.commit({"only.py": "def load():\n    pass\n"})
-        self.checked(**fields)
-        sh(self.repo, "git", "checkout", "-q", "older")
+    def test_item_of_1_6_0_stays_until_it_is_answered(self):
+        self.put(self.ledger, OLD_LEDGER)
+        self.full_check(unit_src_r1={"answers": {"H3": "unchecked"}})
+        (one,) = self.section().open
+        self.assertEqual((one["id"], one["title"], one["checks"]), ("H3", "빈 입력이면 죽음", 2))
+        self.assertNotIn("못 읽은 범위", self.read(self.ledger))
+        self.assertEqual(self.section().ignored[0]["id"], "H2")
+        self.edit()
+        self.full_check(unit_src_r1={"answers": {"H3": "resolved"}})
+        self.assertEqual(self.section().open, [])
 
-    @unittest.skip("rewritten in task 10")
+    # files that are gone
+
+    def ignored(self, ident, path, function="load"):
+        return dict(id=ident, path=path, function=function, kind="security", source="review", reason="의도")
+
+    def test_deletion_is_seen_and_named(self):
+        self.commit({"src/only.py": "def load():\n    pass\n", "src/b.py": "def load(): pass\ndef extra(): pass\n"})
+        self.found(item(path="src/only.py"), item(id="H5", path="src/b.py", function="extra"),
+                   ignored=[self.ignored("H4", "src/only.py"), self.ignored("H6", "src/b.py", "extra"),
+                            self.ignored("H7", "src/b.py")])
+        os.remove(os.path.join(self.repo, "src/only.py"))
+        self.commit({"src/b.py": "def load(): pass\n"})
+        # an open item whose file is there waits for the reviewer: the function may have a new name
+        out = self.full_check()
+        self.assertEqual(([i["id"] for i in self.section().open], [i["id"] for i in self.section().ignored]),
+                         (["H5"], ["H7"]))
+        self.assertIn("## %s\n- H3 `src/only.py` load, bug\n" % self.s["rep_gone"], out)
+        self.assertIn("## %s\n- H4 `src/only.py` load, security: 의도\n- H6 " % self.s["rep_ignored_gone"], out)
+
     def test_items_of_another_branch_are_kept(self):
-        ignored = [dict(id="H4", path="only.py", function="load", kind="bug", reason="의도")]
-        self.on_an_older_branch(open=[item(path="only.py"), item(id="H5", path="only.py", function="-")],
-                                ignored=ignored)
-        self.scanned()
-        text = self.result([("H3", "resolved", "파일이 없음"), ("H5", "still", "")])
-        _, outcome = self.merged(text)
-        self.assertEqual([self.ids(outcome[k]) for k in ("unchecked", "resolved", "gone", "ignored_gone")],
-                         [["H3", "H5"], [], [], []])
-        out, got = self.saved(text)
-        self.assertEqual((self.ids(got.open), got.ignored), (["H3", "H5"], ignored))
-        self.assertNotIn(self.s["rep_gone"], out)
-        self.assertNotIn(self.s["rep_ignored_gone"], out)
-
-    @unittest.skip("rewritten in task 10")
-    def test_items_of_main_are_kept_by_a_check_in_a_linked_worktree(self):
-        ignored = [dict(id="H4", path="only.py", function="load", kind="bug", reason="의도")]
         sh(self.repo, "git", "branch", "older")
-        self.commit({"only.py": "x = 1\n"})
-        self.checked(open=[item(path="only.py")], ignored=ignored)
-        main, self.repo = self.repo, os.path.join(self.home, "wt")
-        sh(main, "git", "worktree", "add", "-q", self.repo, "older")
-        self.scanned()
-        _, got = self.saved(self.result([("H3", "resolved", "파일이 없음")]))
-        self.assertEqual((self.ids(got.open), got.ignored), (["H3"], ignored))
-
-    @unittest.skip("rewritten in task 10")
-    def test_items_are_kept_when_the_recorded_commit_is_unknown(self):
-        for commit in ("", "deadbee", "main"):
-            self.store(commit=commit, open=[item(path="gone.py")],
-                       ignored=[dict(id="H4", path="gone.py", function="-", kind="bug", reason="의도")])
-            self.scanned()
-            _, got = self.saved(self.result())
-            self.assertEqual((self.ids(got.open), self.ids(got.ignored)), (["H3"], ["H4"]), commit)
-
-    @unittest.skip("rewritten in task 10")
-    def test_items_outlive_two_checks_on_an_older_branch(self):
-        """A file and a function that only main has outlive two checks of a linked worktree and one back on main."""
-        def ignored(ident, path, function):
-            return dict(id=ident, path=path, function=function, kind="security", reason="의도")
-        sh(self.repo, "git", "branch", "older")
-        now = self.get(os.path.join(self.repo, "src/a.py")).decode()
-        self.commit({"only.py": "def load():\n    pass\n", "src/a.py": now + "\n\ndef extra():\n    pass\n"})
-        self.checked(open=[item(path="only.py"), item(id="H5", function="extra")],
-                     ignored=[ignored("H4", "only.py", "load"), ignored("H6", "src/a.py", "extra")])
-        main, tree = self.repo, os.path.join(self.home, "wt")
-        sh(main, "git", "worktree", "add", "-q", tree, "older")
-        for n, self.repo in enumerate((tree, tree, main)):
-            if n == 1:
-                self.commit({"src/b.py": "x = 1\n"})
-            self.scanned()
-            out, got = self.saved(self.result([] if self.repo == main else [("H3", "resolved", "파일이 없음")]))
-            self.assertEqual((self.ids(got.open), self.ids(got.ignored)), (["H3", "H5"], ["H4", "H6"]), n)
+        self.commit({"src/only.py": "def load():\n    pass\n"})
+        self.found(item(path="src/only.py"), ignored=[self.ignored("H4", "src/only.py")])
+        sh(self.repo, "git", "checkout", "-q", "older")
+        for text in ("# one\n", "# two\n"):
+            self.edit(text)
+            out = self.full_check()
+            self.assertEqual((self.section().open, len(self.section().ignored)), ([item(path="src/only.py")], 1))
+            self.assertIn("- H3 [이번에 확인 안 함] ", out)
             for title in ("rep_gone", "rep_ignored_gone", "rep_resolved"):
                 self.assertNotIn("## " + self.s[title], out)
 
-    @unittest.skip("rewritten in task 10")
-    def test_a_deletion_is_seen_and_named(self):
-        for lang, s in health.STR.items():
-            self.put(os.path.join(self.home, ".the-factory", "PROJECT.md"),
-                     PROJECT.replace("language: ko", "language: " + lang))
-            self.commit({"only.py": "def load():\n    pass\n", "src/a.py": "def load(): pass\ndef extra(): pass\n"})
-            self.checked(open=[item(path="only.py"), item(id="H5", function="extra")],
-                         ignored=[dict(id="H4", path="only.py", function="load", kind="bug", reason="why"),
-                                  dict(id="H6", path="src/a.py", function="extra", kind="bug", reason="why")])
-            os.remove(os.path.join(self.repo, "only.py"))
-            self.commit({"src/a.py": "def load(): pass\n"})
-            self.scanned()
-            # an open item whose file is there waits for the reviewer: the function may have a new name
-            out, got = self.saved(self.result([("H5", "resolved", "removed")]))
-            self.assertEqual((got.open, got.ignored), ([], []))
-            for wanted in ("## %s\n- H3 `only.py` load, bug\n" % s["rep_gone"],
-                           "## %s\n- H4 `only.py` load, bug: why\n- H6 `src/a.py` extra, bug: why\n"
-                           % s["rep_ignored_gone"], "## %s\n- H5 " % s["rep_resolved"]):
-                self.assertIn(wanted, out)
+    def test_items_are_kept_when_the_recorded_commit_is_unknown(self):
+        for commit in ("", "deadbee", "main"):
+            self.found(item(path="gone.py"), ignored=[self.ignored("H4", "gone.py")], commit=commit)
+            self.quiet_check()
+            self.assertEqual((len(self.section().open), len(self.section().ignored)), (1, 1), commit)
 
-    @unittest.skip("rewritten in task 10")
     def test_what_the_recorded_commit_never_had_is_kept(self):
-        self.commit({"gone.py": "x = 1\n"})
-        self.write("new.py", "def load():\n    pass\n")  # never committed
-        self.checked(open=[item(path="new.py"), item(id="H5", path="gone.py")],
-                     ignored=[dict(id="H4", path="new.py", function="load", kind="bug", reason="의도"),
-                              dict(id="H6", path="src/a.py", function="never", kind="bug", reason="의도")])
-        for name in ("new.py", "gone.py"):
-            os.remove(os.path.join(self.repo, name))
-        self.scanned()
-        _, got = self.saved(self.result([("H3", "resolved", "파일이 없음")]))
-        self.assertEqual((self.ids(got.open), self.ids(got.ignored)), (["H3", "H5"], ["H4", "H6"]))
+        self.write("src/new.py", "def load():\n    pass\n")  # never committed
+        self.found(item(path="src/new.py"), ignored=[self.ignored("H4", "src/new.py"),
+                                                     self.ignored("H6", "src/a.py", "never")])
+        os.remove(os.path.join(self.repo, "src/new.py"))
+        self.quiet_check()
+        self.assertEqual((len(self.section().open), len(self.section().ignored)), (1, 2))
 
-    @unittest.skip("rewritten in task 10")
     def test_the_recorded_commit_is_read_once_per_file(self):
+        items = [item(id="H%d" % n, path="gone.py", kind=kind) for n, kind in enumerate(health.KINDS, 1)]
         self.commit({"gone.py": "def load():\n    pass\n"})
-        self.checked(open=[item(id="H%d" % n, path="gone.py", kind=kind) for n, kind in enumerate(health.KINDS, 1)]
-                     + [item(id="H9")])
+        commit = self.head()
         os.remove(os.path.join(self.repo, "gone.py"))
-        self.scanned()
         with mock.patch.object(health, "git", wraps=health.git) as git:
-            _, outcome = self.merged(self.result())
-        self.assertEqual(len(outcome["gone"]), len(health.KINDS))
+            self.assertEqual(health.seen_removals(self.repo, commit[:7], commit, [*items, item()]), items)
         self.assertEqual([c.args[-1].split(":")[1] for c in git.call_args_list if "cat-file" in c.args], ["gone.py"])
 
-    @unittest.skip("rewritten in task 10")
-    def test_finding_in_an_unknown_file_is_dropped(self):
-        self.scanned()
-        text = self.result(findings=[self.finding(file=f) for f in ("nope.py", "../.the-factory/PROJECT.md", "")],
-                           not_read=["nope.py L1-2"])
-        self.assertEqual(len(self.merged(text)[1]["dropped"]), 4)
-        out, got = self.saved(text)
-        self.assertEqual((got.open, got.unread), ([], []))
-        self.assertIn(self.s["rep_dropped"].format(n=4), out)
-        self.assertIn("nope.py", out)
+    # what was not read
 
-    @unittest.skip("rewritten in task 10")
-    def test_paths_are_stored_relative(self):
-        self.scanned()
-        _, got = self.saved(self.result(
-            findings=[self.finding(file=os.path.join(self.repo, "src/a.py")), self.finding(file="./a.py")],
-            not_read=["./a.py L1-1", os.path.join(self.repo, "a.py") + " L1-1"]))
-        self.assertEqual([i["path"] for i in got.open], ["src/a.py", "a.py"])
-        self.assertEqual(got.unread, [dict(path="a.py", start=1, end=1)])
+    def test_files_nobody_read(self):
+        left = {"not_read": ["src/a.py"]}
+        out = self.full_check(unit_src_r1=left, unit_src_r1c1=left, unit_src_r1c2=left)
+        self.assertIn("unit-src-r1c2", self.tasks)
+        self.assertEqual(self.section().status, "1")
+        self.assertIn("src/a.py", out.split(self.s["sum_skipped"])[1])
+        self.assertNotIn("코드 전체", out)
+        self.full_check()
+        self.assertEqual((self.tasks, self.section().status), (["unit-src-r1"], "0"))
 
-    @unittest.skip("rewritten in task 10")
-    def test_equal_findings_become_one(self):
-        self.scanned()
-        _, got = self.saved(self.result(findings=[
-            self.finding(p, scenario=text) for p, text in (("P2", "작은 일"), ("P0", "큰 일"), ("P1", "중간 일"))]))
-        self.assertEqual([(i["id"], i["severity"], i["scenario"]) for i in got.open], [("H1", "P0", "큰 일")])
+    def test_file_that_a_later_read_left(self):
+        self.roles["src"] = "entry"
+        out = self.full_check(unit_src_r2={"not_read": ["src/a.py"]})
+        self.assertEqual(self.section().status, "1")
+        self.assertIn("그중 1개는 두 번", out)  # the other one
+        before = self.read(self.ledger)
+        self.quiet_check()
+        self.assertEqual(self.read(self.ledger), before)
+        os.remove(os.path.join(self.repo, "src/a.py"))
+        self.commit({"src/b.py": "x = 1\n"})
+        self.full_check()
+        self.assertEqual(self.section().status, "0")
 
-    def check(self):
-        """One whole check whose reviewer reads everything and answers nothing; what it read by path."""
-        read = {}
-        for r in self.scanned()["ranges"]:
-            read.setdefault(r["path"], set()).update(range(r["start"], r["end"] + 1))
-        self.saved(self.result())
-        return read
+    def test_failed_map_update(self):
+        self.full_check()
+        self.commit({"new/c.py": "x = 1\n"})
+        out = self.full_check(failed=["map"])
+        self.assertIn(self.s["fail_map"], out)
+        self.assertIn("new/c.py", out.split(self.s["sum_skipped"])[1])
+        self.assertEqual(self.section().status, "1")
 
-    @unittest.skip("rewritten in task 10")
-    def test_a_whole_large_file_does_not_starve_its_later_part(self):
-        self.commit({"big.js": numbered(3000)})  # 180 KB: four checks
-        for function in ("-", "gone"):
-            self.checked(open=[item(path="big.js", function=function)])
-            seen = set()
-            for n in range(4):
-                name = "new%d.py" % n
-                self.commit({name: "# %s\nx = 1\n" % function})
-                read = self.check()
-                self.assertIn(name, read)
-                seen |= read["big.js"]
-            self.assertEqual(seen, set(range(1, 3001)), function)
+    def test_failed_map_update_at_the_end(self):
+        self.full_check(failed=["map-2"], unit_src_r1={"map": ["src is an entry"]})
+        self.assertEqual(self.tasks[-1], "map-2")
+        self.assertEqual(self.section().status, "")  # all files were read, but the check was not whole
+        self.full_check()
+        self.assertEqual((self.tasks, self.section().status), (["map-1"], "0"))
 
-    @unittest.skip("rewritten in task 10")
-    def test_whole_large_files_do_not_starve_new_code(self):
-        # each of them fills its cap at every check, together more than the total
-        big = ["big%d.js" % n for n in range(4)]
-        self.commit({name: numbered(1700) for name in big})
-        self.checked(open=[item(id="H%d" % n, path=name, function="-") for n, name in enumerate(big, 1)])
-        self.check()
-        self.commit({"new.py": "x = 1\n"})
-        seen = {}
-        for _ in range(6):
-            for path, numbers in self.check().items():
-                seen.setdefault(path, set()).update(numbers)
-        self.assertEqual({path: len(numbers) for path, numbers in seen.items()},
-                         {"new.py": 1, **{name: 1700 for name in big}})
+    def test_what_the_map_update_left_out(self):
+        text = self.map_text().replace("## To fix\n", "## To fix\n- cannot tell what x is\n")
+        out = self.full_check(unit_src_r1={"map": ["nothing names this"]}, map={"text": text})
+        part = out.split(self.s["sum_skipped"])[1]
+        self.assertIn(self.s["left_to_fix"].format(text="cannot tell what x is"), part)
+        self.assertIn(self.s["left_note"].format(text="nothing names this"), part)
 
-    @unittest.skip("rewritten in task 10")
-    def test_malformed_results_change_nothing(self):
-        self.checked(open=[item()])
-        self.scanned()
-        good = self.result([("H3", "resolved", "고침")], [self.finding()], [("a.py", "-", "줄이기")], ["a.py L1-1"])
-        for old, new in (("STATUS: DONE\n", ""), ("STATUS: DONE", "STATUS: BLOCKED"), ("## Not read", "## Rest"),
-                         ("## Findings", "Findings"), ("## Suggestions", "## Findings"), ("| P1 |", "| P9 |"),
-                         ("| bug |", "| style |"), ("| resolved |", "| fixed |"), ("| 고침 |", "|  |"),
-                         *(("| 고침 |", "| %s |" % v) for v in ("-", "–", "—", "none", "N/A", "없음")),
-                         *(("| 빈 입력이면 죽음 |", "| %s |" % v) for v in ("-", "—", "None", "n/a", "없음")),
-                         ("## Not read", "## Notes\n| P0 | a |\n## Not read"), ("L1-1", "L1-1, L4-5"),
-                         ("L1-1", "L1, L4-5"),
-                         ("| 빈 입력이면 죽음 |", "|  |"), ("| 빈 입력이면 죽음 |", "| a | b |"),
-                         ("| H3 |", "| H77 |"), ("| P1 |", "P1 |"), ("- a.py L1-1", "- a.py"), ("L1-1", "L5-1"),
-                         ("| H3 | resolved | 고침 |", "| H3 | still | |\n| H3 | resolved | 고침 |")):
-            self.assertIn(old, good)
-            self.assertIn(self.work, self.refused(good.replace(old, new, 1)))
-        self.saved(good)
+    def test_failed_later_read_and_link(self):
+        self.roles["src"] = "entry"
+        out = self.full_check(failed=["unit-src-r2"])
+        self.assertIn(self.s["fail_read"].format(unit="src", n=2), out)
 
-    @unittest.skip("rewritten in task 10")
-    def test_sections_that_say_none(self):
-        self.scanned()
-        _, got = self.saved("STATUS: DONE\n## Open items\nnone\n## Findings\n- none\n## Suggestions\n없음\n"
-                            "## Not read\n- none\n")
-        self.assertEqual((got.open, got.unread), ([], []))
+    # the report
 
-    @unittest.skip("rewritten in task 10")
-    def test_a_table_without_its_titles_loses_no_row(self):
-        self.scanned()
-        titles = "| severity | file | function | kind | scenario | fix |\n"
-        text = self.result(findings=[self.finding()]).replace(titles, "")
-        self.assertEqual(self.ids(self.saved(text)[1].open), ["H1"])
-
-    @unittest.skip("rewritten in task 10")
-    def test_a_scan_that_does_not_fit_changes_nothing(self):
-        self.checked(open=[item()])
-        found = self.scanned()
-        partial = [json.dumps({k: v for k, v in found.items() if k != key}, default=vars)
-                   for key in ("head", "name", "open", "ignored", "unread", "unread_before", "lint", "skipped",
-                               "excluded")]
-        for text in (*partial, "{", "[]", "{}", json.dumps(dict(found, top=self.home), default=vars)):
-            self.put(self.scan_file, text)
-            self.assertIn(self.scan_file, self.refused(self.result()))
-        os.remove(self.scan_file)
-        self.refused(self.result())
-
-    @unittest.skip("rewritten in task 10")
-    def test_without_a_home(self):
-        self.repo = os.path.join(self.scratch(), "lib")
-        self.init(self.repo)
-        self.commit({"a.py": "x = 1\n"})
-        self.scanned()
-        self.assertIn("/the-factory:init", self.refused(self.result()))
-
-    @unittest.skip("rewritten in task 10")
-    def test_suggestions_are_three_at_most_and_not_stored(self):
-        self.scanned()
-        out, _ = self.saved(self.result(suggestions=[("./a.py", "-", "제안 %d" % n) for n in range(1, 5)]))
-        self.assertIn("`a.py` -: 제안 3", out)
-        self.assertNotIn("제안 4", out)
-        self.assertIn(self.s["rep_more"].format(n=1), out)
-        self.assertNotIn("제안", self.get(self.ledger).decode())
-
-    def transcript(self, name, *replies, prompt="go"):
-        path = os.path.join(self.config, "projects", "p", name + ".jsonl")
-        test_usage.write_jsonl(path, [test_usage.prompt(1000, prompt), *replies])
-        return path
-
-    @unittest.skip("rewritten in task 10")
-    def test_cost_from_a_pane_session(self):
-        self.transcript("pane-1", test_usage.reply(1010, "a", o=100_000))
-        self.scanned()
-        out, got = self.saved(self.result(), "--session", "pane-1")
-        self.assertEqual(got.cost, "$2.00")
-        self.assertIn(self.s["rep_cost"].format(cost="$2.00"), out)
-
-    def test_claude_codes_own_total_wins_for_a_pane(self):
-        self.transcript("pane-1", test_usage.reply(1010, "a", o=100_000), {"type": "cost-state", "totalCostUSD": 2.5})
-        self.assertEqual(health.agent_cost(self.work, "pane-1", self.s), "$2.50")
-
-    def test_cost_from_a_subagent_that_names_the_work_file(self):
-        self.transcript("main")
-        for n, (role, work) in enumerate((("health-reviewer", self.work), ("health-reviewer", "/other.md"),
-                                          ("verifier", self.work))):
-            path = self.transcript("main/subagents/agent-%d" % n, test_usage.reply(1010, "a", o=(n + 1) * 100_000),
-                                   prompt="Work file: " + work)
-            self.put(path[:-len(".jsonl")] + ".meta.json", json.dumps({"agentType": "the-factory:" + role}))
-        with mock.patch.dict(os.environ, CLAUDE_CODE_SESSION_ID="main"):
-            self.assertEqual(health.agent_cost(self.work, None, self.s), "$2.00")
-
-    def test_a_cost_with_unpriced_replies_is_a_lower_bound(self):
-        self.transcript("pane-1", test_usage.reply(1010, "a", o=100_000), test_usage.reply(1020, "b", "other", o=5))
-        self.assertEqual(health.agent_cost(self.work, "pane-1", self.s), self.s["cost_partial"].format(cost="$2.00"))
-
-    @unittest.skip("rewritten in task 10")
-    def test_unknown_cost_does_not_stop_the_save(self):
-        self.scanned()
-        for args in ((), ("--session", "nobody")):
-            out, got = self.saved(self.result(), *args)
-            self.assertEqual(got.cost, self.s["cost_unknown"])
-            self.assertIn(self.s["rep_cost"].format(cost=self.s["cost_unknown"]), out)
-        with mock.patch.object(health.usage, "session_transcript", side_effect=RuntimeError("boom")):
-            self.assertEqual(health.agent_cost(self.work, "pane-1", self.s), self.s["cost_unknown"])
-
-    @unittest.skip("rewritten in task 10")
-    def test_report_names_what_was_not_checked(self):
-        self.scanned()
-        out, _ = self.saved(self.result())
-        self.assertIn(self.s["sum_skipped"], out)
-        self.assertIn(self.s["skip_no_linter"], out)
-        self.assertIn(self.s["sum_lint_none"], out)
-
-    @unittest.skip("rewritten in task 10")
-    def test_report_counts_the_changed_files_that_are_not_read(self):
-        self.checked()
-        self.scanned()
-        line = self.s["sum_excluded"]
-        self.assertNotIn(line.format(n=0), self.saved(self.result())[0])
-        self.commit({"README.md": "x\n", "NOTES.md": "x\n"})
-        self.scanned()
-        self.assertIn(line.format(n=2), self.saved(self.result())[0])
-
-    @unittest.skip("rewritten in task 10")
-    def test_report_on_lint(self):
-        found = self.scanned()
-        hits = [health.lint_hit("a.py", 1, rule, "m") for rule in ("X1", "X1", "Y2")]
-        for source, changed, tail in (("profile", True, ""), ("fallback", False, "eslint broke")):
-            lint = dict(found["lint"], source=source, hits=hits, ok=False, changed_files=changed, tail=tail)
-            self.scanned(lint=lint)
-            out, _ = self.saved(self.result())
-            self.assertIn(self.s["sum_lint_hits"].format(n=3, rules="X1 2, Y2 1"), out)
-            self.assertEqual(self.s["rep_lint_hint"] in out, source == "fallback")
-            self.assertEqual(self.s["sum_lint_changed"] in out, changed)
-            self.assertEqual("eslint broke" in out, bool(tail))
-
-    @unittest.skip("rewritten in task 10")
     def test_report_order(self):
-        self.checked(next_id=5, open=[item(id="H1", severity="P2"), item(id="H2"), item(id="H4", function="-")])
-        self.scanned()
-        out, _ = self.saved(self.result(
-            [("H2", "still", ""), ("H4", "resolved", "이제 검사함")], [self.finding()], [("a.py", "-", "줄이기")],
-            ["a.py L1-1"]))
+        self.found(item(id="H1", severity="P2", function="a"), item(id="H2", function="b"),
+                   item(id="H4", function="-"), next_id=5)
+        self.edit()
+        out = self.full_check(unit_src_r1={"answers": {"H4": "resolved"}, "findings": [self.finding()],
+                                           "suggestions": [("src/a.py", "-", "줄이기 %d" % n) for n in range(3)]},
+                              unit_root_r1={"suggestions": [("a.py", "-", "그만")]})
         s = self.s
-        wanted = [s["rep_summary"].format(new=1, still=1, unchecked=1, resolved=1, ignored=0),
-                  s["P1"], "H5", s["new"], "`src/a.py` run", "빈 입력이면 죽음", "먼저 검사", "H2", s["still"],
-                  s["P2"], "H1", s["unchecked"], s["rep_resolved"], "H4", "이제 검사함", s["rep_suggestions"], "줄이기",
-                  s["sum_lint_none"], s["sum_skipped"], s["sum_unread"].format(n=1), "- a.py L1-1",
-                  s["rep_cost"].format(cost=s["cost_unknown"])]
+        wanted = ["본 범위: 코드 전체(묶음 2개)를 한 번 읽었고, 그중 1개는 두 번 이상 읽었습니다.\n",
+                  "확인에서 기각된 후보 0개.", s["rep_summary"].format(new=1, still=2, unchecked=0, resolved=1, ignored=0),
+                  "## P1", "H5 [새로 생김]", "H2 [아직 있음]", "## P2", "H1", "## 해결됨", "H4", "looked",
+                  "## " + s["rep_suggestions"], "줄이기 2", s["sum_lint_none"],
+                  "대상: 영역 2개(파일 2개), 프로젝트 설정 0개\n", "지도: .the-factory/health/api/map.md\n",
+                  s["sum_skipped"], s["skip_no_linter"], s["not_tests"], s["not_dependencies"], "에이전트 비용: "]
         at = -1
         for text in wanted:
             self.assertIn(text, out[at + 1:])
             at = out.index(text, at + 1)
+        self.assertNotIn("문제 없음", out)
 
-    @unittest.skip("rewritten in task 10")
+    def test_suggestions_are_three_at_most_and_not_stored(self):
+        rows = [("src/a.py", "-", "제안 %d" % n) for n in range(1, 4)]
+        out = self.full_check(unit_src_r1={"suggestions": rows}, unit_root_r1={"suggestions": [("a.py", "-", "제안 4")]})
+        self.assertEqual(len(re.findall("제안 [1-4]", out)), 3)
+        self.assertIn(self.s["rep_more"].format(n=1), out)
+        self.assertNotIn("제안", self.read(self.ledger))
+        self.assertNotIn("제안 1", self.quiet_check())
+
+    def test_report_on_lint(self):
+        self.ruff("a.py:1:1: X1 m\na.py:2:1: X1 m\na.py:1:1: Y2 m\n", code=1)
+        out = self.full_check()
+        self.assertIn(self.s["sum_lint_hits"].format(n=3, rules="X1 2, Y2 1"), out)
+        self.assertIn(self.s["rep_lint_hint"], out)
+        self.profile_lint("`echo broken; echo 'y = 1' >> a.py; exit 3`")
+        self.run_health("scan")
+        self.agents()
+        out = self.run_health("save")
+        self.assertIn(self.s["sum_lint_changed"], out)
+        self.assertIn(self.s["sum_lint_failed"].format(last="broken"), out)
+        self.assertNotIn(self.s["rep_lint_hint"], out)
+
+    def test_report_of_a_quiet_check(self):
+        self.full_check(unit_src_r1={"findings": [self.finding()]})
+        out = self.quiet_check()
+        self.assertIn(self.s["cov_quiet"], out)
+        self.assertIn("- H1 [아직 있음] ", out)
+        self.assertIn(self.s["rep_no_cost"], out)
+
     def test_report_in_english(self):
-        self.put(os.path.join(self.home, ".the-factory", "PROJECT.md"), PROJECT.replace("language: ko", "language: en"))
-        self.scanned()
-        out, _ = self.saved(self.result(findings=[self.finding(scenario="dies", fix="check")]))
-        self.assertNotRegex(out, "[가-힣]")
+        self.profile_lint("-", "en")
+        self.commit({"src/b.py": long_function(81)})
+        finding = self.finding(title="dies").replace("그래서 멈춤", "stops").replace("먼저 검사", "check")
+        out = self.run_health("scan")
+        self.replies = {"unit-src-r1": {"findings": [finding]}}
+        self.agents()
+        out += self.run_health("save")
+        self.assertNotRegex(out + self.read(self.ledger), "[가-힣]")
         self.assertIn(health.STR["en"]["P1"], out)
+        self.assertIn("Coverage: everything read", self.read(self.ledger))
 
 
 class AgentFile(unittest.TestCase):
