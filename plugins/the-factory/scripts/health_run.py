@@ -13,9 +13,10 @@ from dataclasses import dataclass, field
 
 from health_base import HealthError, ResultError, file_hash, pipe_rows, read_lines, repo_path, write_atomic
 from health_checks import LINT_PLACES, LONG_LINES, MAX_BRANCHES
-from health_map import (STR as MAP_STR, TABLES as MAP_TABLES, Map, candidates as map_candidates, folder_summary,
-                        one_line, parse_map, render_map)
-from health_units import by_number, rings
+from health_map import (STR as MAP_STR, TABLES as MAP_TABLES, Map, assign, candidates as map_candidates,
+                        changed_settings, folder_summary, merge_update, one_line, owners, parse_map, problems,
+                        render_map, row_names, setting_hashes)
+from health_units import by_number, file_edges, levels, regrouped, rings, split, unit_edges, unit_roles
 
 BATCH = 6  # tasks handed out at a time
 MAX_READS = 3  # of one unit in a check
@@ -24,6 +25,7 @@ COST_PER_READ = (0.3, 0.8)  # dollars, a guess from low to high
 DEEP_ROLES = ("entry", "core", "adapter")  # read more than once
 ROLE_ORDER = (*DEEP_ROLES, "support", "settings")
 TASK_ORDER = ("map", "verify", "link", "unit")
+MAX_SUGGESTIONS = 3  # kept for a unit
 MAX_CODE = 200  # characters of an evidence line in a brief; a minified file is one line
 LANGUAGES = {"en": "English", "ko": "Korean"}  # what the texts in a work file are written in
 
@@ -66,7 +68,18 @@ STR = {
         "no_evidence": "no evidence given",
         "bad_file": "no such file in the repository",
         "bad_place": "not `<path>:<line>` of a file and line in the repository",
-        "bad_map": "the map cannot be read",
+        "bad_map": "the map cannot be used",
+        "partial_map": "a map must be finished: `STATUS: DONE`",
+        "bad_partial": "`STATUS: PARTIAL`, but no file under `Not read`",
+        "no_work": "the work file is missing or is not UTF-8 text",
+        "unknown_task": "no such task in this check",
+        "not_out": "this task is not waiting for a result",
+        "unknown_item": "an answer for an item that the brief did not ask about",
+        "unknown_candidate": "a verdict on something that the brief did not ask about",
+        "missing_verdict": "no verdict for this one",
+        "not_own_file": "under `Not read`, but not a file of this task",
+        "not_in_map": "a finding must be in a file of a review unit; tests and files not looked at are in none",
+        "not_evidence": "this file cannot be evidence: git ignores it, it is not text, or its path is spelled wrong",
     },
     "ko": {
         "bad_state": "{path}: 이 버전의 check-health가 쓴 상태 파일이 아닙니다",
@@ -85,7 +98,18 @@ STR = {
         "no_evidence": "근거가 없습니다",
         "bad_file": "저장소에 없는 파일입니다",
         "bad_place": "저장소에 있는 파일과 줄을 가리키는 `<경로>:<줄>`이 아닙니다",
-        "bad_map": "지도를 읽을 수 없습니다",
+        "bad_map": "지도를 쓸 수 없습니다",
+        "partial_map": "지도는 끝까지 써야 합니다: `STATUS: DONE`",
+        "bad_partial": "`STATUS: PARTIAL`인데 `Not read`에 파일이 없습니다",
+        "no_work": "작업 파일이 없거나 UTF-8 글이 아닙니다",
+        "unknown_task": "이번 점검에 없는 작업입니다",
+        "not_out": "결과를 기다리는 작업이 아닙니다",
+        "unknown_item": "브리프가 묻지 않은 항목에 대한 답입니다",
+        "unknown_candidate": "브리프가 묻지 않은 것에 대한 판정입니다",
+        "missing_verdict": "판정이 빠졌습니다",
+        "not_own_file": "`Not read`에 있지만 이 작업의 파일이 아닙니다",
+        "not_in_map": "지적은 검토 묶음에 든 파일이어야 합니다. 테스트와 보지 않는 파일은 묶음에 없습니다",
+        "not_evidence": "근거로 쓸 수 없는 파일입니다. git이 무시하거나, 글이 아니거나, 경로의 철자가 다릅니다",
     },
 }
 
@@ -290,12 +314,13 @@ def parse_findings(body, top):
 def parse_answers(parts):
     answers = {}
     for row in result_rows(parts, "Open items"):
+        name = row["id"].strip("`")
         require(row, "answer", ANSWERS)
-        if row["id"] in answers:
-            raise ResultError("bad_id", row["id"])
+        if name in answers:
+            raise ResultError("bad_id", name)
         if row["answer"] == "resolved" and is_blank(row["evidence"]):
-            raise ResultError("bad_evidence", row["id"])
-        answers[row["id"]] = row["answer"], row["evidence"]
+            raise ResultError("bad_evidence", name)
+        answers[name] = row["answer"], row["evidence"]
     return answers
 
 
@@ -333,7 +358,7 @@ def parse_verify(text):
     _, parts = work_parts(text, ("Verdicts",))
     verdicts = {}
     for row in result_rows(parts, "Verdicts", VERDICT_COLUMNS):
-        name = row["candidate"]
+        name = row["candidate"].strip("`")
         if is_blank(name) or name in verdicts:
             raise ResultError("bad_verdict", name)
         require(row, "verdict", VERDICTS)
@@ -364,11 +389,47 @@ def summary_text(summary):
                    for title in SUMMARY_PARTS)
 
 
+def without_place(line):
+    return re.sub(r" @ (?:(?! @ ).)+:[0-9]+$", "", line)
+
+
 def summary_key(summary):
     """Changes when what the unit provides or expects does; moved line numbers and `Uses` do not count."""
-    kept = [[re.sub(r" @ (?:(?! @ ).)+:[0-9]+$", "", line) for line in summary[part]]
-            for part in ("provides", "expects")]
+    kept = [[without_place(line) for line in summary[part]] for part in ("provides", "expects")]
     return hashlib.sha1(json.dumps(kept).encode()).hexdigest()
+
+
+def line_name(line):
+    """What a summary line is about: the names in backticks that it starts with."""
+    found = re.match(r"(?:`[^`]+`\s*)+", line)
+    return " ".join(found[0].split()) if found else without_place(line)
+
+
+def merge_summary(old, new):
+    """`old` with the lines of `new` in place of those about the same thing, and the others of `new` added."""
+    out = {}
+    for title, lines in old.items():
+        fresh = {}
+        for line in new[title]:
+            fresh.setdefault(line_name(line), []).append(line)
+        names = set(fresh)
+        out[title] = []
+        for line in lines:
+            out[title] += fresh.pop(line_name(line), []) if line_name(line) in names else [line]
+        out[title] += [line for rest in fresh.values() for line in rest]
+    return out
+
+
+def summary_changes(unit, old, new):
+    """The lines that differ in what a unit provides and expects, as a `link` brief shows them; all lines of `new` when
+    `old` is None or does not show the difference."""
+    old = old or {"provides": [], "expects": []}
+    out = []
+    for title in ("Provides", "Expects"):
+        was, now = ([without_place(line) for line in summary[title.lower()]] for summary in (old, new))
+        out += ["%s, %s, was: %s" % (unit, title, line) for line in was if line not in now]
+        out += ["%s, %s, now: %s" % (unit, title, line) for line in now if line not in was]
+    return out or (summary_changes(unit, None, new) if any(old.values()) else [])
 
 
 # The tasks of a check
@@ -390,15 +451,18 @@ class Ctx:
     stale: list = field(default_factory=list)  # why the map must be updated
 
 
-def new_task(kind, unit="", read=1, hashes=None, files=(), candidates=(), items=(), why=""):
-    """An entry of `state["tasks"]`, not handed out yet. `hashes` are the files a `unit` task reads with their content
-    hash of now, `files` the changed evidence files of a `link`. `candidates` are keys of `state["candidates"]`, `items`
+def new_task(kind, unit="", read=1, hashes=None, files=(), candidates=(), items=(), why="", source=""):
+    """An entry of `state["tasks"]`, not handed out yet. `hashes` are the files a `unit` task reads, or those of the
+    candidates of a `verify`, with their content hash of now, `files` the changed evidence files of a `link`. `source`
+    is the task whose result a `verify` judges. `candidates` are keys of `state["candidates"]`, `items`
     the ids of the open items that the task answers for or, in `verify`, judges. `why` tells the tasks of a kind apart:
     missing, stale or fixes for `map`; review, continued or again for `unit`; the changed summary lines for `link`.
-    `replaced` is set on the reads of a unit when a map update has it read from the start again."""
+    `replaced` is set on the reads of a unit when a map update has it read from the start again.
+    `blind`, in the first read of a unit in a ring: the units it uses whose summaries were still to come.
+    `take` adds `map_lines` (what a read after the last map update says of the map) and, in a `link`, `not_read`."""
     return {"kind": kind, "unit": unit, "read": read, "status": "pending", "files": list(hashes or files),
             "hashes": dict(hashes or {}), "candidates": list(candidates), "items": list(items), "why": why,
-            "replaced": False}
+            "source": source, "replaced": False, "blind": []}
 
 
 def free_id(state, stem, number=1):
@@ -451,11 +515,16 @@ def is_waiting(ctx, unit):
     return not first_read_over(ctx.state, unit) and bool(changed_files(ctx, unit))
 
 
+def reads_once_more(state, unit):
+    """Whether there is a try left for the files that the first read left."""
+    firsts = [task["status"] for task in unit_tasks(state, unit).values() if task["read"] == 1]
+    return state["units"][unit]["continued"] < MAX_CONTINUE and "done" in firsts and "failed" not in firsts
+
+
 def files_to_continue(ctx, unit):
     """path -> content hash of the files that the first read left, while there is a try left for them."""
     entry = ctx.state["units"][unit]
-    firsts = [task["status"] for task in unit_tasks(ctx.state, unit).values() if task["read"] == 1]
-    if not entry["pending"] or entry["continued"] >= MAX_CONTINUE or "done" not in firsts or "failed" in firsts:
+    if not entry["pending"] or not reads_once_more(ctx.state, unit):
         return {}
     return {path: value for path, value in changed_files(ctx, unit).items() if path in entry["pending"]}
 
@@ -529,7 +598,8 @@ def next_verify_tasks(ctx):
         unit, _, number = rest.rpartition("-")
         name = "verify-%s-%s" % (unit, "l" + number if kind == "link" else number)
         if name not in state["tasks"]:
-            out[name] = new_task("verify", unit, state["tasks"].get(source, {}).get("read", 1),
+            out[name] = new_task("verify", unit, state["tasks"].get(source, {}).get("read", 1), source=source,
+                                 hashes=hashes_now(ctx, {state["candidates"][key]["path"] for key in candidates}),
                                  candidates=sorted(candidates, key=by_number), items=sorted(items, key=by_number))
     return out
 
@@ -566,6 +636,7 @@ def hand_out(ctx, name, task):
         state["units"][task["unit"]].update(reads=0, continued=0, pending=[], failed=False)
         for old in unit_tasks(state, task["unit"]).values():
             old["replaced"] = True
+        task["blind"] = [need for need in state["units"][task["unit"]]["needs"] if is_waiting(ctx, need)]
     elif task["why"] == "continued":
         state["units"][task["unit"]]["continued"] += 1
     if task["kind"] == "link":
@@ -635,10 +706,17 @@ def start_check(ctx):
         store_state(ctx.folder, ctx.state)
 
 
+def links_left(state):
+    """The files that a `link` was to look at and did not."""
+    return sorted({path for task in state["tasks"].values() if task["kind"] == "link"
+                   for path in task.get("not_read", ()) if path in state["files"]})
+
+
 def close_check(ctx):
     """For the end of `save`, once the ledger is written: forgets the tasks of the check, so that the next one starts
     anew. A unit with a later read, a `verify` or a `link` that failed is marked as not reviewed. Returns those units.
-    The files that a failed first read or continued read left have no hash of their content, so they need no mark."""
+    The files that a failed first read or continued read left have no hash of their content, so they need no mark. The
+    files that a `link` left are read in the next check."""
     state = ctx.state
     marked = sorted({task["unit"] for task in state["tasks"].values() if task["status"] == "failed"
                      and not task["replaced"] and (task["kind"] in ("verify", "link") or task["why"] == "again")
@@ -647,9 +725,395 @@ def close_check(ctx):
         state["units"][unit]["reads"] = 0
         for path in unit_files(state, unit):
             state["files"][path]["hash"] = ""
+    for path in links_left(state):
+        state["files"][path]["hash"] = ""
     state.update(tasks={}, candidates={}, answers={})
     store_state(ctx.folder, state)
     return marked
+
+
+# Taking results
+
+def out_task(ctx, name):
+    """The task `name`, which must be out."""
+    task = ctx.state["tasks"].get(name)
+    if task is None:
+        raise ResultError("unknown_task", name)
+    if task["status"] != "out":
+        raise ResultError("not_out", "%s: %s" % (name, task["status"]))
+    return task
+
+
+def draft_of(ctx, name, status):
+    """A copy of `ctx` to change, with the task in its new status. What goes wrong later leaves `ctx` as it was."""
+    draft = dataclasses.replace(ctx, state=copy.deepcopy(ctx.state))
+    draft.state["tasks"][name]["status"] = status
+    return draft
+
+
+def commit(ctx, draft):
+    store_state(ctx.folder, draft.state)
+    ctx.state, ctx.map, ctx.stale = draft.state, draft.map, draft.stale
+
+
+def take(ctx, task_id, cost):
+    """Checks the work file of a task that is out and moves what it says into the state. A file that breaks the format
+    or names what is not there raises ResultError and changes nothing. `map.md` and the summaries are written before
+    the state: a run cut off in between leaves the task out, and the same work file can be taken again."""
+    kind = out_task(ctx, task_id)["kind"]
+    try:
+        with open(os.path.join(ctx.work, task_id + ".md"), encoding="utf-8") as f:
+            text = f.read()
+    except (FileNotFoundError, UnicodeDecodeError):
+        raise ResultError("no_work")
+    draft = draft_of(ctx, task_id, "done")
+    takers = {"map": take_map, "unit": take_unit, "verify": take_verify, "link": take_link}
+    texts = takers[kind](draft, task_id, text)  # path -> the new text, None for a file that nobody needs any more
+    drop_known(draft)
+    if cost is not None:
+        draft.state["costs"][kind] += cost
+    for path, content in texts.items():
+        if content is not None:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            write_atomic(path, content)
+    commit(ctx, draft)
+    for path, content in texts.items():
+        if content is None and os.path.exists(path):
+            os.remove(path)
+
+
+def give_up(ctx, task_id):
+    """Notes that a task that is out has failed. Its candidates and answers stay open and reach no ledger."""
+    out_task(ctx, task_id)
+    draft = draft_of(ctx, task_id, "failed")
+    task = draft.state["tasks"][task_id]
+    if task["why"] == "review" and task["unit"] in draft.state["units"]:
+        draft.state["units"][task["unit"]]["failed"] = True
+        link_rings(draft)
+    commit(ctx, draft)
+
+
+def covered(ctx):
+    """What the check looked at, from the state alone; call it before `close_check`. `failed` has the units whose first
+    read failed, and `map`."""
+    state = ctx.state
+    units = state["units"]
+    done = [entry for entry in units.values() if entry["reads"] and not entry["failed"] and not entry["pending"]]
+    unread = {path for unit, entry in units.items() if not reads_once_more(state, unit) for path in entry["pending"]}
+    failed = sorted((unit for unit, entry in units.items() if entry["failed"]), key=by_number)
+    if any(task["kind"] == "map" and task["status"] == "failed" for task in state["tasks"].values()):
+        failed.append("map")
+    return {"units_done": len(done), "units_total": len(units),
+            "units_twice": sum(1 for entry in done if entry["reads"] > 1),
+            "files_unread": sorted(unread.union(links_left(state))),
+            "refuted": sum(1 for c in state["candidates"].values() if c["verdict"] == "refuted"), "failed": failed}
+
+
+# What a reviewer found
+
+def place_key(entry):
+    """What makes two findings the same."""
+    return entry["path"], entry["function"], entry["kind"]
+
+
+def files_left(work, own):
+    """The files under `Not read`, each of which must be one of `own`."""
+    paths = [line.strip("`") for line in work["not_read"]]
+    for path in paths:
+        if path not in own:
+            raise ResultError("not_own_file", path)
+    if work["status"] == "PARTIAL" and not paths:
+        raise ResultError("bad_partial")
+    return list(dict.fromkeys(paths))
+
+
+def add_findings(ctx, name, findings):
+    """Makes candidates of the findings of a task."""
+    if not findings:
+        return
+    known = set(map_candidates(ctx.top))
+    for found in findings:
+        if found["path"] not in ctx.state["files"]:
+            raise ResultError("not_in_map", found["path"])
+        for at in found["evidence"]:
+            if at["path"] not in known:
+                raise ResultError("not_evidence", at["path"])
+        ctx.state["candidates"]["%s/%s" % (name, found["id"])] = dict(found, task=name, verdict="open")
+
+
+def add_answers(ctx, name, answers):
+    """Notes the answers of a task. An item without one is `unchecked`. That never replaces an answer, and neither does
+    one that says again what is settled already."""
+    asked, noted = ctx.state["tasks"][name]["items"], ctx.state["answers"]
+    for item in answers:
+        if item not in asked:
+            raise ResultError("unknown_item", item)
+    for item in asked:
+        answer, evidence = answers.get(item, ("unchecked", ""))
+        before = noted.get(item)
+        if before and (answer == "unchecked" or (answer, "confirmed") == (before["answer"], before["verdict"])):
+            continue
+        noted[item] = {"answer": answer, "evidence": evidence, "task": name,
+                       "verdict": "open" if answer == "resolved" else "confirmed"}
+
+
+def drop_known(ctx):
+    """Removes the candidates that need no verdict, unless a `verify` was made for them: what is confirmed already, in a
+    later read what is an open item, and in a unit's reads what was refuted for the same content of the file. It runs
+    after every task, so the order in which a read and the `verify` of the one before it are taken does not matter.
+    A `link` is about code that changed elsewhere, so an old refutation says nothing there."""
+    state = ctx.state
+    judged = {task["source"] for task in state["tasks"].values() if task["kind"] == "verify"}
+    confirmed = {place_key(c) for c in state["candidates"].values() if c["verdict"] == "confirmed"}
+    # What a later read still sees is kept when the item is said to be resolved: one of the two is wrong.
+    still_open = {place_key(item) for item in ctx.section.open if item["source"] == "review"
+                  and state["answers"].get(item["id"], {}).get("answer") != "resolved"}
+    refuted = {tuple(entry) for entry in state["refuted"]}
+    for key, candidate in list(state["candidates"].items()):
+        source = state["tasks"].get(candidate["task"])
+        if candidate["verdict"] != "open" or candidate["task"] in judged or source is None:
+            continue
+        place, path = place_key(candidate), candidate["path"]
+        known = place in confirmed or source["read"] > 1 and place in still_open
+        if not known and refuted and source["kind"] == "unit":
+            content = source["hashes"].get(path) or file_hash(os.path.join(ctx.top, path))
+            known = (*place, content) in refuted
+        if known:
+            del state["candidates"][key]
+
+
+# One kind of task each. They change the draft and return the files to write.
+
+def take_unit(ctx, name, text):
+    state, task = ctx.state, ctx.state["tasks"][name]
+    unit, first = task["unit"], task["read"] == 1
+    work = parse_unit(text, ctx.top, first)
+    left = files_left(work, task["files"])
+    for row in work["suggestions"]:
+        if not inner_path(ctx.top, row["path"]):
+            raise ResultError("bad_file", row["path"])
+    add_answers(ctx, name, work["answers"])
+    add_findings(ctx, name, work["findings"])
+    for row in work["suggestions"]:
+        row = dict(row, unit=unit)
+        if row not in state["suggestions"] and sum(s["unit"] == unit for s in state["suggestions"]) < MAX_SUGGESTIONS:
+            state["suggestions"].append(row)
+    if any(t["why"] == "fixes" and t["status"] == "done" for t in state["tasks"].values() if t["kind"] == "map"):
+        task["map_lines"] = work["map"]  # the map is updated once in a check
+    else:
+        state["map_fixes"] = list(dict.fromkeys(state["map_fixes"] + work["map"]))
+    entry = state["units"].get(unit)
+    if entry is None:  # its files went away while it was read
+        return {}
+    if not first:
+        if entry["reads"]:  # 0 when the unit is to be read from the start again
+            entry["reads"] = task["read"]
+        return {}
+    for path in task["files"]:
+        if path not in left and state["files"].get(path, {}).get("unit") == unit:
+            state["files"][path]["hash"] = task["hashes"][path]
+    entry["pending"] = left
+    if task["why"] == "review":
+        entry["reads"] = 1
+    texts = take_summary(ctx, unit, work["summary"], task["why"] == "continued")
+    link_rings(ctx, {unit: parse_summary(texts[summary_path(ctx, unit)])})
+    return texts
+
+
+def stored_summary(ctx, unit):
+    """The unit's summary of the last read; None when there is none or it cannot be read."""
+    try:
+        with open(summary_path(ctx, unit), encoding="utf-8") as f:
+            return parse_summary(f.read())
+    except (FileNotFoundError, UnicodeDecodeError, ResultError):
+        return None
+
+
+def take_summary(ctx, unit, summary, continued):
+    """Notes the summary, and has the units looked at again that use this one and were reviewed before it changed. That
+    is also so when there was no summary before, as after a first read that failed."""
+    entry, old = ctx.state["units"][unit], stored_summary(ctx, unit)
+    if continued and old:
+        summary = merge_summary(old, summary)
+    key = summary_key(summary)
+    if key != entry["summary_key"]:
+        entry["summary_key"] = key
+        changes = summary_changes(unit, old, summary)
+        for other, user in ctx.state["units"].items():
+            if unit in user["needs"] and changes and not unit_tasks(ctx.state, other) and not is_waiting(ctx, other):
+                add_link(ctx.state, other, changes=changes)
+    return {summary_path(ctx, unit): summary_text(summary)}
+
+
+def link_rings(ctx, fresh=None):
+    """Units in a ring are read without each other's summaries. Once these are there, each of them gets a `link`.
+    `fresh` has the summaries that are not written yet."""
+    state = ctx.state
+    for unit in state["units"]:
+        for task in unit_tasks(state, unit).values():
+            needs = [need for need in task["blind"] if need in state["units"]]
+            if not needs or task["status"] != "done" or any(is_waiting(ctx, need) for need in needs):
+                continue
+            task["blind"] = []
+            changes = []
+            for need in needs:
+                summary = (fresh or {}).get(need) or stored_summary(ctx, need)
+                changes += summary_changes(need, None, summary) if summary else []
+            if changes:
+                add_link(state, unit, changes=changes)
+
+
+def take_link(ctx, name, text):
+    task = ctx.state["tasks"][name]
+    work = parse_link(text, ctx.top)
+    own = unit_files(ctx.state, task["unit"])
+    left = files_left(work, {*own, *task["files"]})
+    add_answers(ctx, name, work["answers"])
+    add_findings(ctx, name, work["findings"])
+    task["not_read"] = [path for path in left if path in own]
+    return {}
+
+
+def take_verify(ctx, name, text):
+    state, task = ctx.state, ctx.state["tasks"][name]
+    verdicts = parse_verify(text)
+    asked = {state["candidates"][key]["id"]: key for key in task["candidates"]}
+    for one in verdicts:
+        if one not in asked and one not in task["items"]:
+            raise ResultError("unknown_candidate", one)
+    for one in (*asked, *task["items"]):
+        if one not in verdicts:
+            raise ResultError("missing_verdict", one)
+    for one, key in asked.items():
+        candidate, row = state["candidates"][key], verdicts[one]
+        candidate["verdict"] = row["verdict"]
+        if row["verdict"] == "confirmed":
+            candidate["severity"] = row["severity"]
+        elif candidate["path"] in task["hashes"]:
+            entry = [*place_key(candidate), task["hashes"][candidate["path"]]]
+            if entry not in state["refuted"]:
+                state["refuted"].append(entry)
+    for item in task["items"]:
+        answer, row = state["answers"].get(item), verdicts[item]
+        if not answer or answer["task"] != task["source"]:  # a `link` has answered since
+            continue
+        answer["verdict"] = "confirmed"
+        if row["verdict"] == "refuted":
+            answer.update(answer="still", evidence=row["evidence"])
+    return {}
+
+
+# The map
+
+def is_named(name, text):
+    """Whether `text` has `name` as a whole word or path. Only ASCII counts as more of a word: Korean particles follow a
+    name without a space."""
+    return name in text and re.search(r"(?<![\w./-])%s(?![\w/-]|\.\w)" % re.escape(name), text, re.ASCII) is not None
+
+
+def touched_rows(ctx, new, paths):
+    """The names of the rows that an update of the map is about: those that the notes of reviewers and people name, and
+    those of the files named there or changed since the map was made."""
+    old = ctx.map
+    notes = "\n".join(old.fixes + ctx.state["map_fixes"])
+    parents = {path[:i + 1] for path in paths for i, letter in enumerate(path) if letter == "/"}
+    folders = tuple(folder for folder in parents if is_named(folder, notes) or is_named("`%s`" % folder[:-1], notes)
+                    or "/" in folder[:-1] and is_named(folder[:-1], notes))
+    files = {path for path in paths if path.startswith(folders) or is_named(path, notes)}
+    files.update(changed_settings(old, paths, ctx.top, ctx.state["setting_hashes"]))
+    touched = set()
+    for m in (old, new):
+        for table, index in set(owners(m, sorted(files)).values()):
+            touched.update(row_names(table, getattr(m, table)[index]))
+        for table in MAP_TABLES:
+            for row in getattr(m, table):
+                names = row_names(table, row)
+                if table == "entries":
+                    names = names + [re.sub(r":[0-9].*$", "", row["where"]).strip("`")]
+                if any(is_named(name, notes) for name in names):
+                    touched.update(row_names(table, row))
+    return touched
+
+
+def updated_map(ctx, new, paths):
+    """The current map with the rows of `new` that the update is about. When these do not fit without others, such as
+    the row for a file without one, the others are taken too."""
+    touched = touched_rows(ctx, new, paths)
+    placed = owners(new, paths)
+    while True:
+        merged = merge_update(ctx.map, new, touched)
+        owned = owners(merged, paths)
+        used, names = set(owned.values()), {row["name"] for row in merged.areas}
+        more = {name for path in paths if path not in owned and path in placed
+                for name in row_names(placed[path][0], getattr(new, placed[path][0])[placed[path][1]])}
+        for table in ("areas", "settings"):
+            for index, row in enumerate(getattr(merged, table)):
+                if (table, index) not in used:
+                    more.update(row_names(table, row))
+        for row in merged.areas:
+            missing = [need for need in row["needs"] if need not in names]
+            more.update(missing, [row["name"]] if missing else [])
+        if more <= touched:
+            return merged
+        touched |= more
+
+
+def usable_map(m, paths, lang):
+    for problem in problems(m, paths, lang):
+        raise ResultError("bad_map", problem)
+    return dataclasses.replace(m, fixes=[])
+
+
+def take_map(ctx, name, text):
+    if read_status(text)[0] == "PARTIAL":
+        raise ResultError("partial_map")
+    old, paths = ctx.map, map_candidates(ctx.top)
+    m = usable_map(parse_map_work(text), paths, ctx.lang)
+    moved = ()
+    if old:
+        m = usable_map(updated_map(ctx, m, paths), paths, ctx.lang)
+        before, after = assign(old, paths), assign(m, paths)
+        moved = {path for path in paths if before.get(path, after[path]) != after[path]}
+    ctx.map, ctx.stale = m, []
+    ctx.state.update(map_commit=m.commit, map_fixes=[], setting_hashes=setting_hashes(m, paths, ctx.top))
+    units = set(ctx.state["units"])
+    place_files(ctx, paths, moved)
+    texts = {summary_path(ctx, unit): None for unit in units - set(ctx.state["units"])}
+    return {os.path.join(ctx.folder, "map.md"): render_map(ctx.name, m, ctx.lang), **texts}
+
+
+def place_files(ctx, paths, moved=()):
+    """Puts the files `paths` into units by the map, in the state: for a new map, and for a `scan`, since files come and
+    go. Does not store the state. A unit that is new or was split again has nothing read: `hash` is "" for all of its
+    files. A unit that got a file, or has one of `moved` (to another area), is due for a first read of those."""
+    state = ctx.state
+    sizes = {}
+    for path in paths:
+        try:
+            sizes[path] = os.path.getsize(os.path.join(ctx.top, path))
+        except OSError:  # gone since it was listed
+            continue
+    previous = {path: entry["unit"] for path, entry in state["files"].items()}
+    mapping = split(ctx.map, sizes, previous)
+    needs = unit_edges(ctx.map, mapping, file_edges(ctx.top, mapping))
+    roles, level = unit_roles(ctx.map, mapping), levels(needs)
+    again = regrouped(previous, mapping) | (set(mapping.values()) - set(previous.values()))
+    files, due = {}, set(again)
+    for path, unit in mapping.items():
+        keep = previous.get(path) == unit and unit not in again and path not in moved
+        files[path] = {"unit": unit, "hash": state["files"][path]["hash"] if keep else ""}
+        if not keep:
+            due.add(unit)
+    units = {}
+    for unit in sorted(needs, key=by_number):
+        entry = dict({"reads": 0, "continued": 0, "pending": [], "summary_key": "", "failed": False},
+                     **state["units"].get(unit, {}))
+        entry.update(role=roles[unit], needs=sorted(needs[unit], key=by_number), level=level[unit],
+                     pending=[path for path in entry["pending"] if mapping.get(path) == unit])
+        if unit in due:
+            entry.update(reads=0, continued=0, pending=[], failed=False)
+        units[unit] = entry
+    state.update(files=files, units=units)
 
 
 # Briefs
