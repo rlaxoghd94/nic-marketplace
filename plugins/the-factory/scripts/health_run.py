@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 from health_base import HealthError, ResultError, file_hash, pipe_rows, read_lines, repo_path, write_atomic
-from health_checks import LINT_PLACES, LONG_LINES, MAX_BRANCHES, MAX_CODE
+from health_checks import LINT_PLACES, LONG_LINES, MAX_BRANCHES, MAX_CODE, qualified
 from health_map import (STR as MAP_STR, TABLES as MAP_TABLES, Map, assign, candidates as map_candidates,
                         changed_settings, folder_summary, merge_update, one_line, owners, parse_map, problems,
                         render_map, row_names, stale)
@@ -21,7 +21,7 @@ from health_units import by_number, file_edges, levels, regrouped, rings, split,
 BATCH = 6  # tasks handed out at a time
 MAX_READS = 3  # of one unit in a check
 MAX_CONTINUE = 2  # more tries for the files that a first read left
-COST_PER_READ = (0.3, 0.8)  # dollars, a guess from low to high
+COST_PER_RUN = (0.3, 0.8)  # dollars for one agent, a guess from low to high
 DEEP_ROLES = ("entry", "core", "adapter")  # read more than once
 ROLE_ORDER = (*DEEP_ROLES, "support", "settings")
 TASK_ORDER = ("map", "verify", "link", "unit")
@@ -44,11 +44,12 @@ VERDICT_COLUMNS = ("candidate", "verdict", "severity", "evidence")
 EMPTY_STATE = {
     "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "map_left": [], "files": {},
     "units": {}, "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
-    "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True,
+    "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0},
     # Of health.py; `close_check` leaves them alone. The repository's name, whether the cost of some agent is unknown,
-    # the files that nobody read in full in the last check that ran agents, the last answer about each open item as
-    # {"answer", "key"}, and what `save` still has to do once the ledger is written. An older state may lack them.
-    "name": "", "costs_partial": False, "unread": [], "last_answers": {}, "saved": {},
+    # the last answer about each open item as {"answer", "key", "hash"}, `hash` being the content of the item's file
+    # when it was last seen to be there, and what `save` still has to do once the ledger is written. An older state may
+    # lack them.
+    "name": "", "costs_partial": False, "last_answers": {}, "saved": {},
 }
 
 # The reasons of a ResultError by its `what`, and of an unreadable state.
@@ -226,7 +227,7 @@ def function_name(text):
     """One spelling for the ways to write a function: its bare name, "-" for code outside a function."""
     name = re.sub(r"^\s*(?:(?:async|def|function|func)\s+)*", "", text.replace("`", ""))
     name = re.sub(r"^\([^()]*\)", "", name)  # a Go receiver
-    name = " ".join(name.split("(")[0].split())
+    name = " ".join(name.split("(")[0].split()).replace(".<locals>", "")
     outside = is_blank(name) or name.lower() in ("<module>", "module", "module level", "module-level")
     return "-" if outside else name
 
@@ -552,22 +553,48 @@ def open_items(ctx, unit):
             if item["source"] == "review" and files.get(item["path"], {}).get("unit") == unit]
 
 
+def item_key(item):
+    """What makes two items of the ledger the same one. For those of `review`, see `match_key` of health.py as well."""
+    if item["source"] != "review":
+        return item["source"], item["path"], one_line(item["function"].replace("`", ""))
+    return item["path"], function_name(item["function"]), item["kind"]
+
+
+def is_settled(ctx, item):
+    """Whether the item was seen to be there, and neither its file nor another one with evidence changed since."""
+    before = ctx.state.get("last_answers", {}).get(item["id"], {})
+    if before.get("answer") != "still" or before.get("key") != list(item_key(item)) or not before.get("hash"):
+        return False
+    seen = {**ctx.state["evidence_files"].get(item["id"], {}), item["path"]: before["hash"]}
+    return all((file_hash(os.path.join(ctx.top, path)) or "") == content for path, content in seen.items())
+
+
+def items_to_ask(ctx, unit, files):
+    """The open items that a first read of `files` answers for. One that is settled and has no evidence in these files
+    is left out: the agent has nothing to look at, and its answer could only be a guess."""
+    def is_read(item):
+        return item["path"] in files or any(e["path"] in files for e in item["evidence"])
+
+    return [item for item in open_items(ctx, unit) if is_read(item) or not is_settled(ctx, item)]
+
+
 def next_unit_task(ctx, unit, waiting):
     """(id, task) for the read that the unit needs now, or None."""
     state = ctx.state
-    items = open_items(ctx, unit)
     if unit in waiting:
         ring = next((ring for ring in rings({name: set(entry["needs"]) for name, entry in state["units"].items()})
                      if unit in ring), {unit})
         if any(need in waiting and need not in ring for need in state["units"][unit]["needs"]):
             return None
-        task = new_task("unit", unit, hashes=changed_files(ctx, unit), items=[i["id"] for i in items], why="review")
+        hashes = changed_files(ctx, unit)
+        task = new_task("unit", unit, hashes=hashes, items=[i["id"] for i in items_to_ask(ctx, unit, hashes)],
+                        why="review")
         first = "unit-%s-r1" % unit
         return (first if first not in state["tasks"] else free_id(state, first + "c")), task
     left = files_to_continue(ctx, unit)
     if left:
         answers = {name: answer["answer"] for name, answer in state["answers"].items()}
-        items = [i["id"] for i in items if answers.get(i["id"], "unchecked") == "unchecked"]
+        items = [i["id"] for i in items_to_ask(ctx, unit, left) if answers.get(i["id"], "unchecked") == "unchecked"]
         return free_id(state, "unit-%s-r1c" % unit), new_task("unit", unit, hashes=left, items=items, why="continued")
     number = later_read(state, unit)
     if number:
@@ -682,16 +709,26 @@ def next_tasks(ctx):
 
 
 def plan(ctx):
-    """What is left of the check, for the question before the first one: units, reads and what the reads may cost."""
-    state, left = ctx.state, []
+    """What is left of the check, for the question before the first one, all of it an estimate: the units, the reads
+    that are sure to come, `runs`, about how many agents run at most, and what this costs, from the reads alone to all
+    runs. The runs are the reads with a third one of every unit that can get one, a `verify` for each of them, a `link`
+    for each unit that uses one that is read, and the update of the map."""
+    state, left, most = ctx.state, {}, 0
     for unit, entry in state["units"].items():
+        number = 0
         if is_waiting(ctx, unit):
-            left.append(1 if entry["role"] not in DEEP_ROLES else MAX_READS - 1)
+            number, done = 1 if entry["role"] not in DEEP_ROLES else MAX_READS - 1, 0
         elif later_read(state, unit) or any(task["status"] == "out" for task in unit_tasks(state, unit).values()):
-            left.append(wanted_reads(state, unit) - entry["reads"])
-    reads = sum(left)
-    low, high = (round(reads * cost, 2) for cost in COST_PER_READ)
-    return {"units": sum(1 for n in left if n), "reads": reads, "cost_low": low, "cost_high": high,
+            number, done = wanted_reads(state, unit) - entry["reads"], entry["reads"]
+        if number > 0:
+            left[unit] = number
+            most += MAX_READS - done if entry["role"] in DEEP_ROLES else number
+    links = {task["unit"] for task in state["tasks"].values()
+             if task["kind"] == "link" and task["status"] in ("pending", "out")}
+    links.update(unit for unit, entry in state["units"].items() if not left.keys().isdisjoint(entry["needs"]))
+    reads, runs = sum(left.values()), 2 * most + len(links) + bool(left)
+    return {"units": len(left), "reads": reads, "runs": runs,
+            "cost_low": round(reads * COST_PER_RUN[0], 2), "cost_high": round(runs * COST_PER_RUN[1], 2),
             "first": not (any(entry["hash"] for entry in state["files"].values())
                           or any(entry["summary_key"] for entry in state["units"].values()))}
 
@@ -810,18 +847,19 @@ def give_up(ctx, task_id, cost=None):
 
 def covered(ctx):
     """What the check looked at, from the state alone; call it before `close_check`. `failed` has the units whose first
-    read failed, and `map`. `files_unread` also has the files that a later read or a `link` left."""
+    read failed, and `map`. `files_unread` are those that no first read finished; `later_unread` those that a later read
+    left and `link_unread` those that a `link` left, which were read once."""
     state = ctx.state
     units = state["units"]
     done = {unit for unit, entry in units.items() if entry["reads"] and not entry["failed"] and not entry["pending"]}
     unread = {path for unit, entry in units.items() if not reads_once_more(state, unit) for path in entry["pending"]}
-    unread = unread.union(*files_left_by(state, "unit").values(), *files_left_by(state, "link").values())
+    later, link = (sorted(set().union(*files_left_by(state, kind).values())) for kind in ("unit", "link"))
     twice = {unit for unit in done if units[unit]["reads"] > 1} - half_read(state)
     failed = sorted((unit for unit, entry in units.items() if entry["failed"]), key=by_number)
     if any(task["kind"] == "map" and task["status"] == "failed" for task in state["tasks"].values()):
         failed.append("map")
     return {"units_done": len(done), "units_total": len(units),
-            "units_twice": len(twice), "files_unread": sorted(unread),
+            "units_twice": len(twice), "files_unread": sorted(unread), "later_unread": later, "link_unread": link,
             "refuted": sum(1 for c in state["candidates"].values() if c["verdict"] == "refuted"), "failed": failed}
 
 
@@ -849,6 +887,7 @@ def add_findings(ctx, name, findings):
         return
     known = set(map_candidates(ctx.top))
     for found in findings:
+        found = dict(found, function=qualified(ctx.top, found["path"], found["function"]))
         if found["path"] not in ctx.state["files"]:
             raise ResultError("not_in_map", found["path"])
         for at in found["evidence"]:
@@ -999,6 +1038,20 @@ def take_link(ctx, name, text):
     return {}
 
 
+def check_places(top, known, name, evidence, needed=True):
+    """Refuses the evidence of a verdict that names a line which its file, one of `known`, does not have, or, when one
+    is `needed`, no `<path>:<line>` at all."""
+    named = False
+    for path in known:
+        if path + ":" not in evidence:
+            continue
+        for found in re.finditer(r"(?<![\w./-])(?:\./)?%s:([1-9][0-9]{0,8})(?![0-9])" % re.escape(path), evidence):
+            named = True
+            read_place(top, "%s:%s" % (path, found[1]))
+    if needed and not named:
+        raise ResultError("bad_place", "%s: %s" % (name, evidence))
+
+
 def take_verify(ctx, name, text):
     state, task = ctx.state, ctx.state["tasks"][name]
     verdicts = parse_verify(text)
@@ -1009,6 +1062,10 @@ def take_verify(ctx, name, text):
     for one in (*asked, *task["items"]):
         if one not in verdicts:
             raise ResultError("missing_verdict", one)
+    known = map_candidates(ctx.top)
+    for one, row in verdicts.items():
+        # an item that the agent did not get to stays open, with that as the evidence
+        check_places(ctx.top, known, one, row["evidence"], one in asked or row["verdict"] == "confirmed")
     for one, key in asked.items():
         candidate, row = state["candidates"][key], verdicts[one]
         candidate["verdict"] = row["verdict"]
@@ -1178,6 +1235,11 @@ def fenced(text):
     return ["````", *text.rstrip("\n").split("\n"), "````"]
 
 
+def listed(paths):
+    """Paths as they are: a name can have two spaces in a row."""
+    return ["- " + path for path in paths]
+
+
 def bulleted(values):
     return ["- " + one_line(value) for value in values]
 
@@ -1225,8 +1287,8 @@ def unit_brief(ctx, task):
     others = [path for path in unit_files(ctx.state, unit) if path not in task["files"]]
     out = part("What this project does", ctx.map.purpose)
     out += part("Entry points", bulleted("%s: %s" % (row["where"], row["what"]) for row in ctx.map.entries))
-    out += part("Files to read", bulleted(task["files"]), "Read every one of them in full.")
-    out += part("Other files of this unit", bulleted(others), "Not part of this read. Open them when you need to.")
+    out += part("Files to read", listed(task["files"]), "Read every one of them in full.")
+    out += part("Other files of this unit", listed(others), "Not part of this read. Open them when you need to.")
     out += part("Summaries of the units this one uses", needed_summaries(ctx, unit),
                 "They say where to look. Confirm what they say in the code that is called.")
     out += part("Signals", signal_lines(ctx, unit), "A signal alone is not a finding.")
@@ -1234,6 +1296,8 @@ def unit_brief(ctx, task):
         return out
     out += part("Open items", item_lines(i for i in open_items(ctx, unit) if i["id"] in task["items"]),
                 "Answer each one under `Open items`.")
+    out += part("Other open items", item_lines(i for i in open_items(ctx, unit) if i["id"] not in task["items"]),
+                "Not part of this read: do not answer them, and do not report them again.")
     ignored = [i for i in ctx.section.ignored
                if i["source"] == "review" and i["path"] in unit_files(ctx.state, unit)]
     out += part("Ignored", ["- %s, %s: %s" % (place_of(i), i["kind"], one_line(i["reason"])) for i in ignored],
@@ -1274,8 +1338,8 @@ def link_brief(ctx, task):
     unit = task["unit"]
     out = part("What changed", fenced(task["why"]) if task["why"] else [],
                "These lines in the summaries of units that this one uses:")
-    out += part("Changed files", bulleted(task["files"]), "The open items below have evidence in these files.")
-    out += part("Files of this unit", bulleted(unit_files(ctx.state, unit)),
+    out += part("Changed files", listed(task["files"]), "The open items below have evidence in these files.")
+    out += part("Files of this unit", listed(unit_files(ctx.state, unit)),
                 "Find where they use what changed, and check that they still fit it.")
     out += part("Summaries of the units this one uses", needed_summaries(ctx, unit))
     return out + part("Open items", item_lines(i for i in open_items(ctx, unit) if i["id"] in task["items"]),

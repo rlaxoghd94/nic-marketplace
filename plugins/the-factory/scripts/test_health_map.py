@@ -219,6 +219,15 @@ class RepositoryTest(unittest.TestCase):
         os.symlink("src/a.py", os.path.join(self.top, "link.py"))
         self.assertEqual(sorted(health_map.candidates(self.top)), sorted(kept))
 
+    def test_files_that_no_brief_can_name(self):
+        for name in ("src/a.py", "two  spaces.py", "가.py"):
+            self.write(name)
+        odd = ["a\nb.py", "c\rd.py", "e\u2028f.py", " lead.py", "src/trail.py "]
+        for name in odd:
+            self.write(name)
+        self.assertEqual(sorted(health_map.candidates(self.top)), ["src/a.py", "two  spaces.py", "가.py"])
+        self.assertEqual(sorted(health_map.unnameable(self.top)), sorted(odd))
+
     def test_not_stale_while_uncommitted_settings_stay_the_same(self):
         m = health_map.parse_map(MAP)
         self.write("pyproject.toml", "[project]\n")

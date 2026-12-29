@@ -4,6 +4,7 @@
 """
 import os
 import tempfile
+import time
 import unittest
 
 import health_units
@@ -96,7 +97,16 @@ class FirstSplitTests(unittest.TestCase):
 
     def test_file_over_the_limit_is_alone(self):
         got = health_units.split(m, {"app/a.py": 10, "app/b.py": 200 * 1024, "app/c.py": 10}, {})
-        self.assertEqual(units(got), {"core": ["app/a.py"], "core-2": ["app/b.py"], "core-3": ["app/c.py"]})
+        self.assertEqual(units(got), {"core": ["app/a.py", "app/c.py"], "core-2": ["app/b.py"]})
+
+    def test_file_over_the_limit_does_not_part_the_small_ones(self):
+        small = {"app/%s/%d.py" % (folder, i): 30 for folder in "az" for i in range(4)}
+        for big in ("app/m.py", "app/m/x.py", "app/a/2big.py"):
+            with self.subTest(big):
+                got = health_units.split(m, small | {big: 200 * 1024}, {})
+                self.assertEqual(units(got), {"core": sorted(small), "core-2": [big]})
+        got = health_units.split(m, {"app/a.py": 200 * 1024, "app/b.py": 200 * 1024}, {})
+        self.assertEqual(units(got), {"core": ["app/a.py"], "core-2": ["app/b.py"]})
 
     def test_names_are_safe_and_unique(self):
         rows = Map(areas=[area("Web UI / Pages", "a/**", "entry"), area("web-ui-pages", "b/**", "core"),
@@ -274,6 +284,31 @@ class EdgeTests(unittest.TestCase):
         self.paths = []
         self.write(files)
         return [(e["src"], e["dst"], e["line"]) for e in health_units.file_edges(self.repo, self.files())]
+
+    def test_imports_of_huge_and_minified_files_are_not_read(self):
+        """A regular expression takes minutes on some of them."""
+        line = 'import b from "./b"\n'
+        self.write({"b.js": "", "ok.js": line, "long.js": line + 'x = "' + '\\\\"' * 100_000,
+                    "comments.js": line + "/* " * 1000,
+                    "big.js": line + "x = 1\n" * 100_000, "big.py": "import ok\n" + "x = 1\n" * 100_000, "ok.py": "",
+                    "big.txt": "x" * 600_000})
+        started = time.monotonic()
+        got = [(e["src"], e["line"]) for e in health_units.file_edges(self.repo, self.files())]
+        self.assertEqual(got, [("comments.js", 1), ("ok.js", 1)])
+        self.assertEqual(sorted(health_units.without_import_reading(self.repo, self.files())),
+                         ["big.js", "big.py", "long.js"])
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_many_unclosed_comments_take_no_time(self):
+        self.write({"a.js": ("/* " * 1000 + "\n") * 150})
+        started = time.monotonic()
+        self.assertEqual(health_units.file_edges(self.repo, self.files()), [])
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_line_of_an_import(self):
+        self.write({"b.ts": "", "a.ts": "\n" * 3000 + "".join('import {\n  x\n} from "./b"\n' for _ in range(2))})
+        got = [e["line"] for e in health_units.file_edges(self.repo, self.files())]
+        self.assertEqual(got, [3003, 3006])
 
     def test_python_relative_and_absolute(self):
         self.write({"app/__init__.py": "", "app/a.py": "from . import b\nimport lib.x\n", "app/b.py": "",

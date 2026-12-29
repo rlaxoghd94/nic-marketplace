@@ -4,6 +4,7 @@ and `checks`. Standard library only.
 """
 import ast
 import collections
+import functools
 import os
 import sys
 import warnings
@@ -58,6 +59,8 @@ STR = {
         "long_churn": " It changed in {n} commits in the last {days} days.",
         "long_fix": "Split it into smaller functions that do one thing each.",
         "imports_not_read": "Import rings: the imports of these areas cannot be read: {areas}",
+        "imports_too_big": "Import rings and the order of the review: the imports of these files were not read, since "
+                           "the files are very large or have very long lines: {paths}",
         "functions_not_measured": "Long functions: only Python is measured, not {languages}",
         "python_not_parsed": "Long functions: these files are not Python that {version} can read: {paths}",
     },
@@ -77,6 +80,8 @@ STR = {
         "long_churn": " 최근 {days}일 커밋 {n}개에서 바뀌었습니다.",
         "long_fix": "한 가지 일만 하는 작은 함수로 나눕니다.",
         "imports_not_read": "순환 import: 다음 영역은 import를 읽지 못합니다: {areas}",
+        "imports_too_big": "순환 import와 검토 순서: 다음 파일은 너무 크거나 한 줄이 너무 길어 import를 읽지 않았습니다: "
+                           "{paths}",
         "functions_not_measured": "긴 함수: Python만 잽니다. 재지 않은 언어: {languages}",
         "python_not_parsed": "긴 함수: 다음 파일은 {version}의 문법으로 읽지 못합니다: {paths}",
     },
@@ -198,6 +203,23 @@ def functions(tree):
                 left.append((scope, child))
 
 
+@functools.lru_cache(maxsize=128)
+def function_names(source):
+    """The qualified names of the functions in the text of a Python file; none when it cannot be parsed."""
+    tree = parse([source])
+    return frozenset(name for name, _ in functions(tree)) if tree else frozenset()
+
+
+def qualified(top, path, function):
+    """The one name for a function of a Python file, `Store.load` for `load`, when only one function there can be meant.
+    Any other name is returned as it is."""
+    if not path.endswith(".py"):
+        return function
+    names = function_names(b"".join(read_lines(top, path)))
+    meant = [name for name in names if name.endswith("." + function)]
+    return meant[0] if function not in names and len(meant) == 1 else function
+
+
 def long_functions(tree):
     """name -> (lines, branches, node) of the functions over a limit. Of several with one name, such as a property and
     its setter, the longest: the ledger tells items apart by file and name."""
@@ -237,9 +259,14 @@ def long_function_items(top, paths, churn, lang="en"):
 
 # What these checks leave out
 
-def not_checked(m, assignment, paths, lang="en", unparsed=()):
-    """The lines for the report: the areas in none of whose files imports can be read, the languages whose functions
-    are not measured, and the Python files that could not be parsed."""
+def paths_text(paths):
+    more = len(paths) - MAX_PATHS
+    return ", ".join(paths[:MAX_PATHS]) + (" (+%d)" % more if more > 0 else "")
+
+
+def not_checked(m, assignment, paths, lang="en", unparsed=(), too_big=()):
+    """The lines for the report: the areas in none of whose files imports can be read, the files `too_big` to read their
+    imports, the languages whose functions are not measured, and the Python files that could not be parsed."""
     s = STR[lang]
     used, read = collections.defaultdict(set), set()  # used: area -> its languages; read: areas with imports to read
     for path in paths:
@@ -255,10 +282,11 @@ def not_checked(m, assignment, paths, lang="en", unparsed=()):
     out = []
     if unread:
         out.append(s["imports_not_read"].format(areas=", ".join(unread)))
+    if too_big:
+        out.append(s["imports_too_big"].format(paths=paths_text(too_big)))
     if unmeasured:
         out.append(s["functions_not_measured"].format(languages=", ".join(unmeasured)))
     if unparsed:
-        more = " (+%d)" % (len(unparsed) - MAX_PATHS) if len(unparsed) > MAX_PATHS else ""
         out.append(s["python_not_parsed"].format(version="Python %d.%d" % sys.version_info[:2],
-                                                 paths=", ".join(unparsed[:MAX_PATHS]) + more))
+                                                 paths=paths_text(unparsed)))
     return out

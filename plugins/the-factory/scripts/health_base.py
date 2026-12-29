@@ -34,11 +34,12 @@ def say(template, **values):
 
 
 def git(top, *args, stdin=None):
-    out = subprocess.run(["git", "-C", top] + list(args), input=stdin, capture_output=True, encoding="utf-8",
-                         errors="replace")
+    # as bytes, since text mode would turn a carriage return in the name of a file into a line feed
+    out = subprocess.run(["git", "-C", top] + list(args), input=None if stdin is None else stdin.encode(),
+                         capture_output=True)
     if out.returncode:
-        raise HealthError(out.stderr.strip() or "git %s failed" % " ".join(args))
-    return out.stdout.rstrip("\n")
+        raise HealthError(out.stderr.decode(errors="replace").strip() or "git %s failed" % " ".join(args))
+    return out.stdout.decode(errors="replace").rstrip("\n")
 
 
 def is_scratch(home):
@@ -67,6 +68,12 @@ def listed_files(top):
     listed = dict.fromkeys(nul_list(git(top, "ls-files", "--cached", "--others", "--exclude-standard", "-z")))
     full = {path: os.path.join(top, path) for path in listed}
     return [path for path in listed if os.path.isfile(full[path]) or os.path.islink(full[path])]
+
+
+def submodules(top):
+    """The folders that hold a repository of their own; none of their files is in `listed_files`."""
+    return [entry.split("\t", 1)[1] for entry in nul_list(git(top, "ls-files", "--stage", "-z"))
+            if entry.startswith("160000 ")]
 
 
 def pipe_rows(text):

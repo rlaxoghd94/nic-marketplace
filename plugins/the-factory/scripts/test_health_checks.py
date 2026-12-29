@@ -268,6 +268,30 @@ class NotChecked(unittest.TestCase):
             self.assertTrue(line.endswith("app/9.py (+2)"), line)
 
 
+    def test_files_too_big_to_read_their_imports(self):
+        for lang in ("en", "ko"):
+            (line,) = self.lines(["app"], ["app/a.py"], lang=lang, too_big=["app/a.py"])
+            self.assertTrue("app/a.py" in line and "import" in line, line)
+
+
+class Names(Case):
+    """One name for a function, however an agent writes it."""
+
+    def test_qualified(self):
+        self.write({"a.py": "class Store:\n    def next_id(self): pass\n    def load(self): pass\n"
+                            "    @property\n    def size(self): pass\n    @size.setter\n    def size(self, v): pass\n"
+                            "class Other:\n    def load(self): pass\n    def run(self): pass\n"
+                            "def run():\n    def inner(): pass\n",
+                    "bad.py": "class Store:\n    def next_id(: pass\n", "a.js": "class Store { next_id() {} }\n"})
+        for path, name, wanted in (("a.py", "next_id", "Store.next_id"), ("a.py", "Store.next_id", "Store.next_id"),
+                                   ("a.py", "size", "Store.size"), ("a.py", "inner", "run.inner"),
+                                   ("a.py", "load", "load"), ("a.py", "run", "run"), ("a.py", "gone", "gone"),
+                                   ("a.py", "-", "-"), ("a.py", "id", "id"), ("bad.py", "next_id", "next_id"),
+                                   ("a.js", "next_id", "next_id"), ("none.py", "next_id", "next_id")):
+            with self.subTest(path=path, name=name):
+                self.assertEqual(health_checks.qualified(self.repo, path, name), wanted)
+
+
 class Strings(unittest.TestCase):
     def test_every_language_has_the_same_strings(self):
         self.assertEqual(set(health_checks.STR["en"]), set(health_checks.STR["ko"]))

@@ -189,9 +189,20 @@ def is_text(top, path):
         return False
 
 
+def is_nameable(path):
+    """Whether a brief can name the file: a line of it holds one path, and spaces at its ends would be lost."""
+    return path == path.strip() and len(path.splitlines()) == 1
+
+
+def unnameable(top):
+    """The files that no brief can name, so that nobody reviews them."""
+    return [path for path in listed_files(top) if not is_nameable(path) and is_text(top, path)]
+
+
 def candidates(top):
-    """The files the map must place: all but images, fonts, lock files, binaries, links and generated files."""
-    paths = [path for path in listed_files(top) if is_text(top, path)]
+    """The files the map must place: all but images, fonts, lock files, binaries, links, generated files and those that
+    are `unnameable`."""
+    paths = [path for path in listed_files(top) if is_nameable(path) and is_text(top, path)]
     marks = git(top, "check-attr", "-z", "--stdin", "linguist-generated",
                 stdin="".join(path + "\0" for path in paths)).split("\0")
     generated = {path for path, value in zip(marks[::3], marks[2::3]) if value in ("set", "true")}

@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 import health
+import health_checks
 import health_map
 import health_run
 import test_usage
@@ -976,10 +977,12 @@ class Check(FakeTools):
             return said.get("text") or self.map_text()
         if task["kind"] == "verify":
             verdicts = said.get("verdicts", {})
+            place = next(path for path in health_map.candidates(self.repo) if path.endswith(".py")) + ":1"
             rows = [key.split("/")[1] for key in entry["candidates"]] + entry["items"]
             return "STATUS: DONE\n## Verdicts\n" + self.table(("candidate", "verdict", "severity", "evidence"), [
                 (row, verdicts.get(row, "confirmed"),
-                 "-" if row[0] == "H" or verdicts.get(row) == "refuted" else said.get("severity", "P1"), "seen")
+                 "-" if row[0] == "H" or verdicts.get(row) == "refuted" else said.get("severity", "P1"),
+                 "seen at " + place)
                 for row in rows])
         first, unit = entry["read"] == 1, task["kind"] == "unit"
         out = "STATUS: %s\n" % ("PARTIAL" if said.get("not_read") else "DONE")
@@ -1137,11 +1140,11 @@ class Flow(Check):
         self.assertEqual(got["tasks"], [{"id": "map-1", "kind": "map", "brief": brief, "work": work,
                                          "prompt": "Read your brief at %s and carry it out. Work file: %s"
                                                    % (brief, work)}])
-        self.assertEqual((got["done"], got["plan"]), (False, {"first": True, "units": 0, "reads": 0, "cost_low": 0,
-                                                              "cost_high": 0}))
+        self.assertEqual((got["done"], got["plan"]), (False, {"first": True, "units": 0, "reads": 0, "runs": 0,
+                                                              "cost_low": 0, "cost_high": 0}))
         self.do(got["tasks"])
         plan = self.next()["plan"]
-        self.assertEqual((plan["first"], plan["units"], plan["reads"]), (True, 2, 3))
+        self.assertEqual((plan["first"], plan["units"], plan["reads"], plan["runs"]), (True, 2, 3, 9))
         self.agents()
         self.assertFalse(self.next()["plan"]["first"])
 
@@ -1394,7 +1397,7 @@ class Scan(Check):
         self.base = os.path.join(self.scratch(), ".the-factory")
         self.options = ["--dir", self.base, "--lang", "ko"]
         out = self.full_check()
-        self.assertRegex(out, re.escape(self.s["rep_forgotten"]) + r"\n\nCOUNTS \{.*\}\n$")
+        self.assertRegex(out, re.escape(self.s["rep_forgotten"].format(folder=self.base)) + r"\n\nCOUNTS \{.*\}\n$")
         self.assertEqual(self.files(self.base), ["HEALTH.md", "health/api/map.md", "health/api/state.json",
                                                  "health/api/units/root.md"])
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--ignored"), "")
@@ -1478,6 +1481,127 @@ class Scan(Check):
         self.assertEqual((process.wait(10), process.stderr.read()), (143, b""))
         time.sleep(2.5)
         self.assertFalse(os.path.exists(os.path.join(self.repo, "late")))
+
+
+class Lock(Check):
+    """Commands for one repository that overlap."""
+
+    def setUp(self):
+        super().setUp()
+        self.lock = os.path.join(self.base, "health", "api", "lock")
+        self.signs = self.scratch()  # what the slow linter says and waits for
+
+    def slow_scan(self):
+        """A `scan` whose linter runs until `go_on`."""
+        started, go = (os.path.join(self.signs, name) for name in ("started", "go"))
+        self.profile_lint("`touch %s; while [ ! -e %s ]; do sleep 0.05; done`" % (started, go))
+        process = subprocess.Popen([sys.executable, "-B", SCRIPT, "scan", self.repo], stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.wait)
+        self.addCleanup(self.put, go, "")
+        for stream in (process.stdout, process.stderr):
+            self.addCleanup(stream.close)
+        deadline = time.monotonic() + 20
+        while not os.path.exists(started):
+            self.assertLess(time.monotonic(), deadline, "the linter did not start")
+            time.sleep(0.02)
+        return process
+
+    def go_on(self, process):
+        self.put(os.path.join(self.signs, "go"), "")
+        self.assertEqual((process.wait(20), process.stderr.read()), (0, ""))
+
+    def test_take_during_a_scan_loses_nothing(self):
+        self.run_health("scan")
+        self.do(self.next()["tasks"])
+        (task,) = self.next()["tasks"]
+        self.put(task["work"], self.reply(task))
+        scan = self.slow_scan()
+        self.assertEqual(self.read(self.lock), str(scan.pid))
+        for command in (("take", task["id"]), ("next",), ("save",), ("scan",), ("ignore", "H1", "--reason", "x"),
+                        ("take", "--give-up", task["id"])):
+            self.assertEqual(self.refused(*command),
+                             self.s["locked"].format(path=self.lock, name="api", pid=scan.pid) + "\n", command)
+        self.assertEqual(self.command("take", task["id"])[1], "")  # no TOOK line
+        self.assertTrue(os.path.exists(task["work"]))
+        self.go_on(scan)
+        self.assertFalse(os.path.exists(self.lock))
+        self.run_health("take", task["id"])
+        entry = self.state()["tasks"][task["id"]]
+        self.assertEqual((entry["status"], self.state()["units"]["root"]["reads"]), ("done", 1))
+        self.run_health("scan")
+        self.assertEqual(self.state()["units"]["root"]["reads"], 1)
+
+    def test_scan_uses_the_records_as_they_are_after_the_linters(self):
+        self.commit({"src/a.py": "def load(): pass\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding()]})
+        scan = self.slow_scan()
+        path = os.path.join(self.base, "health", "api", "state.json")
+        self.put(path, json.dumps(dict(self.state(), map_fixes=["written meanwhile"])))
+        self.put(self.ledger, self.read(self.ledger).replace("| P1 |", "| P0 |").replace("H1", "H7"))
+        self.go_on(scan)
+        self.assertEqual(self.state()["map_fixes"], ["written meanwhile"])
+        self.assertEqual(list(json.loads(self.read(os.path.join(self.work, "scan.json")))["open"]), ["H7"])
+
+    def test_lock_that_was_left_behind(self):
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait()
+        alive = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(alive.wait)
+        self.addCleanup(alive.kill)
+        self.full_check()
+        for text, age, taken_over in ((str(ended.pid), 0, True), (str(alive.pid), 0, False),
+                                      (str(alive.pid), health.LOCK_AGE + 5, True), ("", 0, False),
+                                      ("", health.LOCK_GRACE + 5, True), ("9" * 30, 0, True)):
+            with self.subTest(text=text, age=age):
+                self.put(self.lock, text)
+                then = time.time() - age
+                os.utime(self.lock, (then, then))
+                if taken_over:
+                    self.run_health("scan")
+                    self.assertFalse(os.path.exists(self.lock))
+                else:
+                    self.assertIn(self.lock, self.refused("scan"))
+                    self.assertEqual(self.read(self.lock), text)
+        self.assertEqual([name for name in self.files(os.path.dirname(self.lock)) if "lock" in name], [])
+
+    def test_age_counts_where_processes_cannot_be_asked(self):
+        with mock.patch.object(health.os, "name", "nt"):
+            self.assertIsNone(health.is_running(os.getpid()))
+        with mock.patch.object(health, "is_running", return_value=None):
+            self.assertFalse(health.is_abandoned("1", 5))
+            self.assertTrue(health.is_abandoned("1", health.LOCK_AGE + 1))
+
+    def test_lock_of_a_faster_process_goes_back(self):
+        self.put(self.lock, "123")  # it took the abandoned lock over after this one had looked at it
+        health.remove_abandoned(self.lock, "99")
+        self.assertEqual(self.files(os.path.dirname(self.lock)), ["lock"])
+        self.assertEqual(self.read(self.lock), "123")
+
+    def test_lock_is_gone_after_every_way_to_end(self):
+        self.run_health("scan")
+        for command in (("take", "nothing-1"), ("save",), ("ignore", "H9", "--reason", "x")):
+            self.refused(*command)
+            self.assertFalse(os.path.exists(self.lock), command)
+        self.put(self.ledger, "## api\noops\n")
+        self.refused("scan")
+        self.assertFalse(os.path.exists(self.lock))
+        os.remove(self.ledger)
+        for sent, code in ((signal.SIGTERM, 143), (signal.SIGINT, None)):
+            scan = self.slow_scan()
+            scan.send_signal(sent)
+            got = scan.wait(20)
+            self.assertNotEqual(got, 0)
+            self.assertIn(code, (got, None))
+            self.assertFalse(os.path.exists(self.lock), sent)
+            os.remove(os.path.join(self.signs, "started"))
+
+    def test_repositories_do_not_lock_each_other(self):
+        self.put(self.lock, str(os.getppid()))
+        self.repo = os.path.join(self.home, "web")
+        self.init(self.repo)
+        self.commit({"a.py": "x = 1\n"})
+        self.run_health("scan")
 
 
 class Tools(Check):
@@ -1566,7 +1690,8 @@ class Tools(Check):
                 self.write("a.py", "def f(:\n    x = 1\n")
                 self.ruff("a.py:1:7: invalid-syntax: Expected a parameter\n", code=1)
                 out = self.full_check()
-                self.assertEqual((self.section().open, self.section().ignored), (before.open, before.ignored))
+                self.assertEqual((self.section().open, self.section().ignored),
+                                 ([dict(i, checks=2) for i in before.open], before.ignored))
                 self.assertIn(self.s["left_broken"].format(paths="a.py"), out.split(self.s["sum_skipped"])[1])
                 self.assertIn(self.s["sum_lint_broken"], out)
                 for title in ("rep_resolved", "rep_ignored_gone"):
@@ -1578,6 +1703,35 @@ class Tools(Check):
                 self.assertEqual(([i["id"] for i in now.open], [i["id"] for i in now.ignored]),
                                  ([], ["H1"]) if ignored else (["H1"], []))
                 self.assertEqual(now.next_id, 2)
+
+    def test_syntax_error_in_a_file_that_is_not_reviewed_holds_nothing_up(self):
+        self.roles["tests"], self.excluded = "test", ["gen"]
+        broken = "def f(:\n"
+        self.commit({"tests/broken.py": broken, "gen/broken.py": broken, "b.py": "x = 1\n"})
+        errors = "tests/broken.py:1:7: invalid-syntax: x\ngen/broken.py:1:7: invalid-syntax: x\n"
+        self.ruff("a.py:1:1: F841 x\nb.py:1:1: E711 x\n" + errors, code=1)
+        self.full_check()
+        self.run_health("ignore", "H1", "--reason", "의도")
+        self.assertEqual((len(self.section().open), len(self.section().ignored)), (1, 1))
+        self.ruff(errors, code=1)
+        out = self.quiet_check()
+        self.assertEqual((self.section().open, self.section().ignored), ([], []))
+        self.assertIn(self.s["left_broken_other"].format(paths="gen/broken.py, tests/broken.py"), out)
+        self.assertNotIn(self.s["left_broken"].split("{")[0], out)
+        self.assertIn(self.s["left_broken_other"].split("{")[0], self.run_health("scan"))
+
+    def test_what_is_left_out_is_named(self):
+        inner = os.path.join(self.repo, "vendor", "inner")
+        self.init(inner)
+        sh(inner, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "c")
+        self.commit({"odd\nname.py": "x = 1\n", "min.js": "x = 1;" * 2000})
+        lines = [self.s["left_submodules"].format(paths="vendor/inner"),
+                 self.s["left_names"].format(paths='"odd\\nname.py"')]
+        for out in (self.run_health("scan"), self.full_check(), self.run_health("scan")):
+            for line in lines:
+                self.assertIn("- %s\n" % line, out + "\n")
+        self.assertIn(health_checks.STR["ko"]["imports_too_big"].format(paths="min.js"), out)
+        self.assertNotIn("odd", json.dumps(self.state()))
 
     def test_syntax_error_says_nothing_about_another_language(self):
         self.commit({"ruff.toml": "", "eslint.config.js": "", "b.js": "x\n", ".gitignore": "node_modules\n"})
@@ -1596,7 +1750,7 @@ class Tools(Check):
         self.commit({"b.py": "x = 1\n"})
         self.ruff("a.py:1:1: F841 x\nb.py:1:1: F841 x\n", code=1)
         self.full_check()
-        before = self.items(source="lint")
+        before = [dict(i, checks=2) for i in self.items(source="lint")]
         self.write("a.py", "def f(:\n")
         self.ruff("a.py:1:7: invalid-syntax: x\nb.py:1:1: F841 x\n", code=1)
         self.full_check()
@@ -1628,7 +1782,7 @@ class Tools(Check):
     def test_long_function_of_a_file_that_cannot_be_parsed_stays(self):
         self.commit({"a.py": long_function(81)})
         self.full_check()
-        before = self.items(source="complexity")
+        before = [dict(i, checks=2) for i in self.items(source="complexity")]
         self.commit({"a.py": long_function(81) + "def (:\n"})
         out = self.full_check()
         self.assertEqual(self.items(source="complexity"), before)
@@ -1707,7 +1861,7 @@ class Save(Check):
         self.found(item())
         self.write("lib/b.py", "x = 2\n")
         out = self.full_check()
-        self.assertEqual(self.section().open, [item()])
+        self.assertEqual(self.section().open, [item(checks=2)])
         self.assertIn("- H3 [이번에 확인 안 함] ", out)  # nobody was ever asked about it
         self.assertIn(self.s["why_unasked"], out)
 
@@ -1731,6 +1885,54 @@ class Save(Check):
             out = self.quiet_check()
             self.assertIn("- H3 [이번에 확인 안 함] ", out)
             self.assertIn(self.s["why_told"], out)
+
+    def test_unchecked_answer_does_not_replace_still_for_the_same_code(self):
+        self.commit({"src/a.py": "import lib.b\ndef load(): pass\n", "lib/b.py": "x = 1\n", "etc/c.py": "x = 1\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(more=["etc/c.py:1"])]})
+        for number, changed in enumerate(("lib/b.py", "etc/c.py", "src/a.py")):
+            self.write(changed, self.read(os.path.join(self.repo, changed)) + "# %d\n" % number)
+            # `etc` and `lib` are small enough to be one unit
+            out = self.full_check(unit_etc_r1={"summary": {"Expects": ["`run`: called once"]}},
+                                  link={"answers": {"H1": "unchecked"}}, unit_src_r1={"answers": {"H1": "unchecked"}})
+            same = changed == "lib/b.py"  # the unit was asked, but none of the code of the item changed
+            self.assertIn("link-src-1" if changed != "src/a.py" else "unit-src-r1", self.tasks)
+            self.assertIn("- H1 [%s] " % self.s["still" if same else "unchecked"], out)
+            if same:
+                self.assertIn("- H1 [아직 있음] ", self.quiet_check())
+
+    def test_items_on_files_that_are_not_read_are_not_asked_about(self):
+        self.commit({"src/b.py": "def run(): pass\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(), self.finding(2, "src/b.py", "run")]})
+        self.write("src/b.py", "def run(): return 1\n")
+        self.full_check(unit_src_r1={"answers": {"H2": "resolved"}})  # `reply` answers for what was asked
+        self.assertEqual([(i["id"], i["checks"]) for i in self.section().open], [("H1", 2)])
+        self.assertIn("- H1 [아직 있음] ", self.quiet_check())
+
+    def test_every_check_with_work_counts_for_every_open_item(self):
+        self.commit({"lib/b.py": "x = 1\n", "b.py": long_function(81)})
+        self.full_check(unit_src_r1={"findings": [self.finding()]})
+        self.assertEqual({i["checks"] for i in self.section().open}, {1})
+        self.quiet_check()  # leaves the ledger as it is, to the letter
+        self.write("lib/b.py", "x = 2\n")
+        self.full_check()
+        self.assertEqual([(i["source"], i["checks"]) for i in self.section().open],
+                         [("review", 2), ("complexity", 2)])
+
+    def test_two_spellings_of_a_function_are_one_item(self):
+        code = "class Store:\n    def next_id(self): pass\n    def load(self): pass\n"
+        self.commit({"src/a.py": code, "lib/b.py": "x = 1\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(function="next_id")]},
+                        unit_lib_r1={"findings": [self.finding(function="Store.next_id")]})
+        self.assertEqual([i["function"] for i in self.section().open], ["Store.next_id"])
+        self.found(item(function="next_id"), ignored=[
+            dict(id="H2", path="src/a.py", function="load", kind="bug", source="review", reason="의도")])
+        self.edit()
+        self.full_check(unit_src_r1={"findings": [self.finding(function="Store.next_id"),
+                                                  self.finding(2, function="Store.load")]})
+        self.assertEqual([(i["id"], i["function"]) for i in self.section().open], [("H3", "Store.next_id")])
+        self.write("src/a.py", code + "class Other:\n    def next_id(self): pass\n")  # now the bare name says less
+        self.full_check(unit_src_r1={"findings": [self.finding(function="Store.next_id")]})
+        self.assertEqual([i["id"] for i in self.section().open], ["H3"])
 
     def test_refuted_resolution_counts_as_still_there(self):
         self.found(item())
@@ -2011,10 +2213,11 @@ class Save(Check):
         self.commit({"src/only.py": "def load():\n    pass\n"})
         self.found(item(path="src/only.py"), ignored=[self.ignored("H4", "src/only.py")])
         sh(self.repo, "git", "checkout", "-q", "older")
-        for text in ("# one\n", "# two\n"):
+        for checks, text in ((2, "# one\n"), (3, "# two\n")):
             self.edit(text)
             out = self.full_check()
-            self.assertEqual((self.section().open, len(self.section().ignored)), ([item(path="src/only.py")], 1))
+            self.assertEqual((self.section().open, len(self.section().ignored)),
+                             ([item(path="src/only.py", checks=checks)], 1))
             self.assertIn("- H3 [이번에 확인 안 함] ", out)
             for title in ("rep_gone", "rep_ignored_gone", "rep_resolved"):
                 self.assertNotIn("## " + self.s[title], out)
@@ -2057,14 +2260,34 @@ class Save(Check):
     def test_file_that_a_later_read_left(self):
         self.roles["src"] = "entry"
         out = self.full_check(unit_src_r2={"not_read": ["src/a.py"]})
-        self.assertEqual(self.section().status, "1")
-        self.assertIn("묶음 2개 중 1개를 이번에 읽었고, 그중 1개는 두 번", out)
+        self.assertEqual(self.section().status, "0")  # the first read finished it
+        self.assertIn("코드 전체(묶음 2개)를 한 번 읽었고, 그중 1개는 두 번", out)
+        self.assertIn(self.s["left_later"].format(paths="src/a.py"), out.split(self.s["sum_skipped"])[1])
+        self.assertNotIn(self.s["left_files"].split("{")[0], out)
         before = self.read(self.ledger)
-        self.quiet_check()
+        self.assertNotIn(self.s["left_later"].split("{")[0], self.quiet_check())
         self.assertEqual(self.read(self.ledger), before)
-        os.remove(os.path.join(self.repo, "src/a.py"))
-        self.commit({"src/b.py": "x = 1\n"})
+
+    def test_file_that_a_link_left(self):
+        self.commit({"src/a.py": "import lib.b\n", "lib/b.py": "x = 1\n"})
         self.full_check()
+        self.write("lib/b.py", "x = 2\n")
+        out = self.full_check(unit_lib_r1={"summary": {"Expects": ["`run`: called once"]}},
+                              link={"not_read": ["src/a.py"]})
+        self.assertIn(self.s["left_link"].format(paths="src/a.py"), out)
+        self.assertEqual(self.section().status, "0")
+        self.full_check()
+        self.assertEqual((self.tasks, self.section().status), (["unit-src-r1"], "0"))
+
+    def test_file_whose_content_is_back_to_what_was_read(self):
+        self.full_check()
+        good = self.read(os.path.join(self.repo, "src/a.py"))
+        self.edit()
+        left = {"not_read": ["src/a.py"]}
+        self.full_check(unit_src_r1=left, unit_src_r1c1=left, unit_src_r1c2=left)
+        self.assertEqual(self.section().status, "1")
+        self.write("src/a.py", good)
+        self.assertNotIn(self.s["left_files"].split("{")[0], self.quiet_check())
         self.assertEqual(self.section().status, "0")
 
     def test_failed_map_update(self):
@@ -2145,6 +2368,18 @@ class Save(Check):
         self.assertIn(self.s["cov_quiet"], out)
         self.assertIn("- H1 [아직 있음] ", out)
         self.assertIn(self.s["rep_no_cost"], out)
+
+    def test_first_line_of_a_section_has_one_language(self):
+        self.full_check(unit_src_r1={"findings": [self.finding()]})
+        for cost, wanted in (("알 수 없음", "unknown"), ("$1.20 이상", "at least $1.20"), ("$1.20", "$1.20")):
+            section = self.section()
+            section.cost, section.open = cost, self.items()
+            health.store_section(self.home, "api", section, "ko")
+            self.assertIn("에이전트 비용 " + cost, self.read(self.ledger))
+            health.store_section(self.home, "api", self.section(), "en")
+            self.assertIn("agent cost %s, next ID" % wanted, self.read(self.ledger))
+            health.store_section(self.home, "api", self.section(), "ko")
+            self.assertIn("에이전트 비용 " + cost, self.read(self.ledger))
 
     def test_report_in_english(self):
         self.profile_lint("-", "en")
@@ -2254,8 +2489,8 @@ class SkillFile(unittest.TestCase):
                 self.assertIn(option, usage.stdout, name)
 
     def test_names_the_fields_of_next(self):
-        for field in ("tasks", "done", "prompt", "brief", "work", "first", "units", "reads", "cost_low", "cost_high",
-                      "message"):
+        for field in ("tasks", "done", "prompt", "brief", "work", "first", "units", "reads", "runs", "cost_low",
+                      "cost_high", "message"):
             self.assertIn("`%s`" % field, self.text)
 
     def test_names_the_counts_of_save(self):
@@ -2276,6 +2511,19 @@ class SkillFile(unittest.TestCase):
             self.assertIn(said, resume)
         for unsaid in ("step 3", "start a new agent"):
             self.assertNotIn(unsaid, resume)
+
+    def test_cost_question_covers_the_whole_check(self):
+        """Every field of the plan is in the question, and what the number of runs is made of."""
+        for said in ("`units`", "`reads`", "`runs`", "`cost_low`", "`cost_high`", "agent runs in total", "connections",
+                     "third reading", "updating the map", "estimates"):
+            self.assertIn(said, self.step(3))
+
+    def test_another_check_that_is_running(self):
+        (said,) = [p for p in self.text.split("\n\n") if p.startswith("One message can come from every command")]
+        for word in ("`<path>/lock: <reason>`", "stop", "do not wait", "in a loop", "never remove the lock"):
+            self.assertIn(word, said)
+        for number in (2, 5, 6):
+            self.assertIn("`<path>/lock: ", self.step(number))
 
     def test_unreadable_file_does_not_mean_that_nothing_was_reviewed(self):
         self.assertIn("`<path>:<line>: <reason>`", self.step(2))

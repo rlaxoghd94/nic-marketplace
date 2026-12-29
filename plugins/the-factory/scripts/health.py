@@ -20,6 +20,8 @@ when it ran in a rex pane; without it the cost is that of this session's health-
 `save` merges the check into the ledger as it is now, prints the report and removes the work folder. The last line of
 the report is `COUNTS <json>`. When it was cut off after writing the ledger, the next `save` or `scan` finishes it.
 `ignore` moves an open item of the repository at <repo> to its ignored list.
+While one of these commands runs, `health/<name>/lock` is there and any other for the same repository is refused with
+`<lock file>: <reason>`, exit 1. A lock whose process is gone does not count.
 
 The ledger holds one `## <name>` section per repository; only that section is rewritten. The map, the summaries and the
 state are in `health/<name>/` beside it, briefs and work files in `work/health-<name>/`. `--dir` is a folder that stands
@@ -30,6 +32,7 @@ Standard library only. Exits 1 with a message on stderr when it could not do wha
 """
 import argparse
 import collections
+import contextlib
 import json
 import os
 import re
@@ -38,18 +41,19 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
 import health_run
 import usage
 from health_base import (HealthError, ResultError, file_hash, git, is_scratch, listed_files, nul_list, pipe_rows,
-                         read_lines, repo_path, say, write_atomic)
+                         read_lines, repo_path, say, submodules, write_atomic)
 from health_checks import (CHURN_DAYS, MAX_LINT_RULES, MAX_PATHS, clipped, cycle_items, lint_items,
-                           long_function_items, not_checked)
-from health_map import Map, assign, candidates, parse_map, stale
-from health_run import KINDS, SEVERITIES, function_name
-from health_units import JS_SUFFIXES, by_number, file_edges
+                           long_function_items, not_checked, paths_text, qualified)
+from health_map import Map, assign, candidates, parse_map, stale, unnameable
+from health_run import KINDS, SEVERITIES, function_name, item_key
+from health_units import JS_SUFFIXES, by_number, file_edges, without_import_reading
 
 # Constants and strings
 
@@ -58,6 +62,8 @@ MAX_SUGGESTIONS = 3
 REPORT_ITEMS = 10  # open items shown in the report; the ledger has them all
 LINT_TIMEOUT = 120
 TAIL_LINES = 20
+LOCK_AGE = 3600  # seconds; no command takes that long, so an older lock was left behind, whatever process it names
+LOCK_GRACE = 10  # seconds that a lock may be there before the number of its process is in it
 FIXTURE_DIRS = {"fixtures", "mock"}
 # How ruff, flake8, pylint, mypy and ESLint say that a file cannot be parsed.
 SYNTAX_ERROR = re.compile(r"(invalid-syntax|SyntaxError|E999|E0001|Parsing error)\b|error: .*\[syntax\]$")
@@ -145,6 +151,8 @@ STR = {
         "cost_partial": "at least {cost}",
         "shared": "{path}: this is the record of another repository, {other}. Give {name} a name of its own in the "
                   "Repos table of PROJECT.md; nothing was written",
+        "locked": "{path}: another check-health command is running for {name} (process {pid}). Run this one again when "
+                  "that one has ended; nothing was changed",
         "no_scan": "{path}: no usable scan of {top}. Run `health.py scan` first; nothing was written",
         "no_map": "{name}: the map of the project could not be made, so nothing was reviewed. Run the check again to "
                   "try once more; nothing was written",
@@ -155,7 +163,8 @@ STR = {
         "sum_map_current": "Map: fits the code ({path})",
         "sum_map_stale": "Map: must be updated",
         "sum_units": "Review units: {total}, to be read: {due}",
-        "sum_plan": "Estimate for them: {reads} read{reads:s}, ${low:.2f} to ${high:.2f}",
+        "sum_plan": "Estimate for them: {reads} read{reads:s}; with confirmations, connection checks and the map update "
+                    "up to about {runs} agent run{runs:s} in total, ${low:.2f} to ${high:.2f}",
         "sum_no_units": "Review units: none yet. They follow from the map",
         "sum_nothing": "{name}: this repository has no files to review, so no agent is needed",
         "sum_resume": "A check was cut off here and goes on: {done} task{done:s} over, {out} waiting for a result",
@@ -199,10 +208,18 @@ STR = {
                        "the unit again",
         "fail_link": "Unit {unit}: its use of other units could not be checked. The next check reads the unit again",
         "left_files": "Files not read in full: {n}, {paths}",
+        "left_later": "Files that were read once, but that a further reading of the same code did not finish: {paths}",
+        "left_link": "Files that were read, but whose use of other units was not checked to the end: {paths}. The next "
+                     "check reads them again",
+        "left_submodules": "Submodules, which are repositories of their own: {paths}. Run a check inside them",
+        "left_names": "Files that no agent can be told to read, since their names have a line break in them or a space "
+                      "at an end: {paths}",
         "left_tests": "Files in test areas: {n}. They are not reviewed on their own; reviewers open them when they "
                       "need to",
         "left_broken": "Lint: these files have syntax errors, so the linter cannot tell what else is in them: {paths}. "
                        "Lint items for that language stay as they are until the files can be read",
+        "left_broken_other": "Lint: these files, which the check does not review, have syntax errors, so the linter "
+                             "cannot tell what else is in them: {paths}",
         "left_old": "{n} older item{n:s} on files that this check does not review: {ids}. Ignore them or fix them by "
                     "hand",
         "left_note": "Note on the map that no row could be found for: {text}",
@@ -214,8 +231,9 @@ STR = {
         "rep_cost": "Agent cost: {cost} ({parts}). The main session's own share is not included",
         "rep_cost_unknown": "Agent cost: {cost}",
         "rep_no_cost": "Agent cost: none, no agent ran",
-        "rep_forgotten": "Nothing is remembered without a factory home: the next check costs the same again. "
-                         "/the-factory:init changes that",
+        "rep_forgotten": "The results are in {folder}, not in a factory home. A later run with the same folder goes "
+                         "on from them. Without a home /the-factory:check-health uses a new temporary folder each time, so "
+                         "its next check costs the same again; /the-factory:init changes that",
         "map": "map",
         "unit": "reads of units",
         "verify": "confirmation",
@@ -287,6 +305,8 @@ STR = {
         "cost_partial": "{cost} 이상",
         "shared": "{path}: 다른 저장소 {other}의 기록입니다. PROJECT.md 저장소 표에서 {name}에 겹치지 않는 이름을 "
                   "주세요. 아무것도 쓰지 않았습니다",
+        "locked": "{path}: {name}에서 다른 check-health 명령이 실행 중입니다(프로세스 {pid}). 끝난 뒤에 다시 실행하세요. "
+                  "아무것도 바꾸지 않았습니다",
         "no_scan": "{path}: {top}의 scan 결과가 없거나 읽을 수 없습니다. 먼저 `health.py scan`을 실행하세요. 아무것도 "
                    "쓰지 않았습니다",
         "no_map": "{name}: 프로젝트 지도를 만들지 못해 아무것도 검토하지 못했습니다. 점검을 다시 실행하면 한 번 더 "
@@ -298,7 +318,8 @@ STR = {
         "sum_map_current": "지도: 코드와 맞음 ({path})",
         "sum_map_stale": "지도: 고쳐야 함",
         "sum_units": "묶음: {total}개, 검토가 필요한 묶음: {due}개",
-        "sum_plan": "그 예상: 읽기 {reads}번, ${low:.2f}~${high:.2f}",
+        "sum_plan": "그 예상: 읽기 {reads}번. 지적 확인, 묶음 사이의 연결 확인, 지도 고치기까지 합치면 에이전트를 많게는 "
+                    "약 {runs}번 실행, ${low:.2f}~${high:.2f}",
         "sum_no_units": "묶음: 아직 없음. 지도를 만든 뒤에 나눕니다",
         "sum_nothing": "{name}: 검토할 파일이 없어 에이전트가 필요하지 않습니다",
         "sum_resume": "중간에 끊긴 점검을 이어 합니다. 끝난 작업: {done}개, 결과를 기다리는 작업: {out}개",
@@ -340,9 +361,15 @@ STR = {
         "fail_verify": "묶음 {unit}: 지적을 확인하지 못해 {n}개를 싣지 않았습니다. 다음 점검에서 이 묶음을 다시 읽습니다",
         "fail_link": "묶음 {unit}: 다른 묶음을 쓰는 곳을 확인하지 못했습니다. 다음 점검에서 이 묶음을 다시 읽습니다",
         "left_files": "끝까지 읽지 못한 파일: {n}개, {paths}",
+        "left_later": "한 번은 읽었지만 같은 코드를 다시 읽을 때 끝내지 못한 파일: {paths}",
+        "left_link": "읽었지만 다른 묶음을 쓰는 곳을 끝까지 확인하지 못한 파일: {paths}. 다음 점검에서 다시 읽습니다",
+        "left_submodules": "서브모듈은 별개의 저장소라 보지 않았습니다: {paths}. 그 안에서 따로 점검하세요",
+        "left_names": "이름에 줄바꿈이 있거나 이름이 공백으로 시작하거나 끝나 에이전트에게 읽으라고 할 수 없는 파일: {paths}",
         "left_tests": "테스트 영역의 파일: {n}개. 따로 검토하지 않고, 코드를 검토할 때 필요하면 찾아 읽습니다",
         "left_broken": "린트: 다음 파일은 문법 오류가 있어 린터가 나머지를 알 수 없습니다: {paths}. 파일을 읽을 수 있을 때까지 "
                        "이 언어의 린트 항목은 그대로 둡니다",
+        "left_broken_other": "린트: 이 점검이 검토하지 않는 다음 파일은 문법 오류가 있어 린터가 나머지를 알 수 없습니다: "
+                             "{paths}",
         "left_old": "이 점검이 검토하지 않는 파일에 예전 항목이 {n}개 있습니다: {ids}. 무시하거나 직접 고치세요",
         "left_note": "지도에서 해당하는 줄을 찾지 못한 메모: {text}",
         "left_row": "지도에 쓰였지만 이번에 고칠 것과 상관없어 넣지 않은 줄: {text}",
@@ -353,8 +380,9 @@ STR = {
         "rep_cost": "에이전트 비용: {cost} ({parts}). 메인 세션 몫은 빠져 있습니다",
         "rep_cost_unknown": "에이전트 비용: {cost}",
         "rep_no_cost": "에이전트 비용: 없음. 에이전트를 띄우지 않았습니다",
-        "rep_forgotten": "팩토리 홈이 없어 아무것도 기억하지 않습니다. 다시 점검하면 같은 비용이 듭니다. "
-                         "/the-factory:init을 실행하면 기억합니다",
+        "rep_forgotten": "결과는 팩토리 홈이 아니라 {folder}에 있습니다. 같은 폴더로 다시 실행하면 이어서 점검합니다. "
+                         "홈이 없으면 /the-factory:check-health는 매번 새 임시 폴더를 쓰므로 다음 점검에 같은 비용이 "
+                         "듭니다. /the-factory:init을 실행하면 기억합니다",
         "map": "지도",
         "unit": "묶음 읽기",
         "verify": "지적 확인",
@@ -729,10 +757,19 @@ def detail_lines(item, s):
     return ["", "#### " + item["id"]] + out if out else []
 
 
+def translated_cost(cost, s):
+    """The cost in the first line of a section, which an earlier check can have written in the other language."""
+    if cost in [other["cost_unknown"] for other in STR.values()]:
+        return s["cost_unknown"]
+    partial = match_any("cost_partial", cost)
+    return s["cost_partial"].format(cost=partial["cost"]) if partial else cost
+
+
 def render_section(home, name, section, lang):
     """The section as text. Refuses what load_section would not read back."""
     s = STR[lang]
     values = {k: cell(getattr(section, k)) or "-" for k in ("commit", "date", "cost")}
+    values["cost"] = translated_cost(values["cost"], s)
     try:
         next_id = past_ids(section)
     except ValueError:  # an ID that is none; its row is refused below
@@ -1052,6 +1089,77 @@ def find_place(a, needs_root=True):
     return Place(top, repo["name"], repo["lint"], lang, home, root)
 
 
+def is_running(pid):
+    """Whether there is a process of this number; None where asking is not possible."""
+    if os.name == "nt":  # there os.kill would end the process
+        return None
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except PermissionError:  # another user's
+        pass
+    return True
+
+
+def read_lock(path):
+    """(its text, its age in seconds) of a lock file; ("", None) when it is gone."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(), time.time() - os.fstat(f.fileno()).st_mtime
+    except FileNotFoundError:
+        return "", None
+
+
+def is_abandoned(text, age):
+    """Whether the command that made the lock has ended without removing it."""
+    if not text.strip().isdecimal():
+        return age > LOCK_GRACE
+    # a new process can have the number of the old one, this one too
+    return age > LOCK_AGE or int(text) == os.getpid() or is_running(int(text)) is False
+
+
+def remove_abandoned(path, text):
+    """Removes the lock that has this text. When another process was faster, its new lock goes back to its place."""
+    aside = "%s.%d" % (path, os.getpid())
+    try:
+        os.rename(path, aside)
+    except FileNotFoundError:
+        return
+    if read_lock(aside)[0] != text:
+        with contextlib.suppress(OSError):
+            os.link(aside, path)
+    os.remove(aside)
+
+
+@contextlib.contextmanager
+def locked(place):
+    """Keeps other commands away from the records of the repository: each of them reads the state, works on it and
+    writes it back whole. The lock is for one command, not for a check."""
+    path, mine = os.path.join(place.folder, "lock"), str(os.getpid())
+    os.makedirs(place.folder, exist_ok=True)
+    while True:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            break
+        except FileExistsError:
+            text, age = read_lock(path)
+            if age is None:
+                continue
+            if not is_abandoned(text, age):
+                raise HealthError(STR[place.lang]["locked"].format(path=path, name=place.name,
+                                                                   pid=text.strip() or "?"))
+            remove_abandoned(path, text)
+    try:
+        with open(fd, "w", encoding="utf-8") as f:
+            f.write(mine)
+        yield
+    finally:
+        if read_lock(path)[0] in (mine, ""):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
+
+
 def load_map(place):
     """The map, or None when there is none yet."""
     path = os.path.join(place.folder, "map.md")
@@ -1103,10 +1211,9 @@ def read_scan(place):
 
 # What the script computes
 
-def compute(place, section, head):
-    """The result of `scan`, which `save` reads again: the lint result, the items that need no map, the Python files
+def compute(place, section, head, lint):
+    """The result of `scan`, which `save` reads again: the `lint` result, the items that need no map, the Python files
     that could not be parsed, and what the ledger's open items were about."""
-    lint = run_lint(place.top, place.lint, listed_files(place.top))
     known = {i["function"] for i in section.open + section.ignored if i["source"] == "lint"}
     items, rules_left = lint_items(place.top, lint, place.lang, known)
     long, unparsed = long_function_items(place.top, candidates(place.top), commit_counts(place.top), place.lang)
@@ -1114,23 +1221,36 @@ def compute(place, section, head):
             "unparsed": unparsed, "open": {i["id"]: list(item_key(i)) for i in section.open}}
 
 
+def reviewed_files(ctx, places):
+    """The files that belong to a review unit by the map."""
+    tests = test_areas(ctx)
+    return {path for path, (kind, area) in places.items()
+            if kind == "settings" or kind == "area" and area not in tests}
+
+
 def add_map_checks(ctx, found):
     """`found` with what the map adds: the areas that import each other, and no files that are not looked at. It is not
-    part of `scan`, since the first map comes later. `cycles` says whether the rings were computed."""
+    part of `scan`, since the first map comes later. `cycles` says whether the rings were computed, `too_big` are the
+    files whose imports were not read for that, and `hiding` those that keep lint items as they are: the files with
+    syntax errors that are reviewed. The others, such as a test's sample of broken code, may never be repaired."""
     paths = candidates(ctx.top)
     places = assign(ctx.map, paths)
     items = [i for i in found["items"] if places.get(i["path"], ("", ""))[0] != "excluded"]
+    in_areas = [path for path in paths if places.get(path, ("", ""))[0] == "area"]
     if not ctx.stale:
-        edges = file_edges(ctx.top, [path for path in paths if places[path][0] == "area"])
+        edges = file_edges(ctx.top, in_areas)
         items += cycle_items(ctx.map, places, edges, ctx.lang)
     unparsed = [path for path in found["unparsed"] if places.get(path, ("", ""))[0] != "excluded"]
-    return dict(found, items=items, unparsed=unparsed, broken_python=found["unparsed"], cycles=not ctx.stale,
-                paths=paths, places=places)
+    broken = broken_files(found)
+    reviewed = reviewed_files(ctx, places)
+    return dict(found, items=items, unparsed=unparsed, cycles=not ctx.stale, paths=paths, places=places, broken=broken,
+                hiding=[path for path in broken if path in reviewed],
+                too_big=without_import_reading(ctx.top, in_areas))
 
 
 def broken_files(found):
     """The files with syntax errors, by the linters or by Python itself. A linter says nothing else about them."""
-    return sorted({*found["lint"]["broken"], *found["broken_python"]})
+    return sorted({*found["lint"]["broken"], *found["unparsed"]})
 
 
 def family(path):
@@ -1139,9 +1259,9 @@ def family(path):
 
 
 def is_hidden(item, found):
-    """Whether files with syntax errors can hide places of a lint item. An ignored item does not say where its places
+    """Whether reviewed files with syntax errors can hide places of a lint item. An ignored item does not say where its places
     were, so any such file can."""
-    broken = {family(path) for path in broken_files(found)}
+    broken = {family(path) for path in found["hiding"]}
     places = {family(e["path"]) for e in item.get("evidence", ())}
     return item["source"] == "lint" and bool(broken & places if places else broken)
 
@@ -1159,11 +1279,16 @@ def could_tell(item, found):
 
 # Merging a check into the ledger
 
-def item_key(item):
-    """What makes two items the same one."""
-    if item["source"] != "review":
-        return item["source"], item["path"], one_line(item["function"].replace("`", ""))
-    return item["path"], function_name(item["function"]), item["kind"]
+def qualified_key(top, key):
+    """The `item_key` with the function's one name: agents write `load` for `Store.load`. Only a review item has the
+    path of a file in front."""
+    path, function, kind = key
+    return path, qualified(top, path, function), kind
+
+
+def match_key(top, item):
+    """What makes a finding and an item of the ledger the same one, by the code of now."""
+    return qualified_key(top, item_key(item))
 
 
 def rank(item):
@@ -1175,9 +1300,9 @@ def is_quiet(state):
     return all(task["status"] == "pending" for task in state["tasks"].values())
 
 
-def confirmed_findings(state):
-    """item_key -> the item a confirmed candidate makes; of those that say the same, the gravest."""
-    out = {}
+def confirmed_findings(ctx):
+    """match_key -> the item a confirmed candidate makes; of those that say the same, the gravest."""
+    out, state = {}, ctx.state
     for name in sorted(state["candidates"], key=by_number):
         c = state["candidates"][name]
         if c["verdict"] != "confirmed":
@@ -1186,7 +1311,7 @@ def confirmed_findings(state):
                 "kind": c["kind"], "source": "review", "problem": c["scenario"], "fix": c["fix"],
                 "evidence": [dict(e, code=clipped(e["code"])) for e in c["evidence"]],
                 "evidence_total": len(c["evidence"]), "rerun": ""}
-        key = item_key(item)
+        key = match_key(ctx.top, item)
         if key not in out or item["severity"] < out[key]["severity"]:
             out[key] = item
     return out
@@ -1211,10 +1336,13 @@ def answer_key(item):
 
 def last_answer(ctx, found, item, finding):
     """What was last said about an open item, by this check or an earlier one: "still", "resolved" when that could not
-    be confirmed, "unchecked", or "" when nobody was asked about the item as it is now."""
+    be confirmed, "unchecked", or "" when nobody was asked about the item as it is now. An agent that could not tell
+    says nothing against an earlier "still" about the same code."""
     if finding:
         return "still"
     answer = answer_for(ctx, found, item)
+    if answer and answer["answer"] == "unchecked" and health_run.is_settled(ctx, item):
+        return "still"
     if answer:
         return answer["answer"]
     before = ctx.state.get("last_answers", {}).get(item["id"], {})
@@ -1247,10 +1375,8 @@ def judge_review(ctx, found, item, finding, removed):
         return "resolved", item, answer["evidence"]
     why = why_unchecked(ctx, found, item, finding)
     if finding:  # it counts more than any answer
-        new = {key: finding[key] for key in ("problem", "fix", "evidence", "evidence_total")}
+        new = {key: finding[key] for key in ("function", "problem", "fix", "evidence", "evidence_total")}
         item = dict(item, severity=min(item["severity"], finding["severity"]), **new)
-    if finding or answer:
-        item = dict(item, checks=item["checks"] + 1)
     return "unchecked" if why else "still", item, why
 
 
@@ -1265,23 +1391,26 @@ def judge_computed(ctx, found, item, now, quiet):
         # The problem tells how often the file changed lately, which depends on the day.
         old, fresh = ([i["title"]] + detail_lines(dict(i, problem=""), STR[ctx.lang]) for i in (item, new))
         return "still", item if old == fresh else new, ""
-    return "still", dict(new, checks=item["checks"] + 1), ""
+    return "still", new, ""
 
 
 def merge(ctx, found, today):
     """(the open items, the ignored items, what became of every item) after this check. The ledger in `ctx` is the one
-    of now, which a person may have changed since the scan."""
+    of now, which a person may have changed since the scan. `checks` of an item counts the checks that it stayed open
+    in; one in which no agent had anything to do does not count, since it leaves the ledger as it is."""
     section, quiet = ctx.section, is_quiet(ctx.state)
-    reviews, computed = confirmed_findings(ctx.state), {item_key(i): i for i in found["items"]}
+    reviews, computed = confirmed_findings(ctx), {item_key(i): i for i in found["items"]}
     removed = seen_removals(ctx.top, section.commit, found["head"],
                             [i for i in section.open + section.ignored if i["source"] == "review"])
     outcome = {"new": [], "still": [], "unchecked": [], "resolved": [], "gone": [], "ignored_gone": []}
     ignored, why = [], {}
     for item in section.open:
-        key = item_key(item)
+        key = match_key(ctx.top, item)
         status, item, note = (judge_review(ctx, found, item, reviews.get(key), removed)
                               if item["source"] == "review" else
                               judge_computed(ctx, found, item, computed.get(key), quiet))
+        if status in ("still", "unchecked") and not quiet:
+            item = dict(item, checks=item["checks"] + 1)
         outcome[status].append(dict(item, answer=note) if status == "resolved" else item)
         if status == "unchecked":
             why[item["id"]] = note
@@ -1290,7 +1419,8 @@ def merge(ctx, found, today):
                 item_key(item) not in computed and could_tell(item, found))
         (outcome["ignored_gone"] if gone else ignored).append(item)
     # an open item of the scan that the ledger no longer has was ignored or deleted by a person since
-    known = {item_key(i) for i in section.open + section.ignored} | {tuple(key) for key in found["open"].values()}
+    known = ({match_key(ctx.top, i) for i in section.open + section.ignored} |
+             {qualified_key(ctx.top, key) for key in found["open"].values()})
     fresh = [i for key, i in {**reviews, **computed}.items() if key not in known]
     fresh.sort(key=lambda i: i["severity"])
     outcome["new"] = [dict(i, id="H%d" % n, since=today, checks=1) for n, i in enumerate(fresh, past_ids(section))]
@@ -1298,17 +1428,12 @@ def merge(ctx, found, today):
     return kept, ignored, dict(outcome, ignored=ignored, why=why)
 
 
-def unread_files(ctx, found, covered):
-    """The files to review whose content of now nobody read in full, by the state before `close_check`: those that an
-    agent left, those of units that failed, and those that came or changed after their unit was read. When no agent ran,
-    the ones that agents left are those of the last check."""
-    left = ctx.state.get("unread", ()) if is_quiet(ctx.state) else covered["files_unread"]
-    tests = test_areas(ctx)
-    due = {path for path, (kind, area) in found["places"].items()
-           if kind == "settings" or kind == "area" and area not in tests}
+def unread_files(ctx, found):
+    """The files to review whose content of now nobody read in full, by the state before `close_check`: those that every
+    first read left, those of units that failed, and those that came or changed after their unit was read. A file that
+    only a later read or a `link` left was read."""
     unknown = set(found["paths"]) - found["places"].keys()  # no row of the map matches them
-    return sorted({path for path in left if path in ctx.state["files"]} | unknown |
-                  {path for path in due if not is_read(ctx, path)})
+    return sorted(unknown | {path for path in reviewed_files(ctx, found["places"]) if not is_read(ctx, path)})
 
 
 def merged_section(ctx, found, kept, ignored, unread, covered, cost, today):
@@ -1327,13 +1452,13 @@ def evidence_files(ctx, kept, outcome):
     """The content of the files that an item has evidence in besides its own. When one changes, a `link` task asks about
     the item again. Until somebody has answered, the content of before stays."""
     old, new = ctx.state["evidence_files"], {i["id"] for i in outcome["new"]}
-    findings, files = confirmed_findings(ctx.state), {}
+    findings, files = confirmed_findings(ctx), {}
     for item in kept:
         name = item["id"]
         if item["source"] != "review":
             continue
         answer = ctx.state["answers"].get(name, {"answer": ""})["answer"]
-        if name in new or item_key(item) in findings or answer in ("still", "resolved"):
+        if name in new or match_key(ctx.top, item) in findings or answer in ("still", "resolved"):
             others = dict.fromkeys(e["path"] for e in item["evidence"] if e["path"] != item["path"])
             files[name] = {path: file_hash(os.path.join(ctx.top, path)) or "" for path in others}
         elif name in old:
@@ -1342,12 +1467,20 @@ def evidence_files(ctx, kept, outcome):
 
 
 def last_answers(ctx, found, kept):
-    """What was last said about each open item, for the checks in which nobody is asked about it."""
-    findings, out = confirmed_findings(ctx.state), {}
+    """What was last said about each open item, for the checks in which nobody is asked about it, with the content of
+    its file that the agent saw."""
+    findings, before, out = confirmed_findings(ctx), ctx.state.get("last_answers", {}), {}
     for item in kept:
-        said = item["source"] == "review" and last_answer(ctx, found, item, findings.get(item_key(item)))
+        if item["source"] != "review":
+            continue
+        finding = findings.get(match_key(ctx.top, item))
+        said = last_answer(ctx, found, item, finding)
+        if finding or (answer_for(ctx, found, item) or {"answer": "unchecked"})["answer"] != "unchecked":
+            seen = ctx.state["files"].get(item["path"], {}).get("hash", "")
+        else:
+            seen = before.get(item["id"], {}).get("hash", "")
         if said:
-            out[item["id"]] = {"answer": said, "key": answer_key(item)}
+            out[item["id"]] = {"answer": said, "key": answer_key(item), "hash": seen}
     return out
 
 
@@ -1380,17 +1513,22 @@ def skipped_lint(lint, s):
 
 def broken_lines(found, s):
     """Why the lint result is not whole, when files have syntax errors and a linter ran."""
-    paths = broken_files(found) if found["lint"]["commands"] else []
-    return [s["left_broken"].format(paths=paths_text(paths))] if paths else []
+    if not found["lint"]["commands"]:
+        return []
+    others = [path for path in found["broken"] if path not in found["hiding"]]
+    return [s[key].format(paths=paths_text(paths))
+            for key, paths in (("left_broken", found["hiding"]), ("left_broken_other", others)) if paths]
+
+
+def left_out_lines(top, s):
+    """What the repository has that no map and no unit gets."""
+    names = [json.dumps(path, ensure_ascii=False) for path in unnameable(top)]
+    return [s[key].format(paths=paths_text(paths))
+            for key, paths in (("left_submodules", submodules(top)), ("left_names", names)) if paths]
 
 
 def bulleted(title, lines):
     return [title] + ["- " + one_line(line) for line in lines] if lines else []
-
-
-def paths_text(paths):
-    more = len(paths) - MAX_PATHS
-    return ", ".join(paths[:MAX_PATHS]) + (" (+%d)" % more if more > 0 else "")
 
 
 def map_place(place):
@@ -1414,7 +1552,7 @@ def map_summary(place, ctx, s):
     due = sum(health_run.is_waiting(ctx, unit) for unit in units)
     out.append(s["sum_units"].format(total=len(units), due=due))
     if plan["reads"]:
-        out.append(say(s["sum_plan"], reads=plan["reads"], low=plan["cost_low"], high=plan["cost_high"]))
+        out.append(say(s["sum_plan"], reads=plan["reads"], runs=plan["runs"], low=plan["cost_low"], high=plan["cost_high"]))
     return out
 
 
@@ -1433,9 +1571,11 @@ def scan_summary(place, ctx, found, section):
     out += lint_lines(found["lint"], s) + [s["sum_long"].format(n=count["complexity"])]
     out.append(say(s["sum_cycles"], n=count["cycle"]) if found.get("cycles") else s["sum_no_cycles"])
     out.append(s["sum_items"].format(open=len(section.open), ignored=len(section.ignored)))
-    left = not_checked(ctx.map, found["places"], found["paths"], place.lang, found["unparsed"]) if has_map else []
-    if not has_map:
-        found = dict(found, broken_python=found["unparsed"])
+    if has_map:
+        left = not_checked(ctx.map, found["places"], found["paths"], place.lang, found["unparsed"], found["too_big"])
+    else:  # nobody knows yet which files are reviewed
+        left, found = [], dict(found, broken=broken_files(found), hiding=broken_files(found))
+    left += left_out_lines(place.top, s)
     return "\n".join(out + bulleted(s["sum_skipped"], skipped_lint(found["lint"], s) + broken_lines(found, s) + left))
 
 
@@ -1455,7 +1595,7 @@ def coverage_lines(ctx, covered, unread, s):
     reads = [task for task in state["tasks"].values()
              if task["kind"] == "unit" and task["status"] == "done" and not task["replaced"]]
     now = {task["unit"] for task in reads if task["read"] == 1} & state["units"].keys() - due
-    twice = {task["unit"] for task in reads if task["read"] > 1} & now
+    twice = {task["unit"] for task in reads if task["read"] > 1} & now - health_run.half_read(state)
     same = len(state["units"].keys() - now - due)
     if not total:
         out = [s["cov_none"]]
@@ -1556,7 +1696,11 @@ def not_checked_lines(ctx, found, outcome, covered, unread, s):
     out = skipped_lint(found["lint"], s) + broken_lines(found, s) + failure_lines(ctx, covered, s)
     if unread:
         out.append(s["left_files"].format(n=len(unread), paths=paths_text(unread)))
-    out += not_checked(ctx.map, found["places"], found["paths"], ctx.lang, found["unparsed"])
+    for key in ("later", "link"):
+        left = [path for path in covered[key + "_unread"] if path not in unread]
+        out += [s["left_" + key].format(paths=paths_text(left))] if left else []
+    out += left_out_lines(ctx.top, s)
+    out += not_checked(ctx.map, found["places"], found["paths"], ctx.lang, found["unparsed"], found["too_big"])
     tests = test_areas(ctx)
     in_tests = sum(kind == "area" and name in tests for kind, name in found["places"].values())
     if in_tests:
@@ -1614,7 +1758,7 @@ def render(place, ctx, found, outcome, covered, unread):
     if found["lint"]["source"] == "fallback":
         out += ["", s["rep_lint_hint"]]
     if place.root != place.home:
-        out += ["", s["rep_forgotten"]]
+        out += ["", s["rep_forgotten"].format(folder=place.root)]
     return "\n".join(out + ["", counts_line(outcome)])
 
 
@@ -1692,8 +1836,7 @@ def finish_save(ctx):
     health_run.close_check(ctx)
 
 
-def cmd_scan(a):
-    place = find_place(a, needs_root=False)
+def cmd_scan(a, place):
     try:
         head = git(place.top, "rev-parse", "--verify", "--quiet", "HEAD")
     except HealthError:
@@ -1701,8 +1844,11 @@ def cmd_scan(a):
     ctx = open_check(place, {"head": head}) if place.root else None  # before the linters, which can take minutes
     if ctx and is_saved(place, ctx.state):
         finish_save(ctx)
+    lint = run_lint(place.top, place.lint, listed_files(place.top))
+    if ctx:  # as the records are now: a person can have edited them meanwhile
+        ctx = open_check(place, {"head": head})
     section = ctx.section if ctx else Section()
-    found = compute(place, section, head)
+    found = compute(place, section, head, lint)
     if ctx:
         left = left_over(ctx)
         if left and a.move_leftover:
@@ -1715,8 +1861,7 @@ def cmd_scan(a):
     print(scan_summary(place, ctx, found, section))
 
 
-def cmd_next(a):
-    place = find_place(a)
+def cmd_next(a, place):
     ctx = open_check(place, read_scan(place))
     nothing = not candidates(place.top)
     tasks = [] if nothing or is_saved(place, ctx.state) else health_run.next_tasks(ctx)
@@ -1727,7 +1872,8 @@ def cmd_next(a):
     print(json.dumps({"tasks": [{key: task[key] for key in ("id", "kind", "brief", "work", "prompt")}
                                 for task in tasks],
                       "done": not tasks,
-                      "plan": {key: plan[key] for key in ("first", "units", "reads", "cost_low", "cost_high")},
+                      "plan": {key: plan[key] for key in ("first", "units", "reads", "runs", "cost_low",
+                                                   "cost_high")},
                       **more},
                      ensure_ascii=False))
 
@@ -1767,8 +1913,7 @@ def finish_task(ctx, entry, finish):
     return ""
 
 
-def cmd_take(a):
-    place = find_place(a)
+def cmd_take(a, place):
     ctx = open_check(place, read_scan(place))
     if a.give_up:
         refused = [finish_task(ctx, a.give_up, health_run.give_up)]
@@ -1788,8 +1933,7 @@ def cmd_take(a):
         raise HealthError("\n".join(filter(None, refused)))
 
 
-def cmd_save(a):
-    place = find_place(a)
+def cmd_save(a, place):
     # The head is of use only when the check goes on below. The scan is gone when an earlier `save` got that far.
     ctx = open_check(place, {"head": ""})
     if not is_saved(place, ctx.state):
@@ -1816,7 +1960,7 @@ def write_result(place, ctx):
         raise HealthError(s["no_map"].format(name=place.name))
     today = date.today().isoformat()
     found, covered = dict(add_map_checks(ctx, found), nothing=nothing), health_run.covered(ctx)
-    unread = unread_files(ctx, found, covered)
+    unread = unread_files(ctx, found)
     kept, ignored, outcome = merge(ctx, found, today)
     section = merged_section(ctx, found, kept, ignored, unread, covered, cost_text(ctx.state, s), today)
     changed = section != ctx.section
@@ -1826,7 +1970,7 @@ def write_result(place, ctx):
                    section_text(place),
         "report": render(place, ctx, found, outcome, covered, unread),
         "state": {"suggestions": [], "costs": dict.fromkeys(ctx.state["costs"], 0.0), "costs_partial": False,
-                  "unread": unread, "evidence_files": evidence_files(ctx, kept, outcome),
+                  "evidence_files": evidence_files(ctx, kept, outcome),
                   "last_answers": last_answers(ctx, found, kept)}}
     health_run.store_state(ctx.folder, ctx.state)
     if changed:
@@ -1835,8 +1979,7 @@ def write_result(place, ctx):
     health_run.store_state(ctx.folder, ctx.state)
 
 
-def cmd_ignore(a):
-    place = find_place(a)
+def cmd_ignore(a, place):
     s = STR[place.lang]
     if not a.reason.strip():
         raise HealthError(s["need_reason"])
@@ -1876,7 +2019,9 @@ def main(argv=None):
     if a.cmd == "take" and bool(a.tasks) == bool(a.give_up):
         commands["take"].error("give either task ids or --give-up <id>")
     try:
-        a.run(a)
+        place = find_place(a, needs_root=a.cmd != "scan")
+        with locked(place) if place.root else contextlib.nullcontext():
+            a.run(a, place)
     except (HealthError, OSError) as e:
         print(e, file=sys.stderr)
         sys.exit(1)

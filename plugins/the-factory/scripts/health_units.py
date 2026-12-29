@@ -7,6 +7,7 @@ import os
 import posixpath
 import re
 import warnings
+from bisect import bisect_right
 from collections import Counter
 
 from health_base import read_lines
@@ -14,12 +15,15 @@ from health_map import ROLES, assign
 
 UNIT_BYTES = 150 * 1024
 SETTINGS_UNIT = "settings"
+# The imports of a file over either limit are not read: it is generated or minified, and reading it can take minutes.
+IMPORT_FILE_BYTES = 512 * 1024
+IMPORT_LINE_BYTES = 5000
 JVM_SUFFIXES = (".kt", ".kts", ".java")
 JS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")  # the order they are tried in
 
 # Strings are matched too, so that a // inside one does not start a comment.
 COMMENT = re.compile(r'''"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`'''
-                     r"|(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)")
+                     r"|(?P<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))")
 JVM_PACKAGE = re.compile(r"^[ \t]*package[ \t]+([\w.`]+)", re.M)
 JVM_IMPORT = re.compile(r"^[ \t]*import[ \t]+(?:static[ \t]+)?([\w.`]+\*?)", re.M)
 # At the start of a line, so what is declared inside a class is left out: annotations, modifiers, the keyword, type
@@ -97,7 +101,7 @@ def cut(files, sizes, levels=2):
 
 def cut_areas(m, areas, sizes):
     """(name of the area, lists of files) for the files of each area; `areas` is row index -> files. A small area joins
-    the row next to it."""
+    the row next to it. The files over the limit come last: they must not part the small ones around them."""
     groups = []  # [indexes of the rows, files]
     for index in sorted(areas):
         files = areas[index]
@@ -109,7 +113,12 @@ def cut_areas(m, areas, sizes):
                 groups[-1] = [rows + [index], before + files]
                 continue
         groups.append([[index], files])
-    return [(m.areas[rows[0]]["name"], cut(files, sizes)) for rows, files in groups]
+    out = []
+    for rows, files in groups:
+        small = [path for path in files if sizes[path] <= UNIT_BYTES]
+        pieces = (cut(small, sizes) if small else []) + [[path] for path in files if sizes[path] > UNIT_BYTES]
+        out.append((m.areas[rows[0]]["name"], pieces))
+    return out
 
 
 def by_area(files, area_of):
@@ -239,9 +248,13 @@ def readable(path):
 
 
 def read_text(top, path):
-    """The text of a file with its lines ending in \\n; "" when it cannot be read or is not UTF-8."""
+    """The text of a file with its lines ending in \\n; "" when it cannot be read, is not UTF-8 or is over the limits
+    for reading imports."""
+    lines = read_lines(top, path)
+    if over_limits(lines):
+        return ""
     try:
-        text = b"".join(read_lines(top, path)).decode("utf-8-sig")
+        text = b"".join(lines).decode("utf-8-sig")
     except UnicodeDecodeError:
         return ""
     return text.replace("\r\n", "\n").replace("\r", " ")
@@ -252,8 +265,19 @@ def without_comments(text):
     return COMMENT.sub(lambda found: re.sub(r"[^\n]", " ", found[0]) if found["comment"] else found[0], text)
 
 
-def line_at(text, position):
-    return text.count("\n", 0, position) + 1
+def line_counter(text):
+    """position in `text` -> its line, counted from 1."""
+    ends = [found.start() for found in re.finditer("\n", text)]
+    return lambda position: bisect_right(ends, position - 1) + 1
+
+
+def without_import_reading(top, paths):
+    """Those of `paths` whose imports could be read but for the limits."""
+    return [path for path in paths if readable(path) and over_limits(read_lines(top, path))]
+
+
+def over_limits(lines):
+    return sum(map(len, lines)) > IMPORT_FILE_BYTES or max(map(len, lines), default=0) > IMPORT_LINE_BYTES
 
 
 def python_imports(texts, known):
@@ -321,9 +345,10 @@ def jvm_imports(texts):
         return set()
 
     for src, text in texts.items():
+        line_at = line_counter(text)
         for found in JVM_IMPORT.finditer(text):
             for dst in files(found[1].replace("`", "")):
-                yield src, dst, line_at(text, found.start(1))
+                yield src, dst, line_at(found.start(1))
 
 
 def js_imports(texts, known):
@@ -331,6 +356,7 @@ def js_imports(texts, known):
     endings = JS_SUFFIXES + (".d.ts",)
     for src, text in texts.items():
         text = without_comments(text)
+        line_at = line_counter(text)
         for found in JS_IMPORT.finditer(text):
             group = "a" if found["a"] else "b"
             base = posixpath.normpath(posixpath.join(posixpath.dirname(src), found[group]))
@@ -338,7 +364,7 @@ def js_imports(texts, known):
             stem, end = posixpath.splitext(base)
             if end in (".js", ".jsx", ".mjs", ".cjs"):  # TypeScript names the file that it compiles to
                 tries += [stem + end.replace("js", "ts"), stem + ".tsx"]
-            yield src, next((path for path in tries if path in known), None), line_at(text, found.start(group))
+            yield src, next((path for path in tries if path in known), None), line_at(found.start(group))
 
 
 def file_edges(top, paths):

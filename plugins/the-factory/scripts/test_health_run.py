@@ -364,8 +364,8 @@ class StateTests(Case):
             "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "map_left": [],
             "files": {}, "units": {},
             "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
-            "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True,
-            "name": "", "costs_partial": False, "unread": [], "last_answers": {}, "saved": {}})
+            "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0},
+            "name": "", "costs_partial": False, "last_answers": {}, "saved": {}})
 
     def test_the_empty_state_is_not_shared(self):
         health_run.load_state(self.folder)["costs"]["map"] = 1.0
@@ -374,7 +374,7 @@ class StateTests(Case):
     def test_round_trip(self):
         state = health_run.load_state(self.folder)
         state["files"]["src/가.py"] = {"unit": "core", "hash": "abc"}
-        state["first"] = False
+        state["name"] = "api"
         folder = os.path.join(self.folder, "health", "api")
         health_run.store_state(folder, state)
         self.assertEqual(health_run.load_state(folder), state)
@@ -935,7 +935,7 @@ class TakeTests(NextCase):
         ctx = self.ctx_with_unit("core")
         self.done(ctx, "unit-core-r1", findings=[F1])
         (verify,) = [t for t in health_run.next_tasks(ctx) if t["kind"] == "verify"]
-        self.done(ctx, verify["id"], verdicts={"F1": ("refuted", "-", "guarded at src/a.py:3")})
+        self.done(ctx, verify["id"], verdicts={"F1": ("refuted", "-", "guarded at src/core.py:1")})
         self.assertEqual([c["verdict"] for c in ctx.state["candidates"].values()], ["refuted"])
         self.done(ctx, "unit-core-r2", findings=[F1])
         self.assertNotIn("verify-core-r2", [t["id"] for t in health_run.next_tasks(ctx)])
@@ -944,7 +944,7 @@ class TakeTests(NextCase):
     def test_refuted_candidate_comes_back_when_its_file_changed(self):
         ctx = self.ctx_with_unit("core")
         self.done(ctx, "unit-core-r1", findings=[F1])
-        self.done(ctx, "verify-core-r1", verdicts={"F1": ("refuted", "-", "x")})
+        self.done(ctx, "verify-core-r1", verdicts={"F1": ("refuted", "-", "src/core.py:1")})
         self.finish(ctx, "unit-core-r2")
         health_run.close_check(ctx)
         self.write("src/core.py", "x = 2\n")
@@ -971,7 +971,7 @@ class TakeTests(NextCase):
             self.done(ctx, "unit-%s-r1" % unit, findings=[F1])
         self.assertEqual(self.verdicts(ctx), {"unit-core-r1/F1": "open", "unit-util-r1/F1": "open"})
         for unit in ("core", "util"):
-            self.done(ctx, "verify-%s-r1" % unit, verdicts={"F1": ("refuted", "-", "x")})
+            self.done(ctx, "verify-%s-r1" % unit, verdicts={"F1": ("refuted", "-", "src/core.py:1")})
         ctx.state["refuted"] = ctx.state["refuted"][:1]
         for unit in ("core", "util"):
             self.done(ctx, "unit-%s-r2" % unit, findings=[F1])
@@ -983,14 +983,14 @@ class TakeTests(NextCase):
         self.ids(ctx)
         given = health_base.file_hash(os.path.join(self.repo, "src/core.py"))
         self.write("src/core.py", "x = 2\n")
-        self.done(ctx, "verify-core-r1", verdicts={"F1": ("refuted", "-", "x")})
+        self.done(ctx, "verify-core-r1", verdicts={"F1": ("refuted", "-", "src/core.py:1")})
         self.assertEqual(ctx.state["refuted"], [["core", "src/core.py", "load", "bug", given]])
 
     def test_third_read_only_after_a_new_confirmed_finding(self):
         ctx = self.ctx_with_unit("core")
         self.done(ctx, "unit-core-r1")
         self.done(ctx, "unit-core-r2", findings=[F1])
-        self.done(ctx, "verify-core-r2", verdicts={"F1": ("confirmed", "P2", "src/a.py:3")})
+        self.done(ctx, "verify-core-r2", verdicts={"F1": ("confirmed", "P2", "src/core.py:1")})
         self.assertEqual(ctx.state["candidates"]["unit-core-r2/F1"]["severity"], "P2")
         self.assertIn("unit-core-r3", [t["id"] for t in health_run.next_tasks(ctx)])
         self.done(ctx, "unit-core-r3", findings=[finding(function="save")])
@@ -1002,7 +1002,7 @@ class TakeTests(NextCase):
             ctx = self.ctx_with_unit("core")
             self.done(ctx, "unit-core-r1")
             self.done(ctx, "unit-core-r2", findings=[F1])
-            self.done(ctx, "verify-core-r2", verdicts={"F1": ("refuted", "-", "x")})
+            self.done(ctx, "verify-core-r2", verdicts={"F1": ("refuted", "-", "src/core.py:1")})
             self.assertEqual(self.ids(ctx), [])
         for order in (("verify-core-r1", "unit-core-r2"), ("unit-core-r2", "verify-core-r1")):
             with self.subTest("found by both reads", order=order):
@@ -1043,7 +1043,7 @@ class TakeTests(NextCase):
                 names = sorted((n for n in self.ids(ctx) if n != "unit-core-r2"), reverse=verify_first)
                 for name in names:
                     self.done(ctx, name, **({"answers": {"H1": second}} if name == "link-core-1" else
-                                            {"verdicts": {"H1": (verdict, "-", "x")}}))
+                                            {"verdicts": {"H1": (verdict, "-", "src/core.py:1")}}))
                 results.append(ctx.state["answers"])
             with self.subTest(first=first, second=second, verdict=verdict):
                 self.assertEqual(results[0], results[1])
@@ -1139,7 +1139,7 @@ class TakeTests(NextCase):
         self.done(ctx, "unit-core-r1", answers={"H1": "resolved", "H2": "still"},
                   findings=[F1, finding("F2", function="save")])
         self.ids(ctx)
-        yes, fixed = ("confirmed", "P1", "x"), ("confirmed", "-", "x")
+        yes, fixed = ("confirmed", "P1", "src/core.py:1"), ("confirmed", "-", "src/core.py:1")
         for what, detail, verdicts in (("missing_verdict", "F2", {"F1": yes, "H1": fixed}),
                                        ("missing_verdict", "H1", {"F1": yes, "F2": yes}),
                                        ("unknown_candidate", "F3", {"F1": yes, "F2": yes, "H1": fixed, "F3": yes}),
@@ -1147,8 +1147,37 @@ class TakeTests(NextCase):
                                        ("bad_verdict", "F1", {"F1": yes, "`F1`": yes, "F2": yes, "H1": fixed})):
             with self.subTest(what, detail=detail):
                 self.refused_take(ctx, "verify-core-r1", what, detail, verdicts=verdicts)
-        self.done(ctx, "verify-core-r1", verdicts={"`F1`": yes, "F2": ("refuted", "-", "x"), "H1": fixed})
+        self.done(ctx, "verify-core-r1", verdicts={"`F1`": yes, "F2": ("refuted", "-", "src/core.py:1"), "H1": fixed})
         self.assertEqual(self.verdicts(ctx), {"unit-core-r1/F1": "confirmed", "unit-core-r1/F2": "refuted"})
+
+    def test_evidence_of_a_verdict_names_a_line_that_is_there(self):
+        ctx = self.ctx_with_unit("core")
+        ctx.section.open = [ledger_item("H1")]
+        self.done(ctx, "unit-core-r1", answers={"H1": "resolved"}, findings=[F1])
+        self.ids(ctx)
+        self.write("src/ignored.py", "x = 1\n")
+        self.write(".gitignore", "src/ignored.py\n")
+        good = {"F1": ("confirmed", "P1", "src/core.py:1"), "H1": ("confirmed", "-", "gone (`./src/core.py:1`)")}
+        for name in good:
+            for evidence, detail in (("I am sure", None), ("src/core.py:99", "src/core.py:99"),
+                                     ("src/core.py:1 and src/core.py:2", "src/core.py:2"), ("src/none.py:1", None),
+                                     ("core.py:1", None), ("old/src/core.py:1", None), ("src/core.py:0", None),
+                                     ("src/ignored.py:1", None)):
+                with self.subTest(name=name, evidence=evidence):
+                    self.refused_take(ctx, "verify-core-r1", "bad_place", detail or "%s: %s" % (name, evidence),
+                                      verdicts=dict(good, **{name: (*good[name][:2], evidence)}))
+        # an item that the agent did not get to has no place to name, and stays open
+        self.done(ctx, "verify-core-r1", verdicts=dict(good, H1=("refuted", "-", "did not get to it")))
+        self.assertEqual(self.answers(ctx), {"H1": ("still", "confirmed")})
+
+    def test_two_spellings_of_a_function_are_one_place(self):
+        ctx = self.ctx_with_unit("core")
+        self.write("src/core.py", "class Store:\n    def next_id(self):\n        pass\n")
+        self.done(ctx, "unit-core-r1", findings=[finding(function="next_id")])
+        self.done(ctx, "verify-core-r1")
+        self.done(ctx, "unit-core-r2", findings=[finding(function="Store.next_id")])
+        self.assertEqual({key: c["function"] for key, c in ctx.state["candidates"].items()},
+                         {"unit-core-r1/F1": "Store.next_id"})
 
     def test_verdict_is_only_for_the_answer_it_was_asked_about(self):
         for order in (("link-core-1", "verify-core-r1"), ("verify-core-r1", "link-core-1")):
@@ -1194,7 +1223,8 @@ class TakeTests(NextCase):
         self.assertEqual(self.ids(ctx), ["unit-core-r2"])
         self.finish(ctx, "unit-core-r2")
         self.assertEqual(health_run.covered(ctx), {"units_done": 1, "units_total": 2, "units_twice": 0,
-                                                   "files_unread": ["b.py"], "refuted": 0, "failed": []})
+                                                   "files_unread": ["b.py"], "later_unread": [], "link_unread": [],
+                                                   "refuted": 0, "failed": []})
 
     def test_continued_read_that_failed_leaves_its_files_unread(self):
         ctx = self.ctx_with_unit("core", files={"core": ["a.py", "b.py"]})
@@ -1207,7 +1237,8 @@ class TakeTests(NextCase):
         ctx = self.after_settings({"core": [], "util": [], "bad": []}, roles={"util": "support"})
         self.finish_all(ctx, failed=["unit-bad-r1"])
         self.assertEqual(health_run.covered(ctx), {"units_done": 3, "units_total": 4, "units_twice": 1,
-                                                   "files_unread": [], "refuted": 0, "failed": ["bad"]})
+                                                   "files_unread": [], "later_unread": [], "link_unread": [],
+                                                   "refuted": 0, "failed": ["bad"]})
 
     def test_failed_first_read_holds_nobody_up(self):
         ctx = self.after_settings({"core": [], "routes": ["core"]})
@@ -1275,7 +1306,8 @@ class TakeTests(NextCase):
         self.assertEqual(self.answers(ctx), {"H1": ("resolved", "open")})
         self.assertEqual(self.finish_all(ctx), ["verify-routes-l1"])
         self.assertEqual(self.verdicts(ctx), {"link-routes-1/F1": "confirmed"})
-        self.assertEqual(health_run.covered(ctx)["files_unread"], ["src/r2.py"])
+        self.assertEqual(health_run.covered(ctx)["files_unread"], [])  # its unit was read before
+        self.assertEqual(health_run.covered(ctx)["link_unread"], ["src/r2.py"])
         self.assertEqual(health_run.close_check(ctx), [])
         self.assertEqual(self.ids(ctx), ["unit-routes-r1"])
         self.assertEqual(ctx.state["tasks"]["unit-routes-r1"]["files"], ["src/r2.py"])
@@ -1310,8 +1342,8 @@ class TakeTests(NextCase):
         self.done(ctx, "unit-core-r2", not_read=["src/b.py", "src/core.py"])
         self.assertEqual(self.ids(ctx), [])
         self.assertEqual(health_run.covered(ctx), {
-            "units_done": 2, "units_total": 2, "units_twice": 0, "files_unread": ["src/b.py", "src/core.py"],
-            "refuted": 0, "failed": []})
+            "units_done": 2, "units_total": 2, "units_twice": 0, "files_unread": [],
+            "later_unread": ["src/b.py", "src/core.py"], "link_unread": [], "refuted": 0, "failed": []})
         health_run.close_check(ctx)
         self.assertEqual(self.ids(ctx), [])
         self.assertEqual(health_run.covered(ctx)["units_twice"], 0)
@@ -1590,20 +1622,44 @@ class TakeMapTests(NextCase):
 class PlanTests(NextCase):
     def test_first_check(self):
         ctx = self.ctx({"core": [], "util": []}, roles={"util": "support"})
-        expected = {"units": 3, "reads": 4, "cost_low": 1.2, "cost_high": 3.2, "first": True}
+        expected = {"units": 3, "reads": 4, "runs": 13, "cost_low": 1.2, "cost_high": 10.4,
+                    "first": True}  # 5 reads at most, a confirmation of each, 2 units that use the settings, the map
         self.assertEqual(health_run.plan(ctx), expected)
         self.ids(ctx)
         self.assertEqual(health_run.plan(ctx), expected)
 
     def test_later_checks(self):
         ctx = self.reviewed_ctx({"core": [], "routes": ["core"]})
-        self.assertEqual(health_run.plan(ctx), {"units": 0, "reads": 0, "cost_low": 0, "cost_high": 0, "first": False})
+        self.assertEqual(health_run.plan(ctx), {"units": 0, "reads": 0, "runs": 0, "cost_low": 0, "cost_high": 0,
+                                                "first": False})
+        core = copy.deepcopy(ctx)
+        self.write("src/core.py", "x = 2\n")
+        got = health_run.plan(core)
+        self.assertEqual((got["reads"], got["runs"]), (2, 8))  # 3 reads, 3 confirmations, `routes`, the map
+        self.write("src/core.py", "x = 1\n")
         self.write("src/routes.py", "x = 2\n")
         got = health_run.plan(ctx)
         self.assertEqual((got["units"], got["reads"], got["first"]), (1, 2, False))
         self.ids(ctx)
         self.finish(ctx, "unit-routes-r1")
-        self.assertEqual(health_run.plan(ctx)["reads"], 1)
+        self.assertEqual((health_run.plan(ctx)["reads"], health_run.plan(ctx)["runs"]), (1, 5))
+
+    def test_no_check_starts_more_agents_than_planned(self):
+        """With a finding in every read, which has all of them confirmed and every unit read a third time."""
+        ctx = self.ctx({"core": [], "routes": ["core"], "a": ["b"], "b": ["a"]})
+        runs, names = health_run.plan(ctx)["runs"], []
+        while True:
+            tasks = health_run.next_tasks(ctx)
+            if not tasks:
+                break
+            for task in tasks:
+                names.append(task["id"])
+                path = {"settings": "pyproject.toml"}.get(task["unit"], "src/%s.py" % task["unit"])
+                more = [finding(path=path, function="f%d" % len(names))] if task["kind"] == "unit" else []
+                self.done(ctx, task["id"], findings=more)
+        self.assertIn("unit-core-r3", names)
+        self.assertIn("link-a-1", names)
+        self.assertLessEqual(len(names), runs)
 
     def test_without_a_map(self):
         ctx = self.ctx(map=None)
@@ -1660,6 +1716,32 @@ class BriefTests(NextCase):
         self.assertIn("`load`: reads", text)
         self.assertEqual(ctx.state["tasks"]["unit-core-r1"]["files"], ["b.py"])
         self.assertLess(text.index("- b.py"), text.index("- a.py"))
+
+    def test_changed_unit_asks_only_about_the_code_it_reads(self):
+        ctx = self.reviewed_ctx(files={"core": ["a.py", "b.py", "c.py"]})
+        ctx.section.open = [ledger_item("H1", "a.py"), ledger_item("H2", "b.py"),
+                            ledger_item("H3", "c.py", evidence=[{"path": "b.py", "line": 1, "code": "", "note": ""}]),
+                            ledger_item("H4", "a.py", function="other"), ledger_item("H5", "c.py")]
+        seen = {path: entry["hash"] for path, entry in ctx.state["files"].items()}
+        for item in ctx.section.open:
+            ctx.state["last_answers"][item["id"]] = {"answer": "still", "key": list(health_run.item_key(item)),
+                                                     "hash": seen[item["path"]]}
+        ctx.state["last_answers"]["H4"]["answer"] = "unchecked"  # nobody knows yet, so it is asked again
+        ctx.state["evidence_files"]["H5"] = {"src/other.py": "what it was"}
+        self.write("b.py", "x = 2\n")
+        text = self.brief(ctx, "unit-core-r1")
+        self.assertEqual(ctx.state["tasks"]["unit-core-r1"]["items"], ["H2", "H3", "H4", "H5"])
+        asked, others = text.split("## Other open items\n")
+        self.assertIn("Old problem H2", asked)
+        self.assertNotIn("Old problem H1", asked)
+        self.assertIn("do not answer them", others)
+        self.assertIn("Old problem H1", others)
+
+    def test_names_of_files_are_written_as_they_are(self):
+        ctx = self.reviewed_ctx(files={"core": ["two  spaces.py", "b.py"]})
+        self.write("two  spaces.py", "x = 2\n")
+        self.assertIn("\n- two  spaces.py\n", self.brief(ctx, "unit-core-r1"))
+        self.done(ctx, "unit-core-r1", not_read=["two  spaces.py"])
 
     def test_ring_is_read_without_each_others_old_summaries(self):
         ctx = self.reviewed_ctx({"a": ["b"], "b": ["a"]})
