@@ -63,8 +63,6 @@ With `autopilot`, add `--move-leftover`. If the output then starts with `MOVED <
 
 Otherwise, if the output starts with `LEFTOVER <n>`, the next `n` lines are files that an earlier check left behind. Show the paths and ask whether they may be deleted. On yes, delete exactly those files and go on; the scan does not have to run again. On no, stop.
 
-The first line after that is `<name>, commit <sha>` (in Korean `<name>, 커밋 <sha>`). Remember `<name>` for step 6.
-
 ### 2. Get the next tasks
 
 ```sh
@@ -75,6 +73,7 @@ It prints one line of JSON:
 
 - `tasks`: at most 6, each with `id`, `kind`, `brief`, `work` and `prompt`. All of them can run at the same time.
 - `done`: true when nothing is left. Go to step 6.
+- `message`: only there when the repository has no files to review; `done` is then true. Tell the human this sentence as it is, and go to step 6 all the same.
 - `plan`: what is still to be read. `first` is true until some code of this repository has been reviewed, `units` is how many groups of files are left, `reads` how many times an agent reads such a group, `cost_low` and `cost_high` the estimate for these reads in dollars.
 
 If it exits 1, the project could not be mapped, or there is no usable scan. Tell the human that the check failed and why, that no code was reviewed, and where the files are. Stop, and do not run `save`.
@@ -132,31 +131,27 @@ A task has failed when its file is refused a second time, when its agent ended w
 health.py take "<Work dir>" --give-up <id> <options>
 ```
 
+In a pane, close the task's pane right after its `take` succeeded or it was recorded as failed: the script has the result by then, so do not wait for `save` as `standalone.md` says. After a first refusal keep it open, since the correction is sent there. Close only panes you opened.
+
 When every task of this round is taken or recorded as failed, go back to step 2.
 
 ### 6. Save
 
-`<HEALTH.md>` is `HEALTH.md` in the folder with the results (see Commands). Run this in one Bash call, with `<name>` from step 1. It saves, prints the report, and then counts by severity what is new, still open and closed:
-
 ```sh
-items() { awk -v s="## <name>" '$0==s{on=1;next} /^## /{on=0} on && /^\| H[0-9]+ \| P[0-2] \|/{print $2, $4}' "<HEALTH.md>" 2>/dev/null; }
-before=$(items)
-health.py save "<Work dir>" <options> || exit 1
-echo "--- counts"
-awk 'NF<2{next} FILENAME==ARGV[1]{was[$1]=$2;next} {print ($1 in was ? "still open" : "new"), $2; delete was[$1]} END{for (i in was) print "closed", was[i]}' <(echo "$before") <(items) | sort | uniq -c
+health.py save "<Work dir>" <options>
 ```
 
-If it exits 1, `HEALTH.md` is unchanged. When the message names tasks that are left, go back to step 2. Otherwise show the message and where the files are; once the human has repaired what it names, the same `/the-factory:check-health` finishes the check.
+It updates `HEALTH.md` and prints the report. The last line, after an empty one, is `COUNTS <json>`. It is for you, for the report in step 7; do not show it.
 
-After a successful save, close the panes you opened and no others.
+On exit 1, when the message names tasks that are still to do, go back to step 2. Otherwise run the same command once more: it finishes what the first one began and never counts anything twice. If it fails again, show the message and where the files are, and stop. When the message names something the human has to repair, say that the same `/the-factory:check-health` finishes the check after that.
 
 ### 7. Report
 
 Write in the human's language, in plain sentences. Someone who has never seen this skill must understand it: say "a group of files", not "unit". Give, in this order:
 
-1. Two or three sentences: how much of the code was reviewed, and what was not and why. Take this from the report's first lines and from its list of what was not checked. If nothing had changed and no agent ran, say that this is the result of the last check.
-2. The counts: new, still open and closed, each by severity, from the lines after `--- counts`. A line that is missing is a zero. P0 is to be fixed now, P1 this week, P2 when that code is touched anyway. "Still open" includes items that this check did not look at again; the report says how many.
-3. The report of `save`, as printed, without the lines from `--- counts` on. It has the ten most serious items with file and line, what the check could not do, and the cost. Change nothing in it, and never turn "no confirmed findings" into "no problems".
+1. One or two sentences on how much of the code was reviewed, from the first lines of the report, and whether anything was left out. The report itself lists what was not checked and why; point to that list instead of retelling it. If nothing had changed and no agent ran, say that this is the result of the last check.
+2. The counts by severity, from the `COUNTS` line: new (`new`), still open (`still_open`) and closed (`resolved` and `gone` added up: the problem is solved, or its file is gone). Each has `P0`, `P1`, `P2` and `total`. P0 is to be fixed now, P1 this week, P2 when that code is touched anyway. If `not_checked` is more than 0, say that this many of the items still open could not be confirmed this time.
+3. The report of `save`, as printed, without the `COUNTS` line. It has the ten most serious items with file and line, what was not checked and why, and the cost. Change nothing in it, and never turn "no confirmed findings" into "no problems".
 4. Where the results are: the full path of `HEALTH.md`. With a home, add that `/the-factory:dashboard` shows the same items under Health. Without a home, say that this is a temporary folder which the system may delete, that nothing is remembered for the next check, and that `/the-factory:init` changes that.
 5. With `autopilot`, one line for each thing you noted: the folder that files of an earlier check were moved to; for a first check, the number of groups and reads and the estimated cost next to the actual cost from the report; a pane that waited for a permission.
 

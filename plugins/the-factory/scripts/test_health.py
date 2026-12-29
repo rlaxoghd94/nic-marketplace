@@ -2254,8 +2254,17 @@ class SkillFile(unittest.TestCase):
                 self.assertIn(option, usage.stdout, name)
 
     def test_names_the_fields_of_next(self):
-        for field in ("tasks", "done", "prompt", "brief", "work", "first", "units", "reads", "cost_low", "cost_high"):
+        for field in ("tasks", "done", "prompt", "brief", "work", "first", "units", "reads", "cost_low", "cost_high",
+                      "message"):
             self.assertIn("`%s`" % field, self.text)
+
+    def test_names_the_counts_of_save(self):
+        line = health.counts_line(dict.fromkeys(("new", "still", "unchecked", "resolved", "gone"), []))
+        word, _, counts = line.partition(" ")
+        self.assertIn("`%s <json>`" % word, self.text)
+        for key in json.loads(counts):
+            self.assertIn("`%s`" % key, self.text)
+        self.assertNotIn("awk", self.text)
 
 
 if __name__ == "__main__":
