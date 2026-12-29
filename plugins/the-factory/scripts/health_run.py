@@ -390,13 +390,15 @@ class Ctx:
     stale: list = field(default_factory=list)  # why the map must be updated
 
 
-def new_task(kind, unit="", read=1, files=(), candidates=(), items=(), why="", status="pending"):
-    """An entry of `state["tasks"]`. A pending one is handed out by the next `next_tasks`. `candidates` are keys of
-    `state["candidates"]`, `items` the ids of the open items that the task answers for or, in `verify`, judges.
-    `why` tells the tasks of a kind apart: missing, stale or fixes for `map`; review, continued or again for `unit`;
-    the changed summary lines for `link`."""
-    return {"kind": kind, "unit": unit, "read": read, "status": status, "files": list(files),
-            "candidates": list(candidates), "items": list(items), "why": why}
+def new_task(kind, unit="", read=1, hashes=None, files=(), candidates=(), items=(), why=""):
+    """An entry of `state["tasks"]`, not handed out yet. `hashes` are the files a `unit` task reads with their content
+    hash of now, `files` the changed evidence files of a `link`. `candidates` are keys of `state["candidates"]`, `items`
+    the ids of the open items that the task answers for or, in `verify`, judges. `why` tells the tasks of a kind apart:
+    missing, stale or fixes for `map`; review, continued or again for `unit`; the changed summary lines for `link`.
+    `replaced` is set on the reads of a unit when a map update has it read from the start again."""
+    return {"kind": kind, "unit": unit, "read": read, "status": "pending", "files": list(hashes or files),
+            "hashes": dict(hashes or {}), "candidates": list(candidates), "items": list(items), "why": why,
+            "replaced": False}
 
 
 def free_id(state, stem, number=1):
@@ -417,24 +419,29 @@ def unit_files(state, unit):
     return sorted(path for path, entry in state["files"].items() if entry["unit"] == unit)
 
 
+def hashes_now(ctx, paths):
+    """path -> content hash of the files that are there."""
+    found = {path: file_hash(os.path.join(ctx.top, path)) for path in paths}
+    return {path: value for path, value in found.items() if value}
+
+
 def changed_files(ctx, unit):
-    """The files of the unit whose content nobody has read. One that is gone cannot be read."""
-    out = []
-    for path in unit_files(ctx.state, unit):
-        now = file_hash(os.path.join(ctx.top, path))
-        if now and now != ctx.state["files"][path]["hash"]:
-            out.append(path)
-    return out
+    """path -> content hash of now for the files of the unit whose content nobody has read."""
+    files = ctx.state["files"]
+    return {path: value for path, value in hashes_now(ctx, unit_files(ctx.state, unit)).items()
+            if value != files[path]["hash"]}
 
 
 def unit_tasks(state, unit):
-    return [task for task in state["tasks"].values() if task["kind"] == "unit" and task["unit"] == unit]
+    """id -> task for the reads of the unit that count in this check."""
+    return {name: task for name, task in state["tasks"].items()
+            if task["kind"] == "unit" and task["unit"] == unit and not task["replaced"]}
 
 
 def first_read_over(state, unit):
     """Whether the unit's first read of this check is done or has failed. A map update that gives the unit other files
-    sets `reads` to 0, and with that asks for one more."""
-    firsts = [task for task in unit_tasks(state, unit) if task["read"] == 1 and task["why"] != "continued"]
+    sets `reads` to 0 and `failed` to False, and with that asks for one more."""
+    firsts = [task for task in unit_tasks(state, unit).values() if task["read"] == 1 and task["why"] != "continued"]
     entry = state["units"][unit]
     return bool(firsts) and all(task["status"] != "out" for task in firsts) and bool(entry["reads"] or entry["failed"])
 
@@ -445,27 +452,26 @@ def is_waiting(ctx, unit):
 
 
 def files_to_continue(ctx, unit):
-    """The files that the first read left, while there is a try left for them."""
+    """path -> content hash of the files that the first read left, while there is a try left for them."""
     entry = ctx.state["units"][unit]
-    firsts = [task["status"] for task in unit_tasks(ctx.state, unit) if task["read"] == 1]
+    firsts = [task["status"] for task in unit_tasks(ctx.state, unit).values() if task["read"] == 1]
     if not entry["pending"] or entry["continued"] >= MAX_CONTINUE or "done" not in firsts or "failed" in firsts:
-        return []
-    return [path for path in changed_files(ctx, unit) if path in entry["pending"]]
+        return {}
+    return {path: value for path, value in changed_files(ctx, unit).items() if path in entry["pending"]}
 
 
 def wanted_reads(state, unit):
     """How many times the unit is read: once more than twice when the second read found something that was confirmed."""
     if state["units"][unit]["role"] not in DEEP_ROLES:
         return 1
-    seconds = {name for name, task in state["tasks"].items()
-               if task["kind"] == "unit" and task["unit"] == unit and task["read"] == 2}
+    seconds = {name for name, task in unit_tasks(state, unit).items() if task["read"] == 2}
     more = any(c["task"] in seconds and c["verdict"] == "confirmed" for c in state["candidates"].values())
     return MAX_READS if more else MAX_READS - 1
 
 
 def later_read(state, unit):
     """The number of the later read that is due, or 0. Only a unit read in this check is read again."""
-    tasks = unit_tasks(state, unit)
+    tasks = unit_tasks(state, unit).values()
     number = state["units"][unit]["reads"] + 1
     if all(task["status"] != "done" for task in tasks) or any(task["status"] == "failed" and task["read"] > 1
                                                               for task in tasks):
@@ -489,18 +495,20 @@ def next_unit_task(ctx, unit, waiting):
                      if unit in ring), {unit})
         if any(need in waiting and need not in ring for need in state["units"][unit]["needs"]):
             return None
-        task = new_task("unit", unit, files=changed_files(ctx, unit), items=[i["id"] for i in items], why="review")
+        task = new_task("unit", unit, hashes=changed_files(ctx, unit), items=[i["id"] for i in items], why="review")
         first = "unit-%s-r1" % unit
         return (first if first not in state["tasks"] else free_id(state, first + "c")), task
-    files = files_to_continue(ctx, unit)
-    if files:
+    left = files_to_continue(ctx, unit)
+    if left:
         answers = {name: answer["answer"] for name, answer in state["answers"].items()}
         items = [i["id"] for i in items if answers.get(i["id"], "unchecked") == "unchecked"]
-        return free_id(state, "unit-%s-r1c" % unit), new_task("unit", unit, files=files, items=items, why="continued")
+        return free_id(state, "unit-%s-r1c" % unit), new_task("unit", unit, hashes=left, items=items, why="continued")
     number = later_read(state, unit)
     if number:
-        files = sorted({path for task in unit_tasks(state, unit) for path in task["files"] if path in state["files"]})
-        return free_id(state, "unit-%s-r" % unit, number), new_task("unit", unit, number, files, why="again")
+        read = {path for task in unit_tasks(state, unit).values() for path in task["files"]}
+        hashes = hashes_now(ctx, [path for path in unit_files(state, unit) if path in read])
+        if hashes:
+            return free_id(state, "unit-%s-r" % unit, number), new_task("unit", unit, number, hashes, why="again")
     return None
 
 
@@ -540,10 +548,10 @@ def ready_tasks(ctx):
         if ctx.map is None:
             return {}
     waiting = {unit for unit in state["units"] if is_waiting(ctx, unit)}
-    # Left over from the last check: a later read of a unit that is now read from the start, or a unit that is gone.
-    out = {name: task for name, task in state["tasks"].items() if task["status"] == "pending"
-           and not (task["kind"] == "unit" and task["unit"] in waiting)
-           and (task["kind"] == "verify" or task["unit"] in state["units"])}
+    # Only links are made before they are handed out. The first read of the unit comes before them; a map update can
+    # have taken the unit away.
+    out = {name: task for name, task in state["tasks"].items()
+           if task["status"] == "pending" and task["unit"] in state["units"] and task["unit"] not in waiting}
     out.update(next_verify_tasks(ctx))
     out.update(filter(None, (next_unit_task(ctx, unit, waiting) for unit in state["units"])))
     if not out and state["map_fixes"] and all(task["why"] != "fixes" for task in maps):
@@ -556,9 +564,8 @@ def hand_out(ctx, name, task):
     state = ctx.state
     if task["why"] == "review":
         state["units"][task["unit"]].update(reads=0, continued=0, pending=[], failed=False)
-        for other in [other for other, old in state["tasks"].items() if old["status"] == "pending"
-                      and old["kind"] == "unit" and old["unit"] == task["unit"]]:
-            del state["tasks"][other]
+        for old in unit_tasks(state, task["unit"]).values():
+            old["replaced"] = True
     elif task["why"] == "continued":
         state["units"][task["unit"]]["continued"] += 1
     if task["kind"] == "link":
@@ -609,12 +616,40 @@ def plan(ctx):
     for unit, entry in state["units"].items():
         if is_waiting(ctx, unit):
             left.append(1 if entry["role"] not in DEEP_ROLES else MAX_READS - 1)
-        elif later_read(state, unit) or any(task["status"] in ("out", "pending") for task in unit_tasks(state, unit)):
+        elif later_read(state, unit) or any(task["status"] == "out" for task in unit_tasks(state, unit).values()):
             left.append(wanted_reads(state, unit) - entry["reads"])
     reads = sum(left)
     low, high = (round(reads * cost, 2) for cost in COST_PER_READ)
     return {"units": sum(1 for n in left if n), "reads": reads, "cost_low": low, "cost_high": high,
-            "first": not any(entry["hash"] for entry in state["files"].values())}
+            "first": not (any(entry["hash"] for entry in state["files"].values())
+                          or any(entry["summary_key"] for entry in state["units"].values()))}
+
+
+def start_check(ctx):
+    """For every `scan`: a map that failed is tried again. A check that was cut off keeps its other tasks."""
+    tasks = ctx.state["tasks"]
+    failed = [name for name, task in tasks.items() if task["kind"] == "map" and task["status"] == "failed"]
+    for name in failed:
+        del tasks[name]
+    if failed:
+        store_state(ctx.folder, ctx.state)
+
+
+def close_check(ctx):
+    """For the end of `save`, once the ledger is written: forgets the tasks of the check, so that the next one starts
+    anew. A unit with a later read, a `verify` or a `link` that failed is marked as not reviewed. Returns those units.
+    The files that a failed first read or continued read left have no hash of their content, so they need no mark."""
+    state = ctx.state
+    marked = sorted({task["unit"] for task in state["tasks"].values() if task["status"] == "failed"
+                     and not task["replaced"] and (task["kind"] in ("verify", "link") or task["why"] == "again")
+                     and task["unit"] in state["units"]}, key=by_number)
+    for unit in marked:
+        state["units"][unit]["reads"] = 0
+        for path in unit_files(state, unit):
+            state["files"][path]["hash"] = ""
+    state.update(tasks={}, candidates={}, answers={})
+    store_state(ctx.folder, state)
+    return marked
 
 
 # Briefs
@@ -696,7 +731,7 @@ def unit_brief(ctx, task):
     if continued:
         return out + part("Summary so far", fenced(summary), "Another agent read the other files and wrote this. Write "
                           "only the lines that the files to read add or correct.")
-    return out + part("Previous summary", fenced(summary), "The files to read changed after this was written. Write "
+    return out + part("Previous summary", fenced(summary), "From an earlier review of this unit. Write "
                       "the whole summary again. Copy word for word every line whose behaviour is the same; only the "
                       "place after ` @ ` may differ.")
 
