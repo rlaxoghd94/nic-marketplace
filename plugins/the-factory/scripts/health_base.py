@@ -21,6 +21,18 @@ class ResultError(HealthError):
         self.what, self.detail = what, detail
 
 
+class Count(int):
+    """A number in a text: `{n} file{n:s}` is "1 file" and "2 files", `branch{n:es}` the same with "es"."""
+
+    def __format__(self, spec):
+        return ("" if self == 1 else spec) if spec in ("s", "es") else super().__format__(spec)
+
+
+def say(template, **values):
+    """A STR template with its values."""
+    return template.format(**{key: Count(v) if type(v) is int else v for key, v in values.items()})
+
+
 def git(top, *args, stdin=None):
     out = subprocess.run(["git", "-C", top] + list(args), input=stdin, capture_output=True, encoding="utf-8",
                          errors="replace")

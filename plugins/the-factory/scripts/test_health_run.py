@@ -365,7 +365,7 @@ class StateTests(Case):
             "files": {}, "units": {},
             "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
             "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True,
-            "name": "", "costs_partial": False, "unread": []})
+            "name": "", "costs_partial": False, "unread": [], "last_answers": {}, "saved": {}})
 
     def test_the_empty_state_is_not_shared(self):
         health_run.load_state(self.folder)["costs"]["map"] = 1.0

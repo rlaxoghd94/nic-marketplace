@@ -98,12 +98,13 @@ def parse_base(line):
     return None
 
 
-def parse_map(text):
+def parse_map(text, lang=None):
     """The Map in `text`, its titles in either language. Raises HealthError("map.md:<line>: ...") rather than lose a
-    line."""
+    line, in `lang` or else in the language of the titles."""
     lines = [line.rstrip() for line in text.split("\n")]
     headings = {"## " + s[part]: part for s in STR.values() for part in ("purpose", *TABLES, "fixes")}
-    s = STR["ko" if any("## " + STR["ko"][part] in lines for part in ("purpose", *TABLES, "fixes")) else "en"]
+    s = STR[lang or ("ko" if any("## " + STR["ko"][part] in lines for part in ("purpose", *TABLES, "fixes"))
+                     else "en")]
 
     def refuse(number, reason=s["bad_line"]):
         raise HealthError("map.md:%d: %s" % (number, reason))

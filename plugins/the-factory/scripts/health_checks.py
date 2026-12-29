@@ -8,7 +8,7 @@ import os
 import sys
 import warnings
 
-from health_base import read_lines
+from health_base import read_lines, say
 from health_units import components, readable
 
 LONG_LINES = 80
@@ -40,7 +40,7 @@ BRANCHES = tuple(getattr(ast, name) for name in ("If", "For", "AsyncFor", "While
 
 STR = {
     "en": {
-        "lint_title": "{rule} · {n} places",
+        "lint_title": "{rule} · {n} place{n:s}",
         "lint_problem": "Places where the linter reports a violation of `{rule}`: {n}.",
         "lint_problem_unnamed": "Places where the linter reports a problem without a rule name: {n}.",
         "lint_fix": "Fix the places, or turn the rule off in the linter's settings if the project does not want it.",
@@ -51,7 +51,7 @@ STR = {
                          "others: {areas}.",
         "cycle_fix": "Move what several of them need into an area that imports none of them, or remove the imports of "
                      "one direction.",
-        "long_title": "`{function}()` is {lines} lines with {branches} branches",
+        "long_title": "`{function}()` is {lines} line{lines:s} with {branches} branch{branches:es}",
         "long_note": "lines {start}-{end}",
         "long_problem": "The function is over the limit of {max_lines} lines or {max_branches} branches, so it is hard "
                         "to read and to test in full.",
@@ -130,7 +130,7 @@ def lint_items(top, lint, lang="en", keep=()):
         evidence = [place(path, line, line_text(read_lines(top, path), line), message)
                     for path, line, message, _ in sorted(rules[rule])[:LINT_PLACES]]
         problem = s["lint_problem_unnamed" if rule == "-" else "lint_problem"].format(rule=rule, n=n)
-        items.append(make_item("lint", "-", rule, s["lint_title"].format(rule=rule, n=n), problem, s["lint_fix"],
+        items.append(make_item("lint", "-", rule, say(s["lint_title"], rule=rule, n=n), problem, s["lint_fix"],
                                evidence, n, rerun))
     return in_order(items), len(ranked) - len(shown)
 
@@ -229,7 +229,7 @@ def long_function_items(top, paths, churn, lang="en"):
             problem += s["long_churn"].format(n=churn[path], days=CHURN_DAYS)
         for name, (length, count, node) in long_functions(tree).items():
             note = s["long_note"].format(start=node.lineno, end=node.end_lineno)
-            title = s["long_title"].format(function=name, lines=length, branches=count)
+            title = say(s["long_title"], function=name, lines=length, branches=count)
             items.append(make_item("complexity", path, name, title, problem, s["long_fix"],
                                    [place(path, node.lineno, line_text(lines, node.lineno), note)], 1))
     return in_order(items), unparsed

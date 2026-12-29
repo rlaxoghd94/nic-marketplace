@@ -45,9 +45,10 @@ EMPTY_STATE = {
     "version": 1, "map_commit": "", "setting_hashes": {}, "map_fixes": [], "map_left": [], "files": {},
     "units": {}, "tasks": {}, "candidates": {}, "answers": {}, "refuted": [], "evidence_files": {}, "suggestions": [],
     "costs": {"map": 0.0, "unit": 0.0, "verify": 0.0, "link": 0.0}, "first": True,
-    # Of health.py: the repository's name, whether the cost of some agent is unknown, and the files that nobody read in
-    # full in the last check that ran agents. A state from before them does not have them.
-    "name": "", "costs_partial": False, "unread": [],
+    # Of health.py; `close_check` leaves them alone. The repository's name, whether the cost of some agent is unknown,
+    # the files that nobody read in full in the last check that ran agents, the last answer about each open item as
+    # {"answer", "key"}, and what `save` still has to do once the ledger is written. An older state may lack them.
+    "name": "", "costs_partial": False, "unread": [], "last_answers": {}, "saved": {},
 }
 
 # The reasons of a ResultError by its `what`, and of an unreadable state.

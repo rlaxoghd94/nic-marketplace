@@ -2,10 +2,13 @@
 
     python3 -m unittest discover -s scripts -p 'test_health.py' -v
 """
+import contextlib
+import io
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -752,7 +755,8 @@ class Lint(FakeTools):
             {"ruleId": None, "line": 1, "message": "Parsing error"}]}]), code=1)
         got = self.lint(files=["b.js"])
         self.assertEqual([(h["path"], h["line"], h["rule"]) for h in got["hits"]],
-                         [("b.js", 1, "no-undef"), ("b.js", 1, "-")])
+                         [("b.js", 1, "no-undef")])
+        self.assertEqual(got["broken"], ["b.js"])
         self.assertEqual((got["source"], got["ok"], got["skipped"]), ("repo", False, []))
         self.assertEqual(self.calls("eslint"), [["--format", "json", "."]])
 
@@ -761,6 +765,13 @@ class Lint(FakeTools):
         self.eslint("Oops: bad config\n", code=2)
         got = self.lint(files=["b.js"])
         self.assertEqual((got["ok"], got["hits"], got["tail"]), (False, [], "Oops: bad config"))
+
+    def test_syntax_errors_are_no_finding(self):
+        for line in ("a.py:1:7: invalid-syntax: Expected", "a.py:1:7: SyntaxError: Expected",
+                     "a.py:1:7: E999 SyntaxError: x", "a.py:1:0: E0001: Parsing failed",
+                     "a.py:1: error: invalid syntax  [syntax]"):
+            got = self.lint("echo '%s'; echo 'a.py:3:1: F841 x'; exit 1" % line)
+            self.assertEqual(([h["rule"] for h in got["hits"]], got["broken"]), (["F841"], ["a.py"]), line)
 
     def test_two_repo_linters_are_joined(self):
         self.commit({"b.js": "x\n", "eslint.config.js": "", "ruff.toml": ""})
@@ -1171,6 +1182,51 @@ class Flow(Check):
             self.put(broken, text)
         self.assertEqual(self.read(path), good)
 
+    def test_repository_without_files_to_review(self):
+        self.repo = os.path.join(self.home, "pics")
+        self.init(self.repo)
+        self.commit({"a.png": "x\n"})
+        nothing = self.s["sum_nothing"].format(name="pics")
+        self.assertIn(nothing, self.run_health("scan"))
+        got = self.next()
+        self.assertEqual((got["tasks"], got["done"], got["message"]), ([], True, nothing))
+        out = self.run_health("save")
+        self.assertIn(self.s["cov_none"], out)
+        ledger = self.read(self.ledger)
+        self.assertIn("## pics\n", ledger)
+        self.assertIn(self.s["nothing"], ledger)
+        self.assertNotIn(self.s["covered"], ledger)
+        self.run_health("scan")
+        self.run_health("save")
+        self.assertEqual(self.read(self.ledger), ledger)
+
+    def test_files_to_review_that_all_went_away(self):
+        self.full_check()
+        for name in os.listdir(self.repo):
+            if name != ".git":
+                sh(self.repo, "git", "rm", "-rqf", name)
+        self.commit({"a.png": "x\n"})
+        self.run_health("scan")
+        self.assertEqual(self.ids(), [])
+        self.run_health("save")
+        self.assertEqual(self.section().status, health.NOTHING)
+
+    def test_messages_have_one_language(self):
+        self.base = os.path.join(self.scratch(), ".the-factory")
+        self.repo = os.path.join(self.scratch(), "api")
+        self.init(self.repo)
+        self.commit({"a.py": "x = 1\n"})
+        self.options = ["--dir", self.base, "--lang", "ko"]
+        self.full_check()
+        self.run_health("scan")
+        for name in ("HEALTH.md", "health/api/map.md", "health/api/state.json"):
+            path = os.path.join(self.base, name)
+            good = self.read(path)
+            for bad in (good + "oops\n", "## api\noops\n"):
+                self.put(path, bad)
+                self.assertRegex(self.command("save")[2], "[가-힣]", name)
+            self.put(path, good)
+
     def test_two_repositories_with_one_folder_name(self):
         self.full_check()
         path = os.path.join(self.base, "health", "api", "state.json")
@@ -1338,7 +1394,7 @@ class Scan(Check):
         self.base = os.path.join(self.scratch(), ".the-factory")
         self.options = ["--dir", self.base, "--lang", "ko"]
         out = self.full_check()
-        self.assertTrue(out.rstrip().endswith(self.s["rep_forgotten"]), out)
+        self.assertRegex(out, re.escape(self.s["rep_forgotten"]) + r"\n\nCOUNTS \{.*\}\n$")
         self.assertEqual(self.files(self.base), ["HEALTH.md", "health/api/map.md", "health/api/state.json",
                                                  "health/api/units/root.md"])
         self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--ignored"), "")
@@ -1495,6 +1551,57 @@ class Tools(Check):
         self.quiet_check()
         self.assertEqual(self.items(source="lint"), [])
 
+    def test_syntax_error_does_not_close_lint_items(self):
+        for ignored in (True, False):
+            with self.subTest(ignored=ignored):
+                shutil.rmtree(os.path.join(self.base, "health"), ignore_errors=True)
+                if os.path.exists(self.ledger):
+                    os.remove(self.ledger)
+                self.write("a.py", "def f():\n    x = 1\n")
+                self.ruff("a.py:2:5: F841 x\n", code=1)
+                self.full_check()
+                if ignored:
+                    self.run_health("ignore", "H1", "--reason", "의도")
+                before = self.section()
+                self.write("a.py", "def f(:\n    x = 1\n")
+                self.ruff("a.py:1:7: invalid-syntax: Expected a parameter\n", code=1)
+                out = self.full_check()
+                self.assertEqual((self.section().open, self.section().ignored), (before.open, before.ignored))
+                self.assertIn(self.s["left_broken"].format(paths="a.py"), out.split(self.s["sum_skipped"])[1])
+                self.assertIn(self.s["sum_lint_broken"], out)
+                for title in ("rep_resolved", "rep_ignored_gone"):
+                    self.assertNotIn("## " + self.s[title], out)
+                self.write("a.py", "def f():\n    x = 1\n")
+                self.ruff("a.py:2:5: F841 x\n", code=1)
+                self.full_check()
+                now = self.section()
+                self.assertEqual(([i["id"] for i in now.open], [i["id"] for i in now.ignored]),
+                                 ([], ["H1"]) if ignored else (["H1"], []))
+                self.assertEqual(now.next_id, 2)
+
+    def test_syntax_error_says_nothing_about_another_language(self):
+        self.commit({"ruff.toml": "", "eslint.config.js": "", "b.js": "x\n", ".gitignore": "node_modules\n"})
+        self.ruff("a.py:1:1: F841 x\n", code=1)
+        found = [{"filePath": os.path.join(self.repo, "b.js"), "messages": [
+            {"ruleId": "semi", "line": 1, "message": "m"}]}]
+        self.eslint(json.dumps(found), code=1)
+        self.full_check()
+        self.write("a.py", "def f(:\n")
+        self.ruff("a.py:1:7: invalid-syntax: x\n", code=1)
+        self.eslint("[]")
+        self.full_check()
+        self.assertEqual([i["function"] for i in self.items(source="lint")], ["F841"])
+
+    def test_places_that_a_syntax_error_leaves_do_not_shrink_an_item(self):
+        self.commit({"b.py": "x = 1\n"})
+        self.ruff("a.py:1:1: F841 x\nb.py:1:1: F841 x\n", code=1)
+        self.full_check()
+        before = self.items(source="lint")
+        self.write("a.py", "def f(:\n")
+        self.ruff("a.py:1:7: invalid-syntax: x\nb.py:1:1: F841 x\n", code=1)
+        self.full_check()
+        self.assertEqual(self.items(source="lint"), before)
+
     def test_only_the_items_of_the_linter_that_ran_can_go(self):
         self.commit({"ruff.toml": "", "eslint.config.js": "", "b.js": "x\n", ".gitignore": "node_modules\n"})
         self.ruff("a.py:1:1: F841 x\n", code=1)
@@ -1601,7 +1708,191 @@ class Save(Check):
         self.write("lib/b.py", "x = 2\n")
         out = self.full_check()
         self.assertEqual(self.section().open, [item()])
-        self.assertIn("- H3 [아직 있음] ", out)
+        self.assertIn("- H3 [이번에 확인 안 함] ", out)  # nobody was ever asked about it
+        self.assertIn(self.s["why_unasked"], out)
+
+    def test_item_is_still_there_only_for_code_that_was_read(self):
+        self.found(item())
+        self.edit()
+        out = self.full_check(failed=["unit-src-r1"])
+        self.assertIn("- H3 [이번에 확인 안 함] ", out)
+        self.assertIn(self.s["why_changed"], out)
+        self.assertEqual(self.counts(out)["not_checked"], 1)
+        self.assertIn("- H3 [아직 있음] ", self.full_check())
+        self.assertIn("- H3 [아직 있음] ", self.quiet_check())
+
+    def test_unchecked_answer_is_remembered(self):
+        self.found(item())
+        self.edit()
+        self.full_check(unit_src_r1={"answers": {"H3": "unchecked"}})
+        self.assertEqual(self.state()["answers"], {})
+        self.assertEqual(self.state()["last_answers"]["H3"]["answer"], "unchecked")
+        for _ in range(2):
+            out = self.quiet_check()
+            self.assertIn("- H3 [이번에 확인 안 함] ", out)
+            self.assertIn(self.s["why_told"], out)
+
+    def test_refuted_resolution_counts_as_still_there(self):
+        self.found(item())
+        self.edit()
+        self.full_check(unit_src_r1={"answers": {"H3": "resolved"}}, verify={"verdicts": {"H3": "refuted"}})
+        self.assertIn("- H3 [아직 있음] ", self.quiet_check())
+
+    def test_changed_evidence_that_nobody_looked_at(self):
+        self.commit({"lib/b.py": "x = 1\n"})
+        self.full_check(unit_src_r1={"findings": [self.finding(more=["lib/b.py:1"])]})
+        self.write("lib/b.py", "x = 2\n")
+        out = self.full_check(failed=["link"])
+        self.assertIn("- H1 [이번에 확인 안 함] ", out)
+        self.assertIn(self.s["why_evidence"], out)
+
+    def test_answer_is_forgotten_when_a_person_points_the_item_elsewhere(self):
+        self.full_check(unit_src_r1={"findings": [self.finding()]})
+        section = self.section()
+        section.open[0]["function"] = "run"
+        health.store_section(self.home, "api", section, "ko")
+        self.assertIn("- H1 [이번에 확인 안 함] ", self.quiet_check())
+
+    # code that nobody read
+
+    def test_file_that_came_after_the_scan_is_not_read(self):
+        self.commit({"lib/b.py": "x = 1\n"})
+        self.run_health("scan")
+        self.agents()
+        self.write("lib/new.py", "x = 1\n")
+        out = self.run_health("save")
+        self.assertNotIn("코드 전체", out)
+        self.assertIn("lib/new.py", out.split(self.s["sum_skipped"])[1])
+        self.assertEqual(self.section().status, "1")
+        self.full_check()
+        self.assertEqual((self.tasks, self.section().status), (["unit-lib-r1"], "0"))
+
+    def test_file_that_changed_after_its_unit_was_read_is_not_read(self):
+        for scan_again in (True, False):
+            self.run_health("scan")
+            self.agents()
+            self.edit("# %s\n" % scan_again)
+            if scan_again:
+                self.run_health("scan")
+            self.assertEqual(self.ids(), [])
+            out = self.run_health("save")
+            self.assertNotIn("코드 전체", out)
+            self.assertIn("src/a.py", out.split(self.s["sum_skipped"])[1])
+            self.assertEqual(self.section().status, "1")
+            self.full_check()
+            self.assertEqual((self.tasks[0], self.section().status), ("unit-src-r1", "0"))
+            self.edit("# next\n")
+
+    def test_test_files_do_not_count_as_not_read(self):
+        self.roles["tests"] = "test"
+        self.commit({"tests/t.py": "x = 1\n"})
+        self.full_check()
+        self.assertEqual(self.section().status, "0")
+
+    def test_later_check_says_how_much_it_read(self):
+        self.commit({"lib/b.py": "x = 1\n"})
+        self.assertIn("본 범위: 코드 전체(묶음 3개)를 한 번 읽었고, 그중 1개는 두 번 이상 읽었습니다.\n", self.full_check())
+        self.edit()
+        out = self.full_check()
+        self.assertIn(self.s["cov_now"].format(total=3, now=1, twice=0) + "\n" + self.s["cov_same"].format(n=2), out)
+        self.assertNotIn("코드 전체", out)
+
+    # a save that was cut off
+
+    def in_process(self, *args):
+        """A command in this process, so that parts of it can be made to fail."""
+        before = signal.getsignal(signal.SIGTERM)
+        self.addCleanup(signal.signal, signal.SIGTERM, before)
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                health.main([*args, self.repo])
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def cut_off_save(self, target, name, code):
+        """The report of a `save` that fails in `name`, for a check with something new and something resolved."""
+        self.found(item(), item(id="H4", function="run"))
+        self.edit()
+        self.replies = {"unit-src-r1": {"answers": {"H4": "resolved"},
+                                        "findings": [self.finding(function="-", title="새 것")]}}
+        self.run_health("scan")
+        self.agents()
+        with mock.patch.object(target, name, side_effect=OSError("disk")):
+            got, out = self.in_process("save")
+        self.assertEqual(got, code)
+        return out
+
+    def test_save_cut_off_after_the_ledger(self):
+        for target, name in ((health.health_run, "close_check"), (health.shutil, "rmtree")):
+            with self.subTest(name):
+                if os.path.exists(self.ledger):
+                    shutil.rmtree(os.path.join(self.base, "health"))
+                    os.remove(self.ledger)
+                first = self.cut_off_save(target, name, 1)
+                self.assertEqual(self.counts(first)["new"]["total"], 1)
+                ledger = self.read(self.ledger)
+                self.assertTrue(self.next()["done"] if os.path.exists(self.work) else True)
+                self.assertEqual(self.run_health("save"), first)
+                self.assertEqual(self.read(self.ledger), ledger)
+                self.assertEqual((self.state()["tasks"], self.state()["saved"], os.path.exists(self.work)),
+                                 ({}, {}, False))
+                self.quiet_check()
+
+    def test_save_cut_off_before_the_ledger(self):
+        self.assertEqual(self.cut_off_save(health, "store_section", 1), "")
+        self.assertEqual([i["checks"] for i in self.section().open], [1, 1])
+        out = self.run_health("save")
+        self.assertEqual((self.counts(out)["new"]["total"], self.counts(out)["resolved"]["total"]), (1, 1))
+        self.assertEqual([(i["id"], i["checks"]) for i in self.section().open], [("H3", 2), ("H5", 1)])
+
+    def test_scan_finishes_a_save_that_was_cut_off(self):
+        self.cut_off_save(health.health_run, "close_check", 1)
+        ledger = self.read(self.ledger)
+        self.run_health("ignore", "H3", "--reason", "의도")  # a person goes on meanwhile
+        self.run_health("scan")
+        self.assertEqual((self.ids(), self.state()["saved"]), ([], {}))
+        self.run_health("save")
+        self.assertNotEqual(self.read(self.ledger), ledger)
+        self.assertEqual([i["id"] for i in self.section().ignored], ["H3"])
+
+    # what the skill reads
+
+    def counts(self, out):
+        last = out.rstrip("\n").split("\n")[-1]
+        self.assertTrue(last.startswith("COUNTS "), last)
+        return json.loads(last[len("COUNTS "):])
+
+    def test_counts(self):
+        self.commit({"src/only.py": "def load():\n    pass\n"})
+        self.found(item(id="H1", severity="P0"), item(id="H2", severity="P2", function="run"),
+                   item(id="H4", function="-"), item(id="H5", path="src/only.py"), next_id=6)
+        os.remove(os.path.join(self.repo, "src/only.py"))
+        self.commit({})
+        self.edit()
+        out = self.full_check(unit_src_r1={"answers": {"H2": "resolved", "H4": "unchecked"},
+                                           "findings": [self.finding(kind="security")]})
+
+        def numbers(*values):
+            return dict(zip(("P0", "P1", "P2", "total"), values))
+        self.assertEqual(self.counts(out), {
+            "new": numbers(0, 1, 0, 1), "still_open": numbers(1, 1, 0, 2), "resolved": numbers(0, 0, 1, 1),
+            "gone": numbers(0, 1, 0, 1), "not_checked": 1})
+        self.assertEqual(self.counts(self.quiet_check())["still_open"], numbers(1, 2, 0, 3))
+
+    # items and repositories that no agent looks at
+
+    def test_old_items_on_files_that_are_in_no_unit(self):
+        self.roles["tests"] = "test"
+        self.commit({"tests/t.py": "def load():\n    pass\n"})
+        self.found(item(path="tests/t.py"), item(id="H4"))
+        self.edit()
+        for out in (self.full_check(), self.quiet_check()):
+            self.assertEqual(out.count(self.s["left_old"].format(n=1, ids="H3")), 1)
+            self.assertIn("- H3 [이번에 확인 안 함] ", out)
+        self.profile_lint("-", "en")
+        self.assertIn("1 older item on files that this check does not review: H3. ", self.quiet_check())
 
     def test_finding_beats_a_resolved_answer(self):
         self.found(item(severity="P2", function="load()", problem="옛 문제"))
@@ -1767,7 +2058,7 @@ class Save(Check):
         self.roles["src"] = "entry"
         out = self.full_check(unit_src_r2={"not_read": ["src/a.py"]})
         self.assertEqual(self.section().status, "1")
-        self.assertIn("그중 1개는 두 번", out)  # the other one
+        self.assertIn("묶음 2개 중 1개를 이번에 읽었고, 그중 1개는 두 번", out)
         before = self.read(self.ledger)
         self.quiet_check()
         self.assertEqual(self.read(self.ledger), before)
@@ -1813,12 +2104,14 @@ class Save(Check):
                                            "suggestions": [("src/a.py", "-", "줄이기 %d" % n) for n in range(3)]},
                               unit_root_r1={"suggestions": [("a.py", "-", "그만")]})
         s = self.s
-        wanted = ["본 범위: 코드 전체(묶음 2개)를 한 번 읽었고, 그중 1개는 두 번 이상 읽었습니다.\n",
+        wanted = ["본 범위: 묶음 2개 중 1개를 이번에 읽었고, 그중 0개는 두 번 이상 읽었습니다.\n",
+                  "다시 읽지 않은 묶음 1개.\n",
                   "확인에서 기각된 후보 0개.", s["rep_summary"].format(new=1, still=2, unchecked=0, resolved=1, ignored=0),
                   "## P1", "H5 [새로 생김]", "H2 [아직 있음]", "## P2", "H1", "## 해결됨", "H4", "looked",
                   "## " + s["rep_suggestions"], "줄이기 2", s["sum_lint_none"],
                   "대상: 영역 2개(파일 2개), 프로젝트 설정 0개\n", "지도: .the-factory/health/api/map.md\n",
-                  s["sum_skipped"], s["skip_no_linter"], s["not_tests"], s["not_dependencies"], "에이전트 비용: "]
+                  s["sum_skipped"], s["skip_no_linter"], s["not_tests"], s["not_dependencies"], "에이전트 비용: ",
+                  "\n\nCOUNTS {"]
         at = -1
         for text in wanted:
             self.assertIn(text, out[at + 1:])
