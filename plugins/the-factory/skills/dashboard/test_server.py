@@ -407,6 +407,216 @@ class HumanViewTests(unittest.TestCase):
         self.assertEqual([k["title"] for k in t["tasks"]], [None] * 4)
 
 
+# Two sections as scripts/health.py writes them, one per language.
+KO_LEDGER = """\
+## api
+마지막 점검: 2026-12-29, 커밋 abc1234, 에이전트 비용 $1.20, 다음 ID H11
+검토 상태: 못 읽은 파일 2개
+
+### 열린 항목
+| ID | 심각도 | 제목 | 위치 | 종류 | 찾은 방법 | 처음 발견 | 열린 점검 수 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| H7 | P0 | 만료된 토큰이 통과함 | `auth/jwt.py` verify | security | review | 2026-12-21 | 2 |
+| H10 | P2 | F841 · 43곳 | `-` F841 | maintenance | lint | 2026-12-29 | 1 |
+
+### 무시한 항목
+| ID | 위치 | 종류 | 찾은 방법 | 이유 |
+| --- | --- | --- | --- | --- |
+| H2 | `a.py` - | maintenance | review | 그대로 둠 |
+
+### 항목 상세
+
+#### H7
+문제: `verify`가 `exp`를 보지 않는다.
+고칠 방향: 옵션을 지운다.
+근거:
+- `auth/jwt.py:88` `jwt.decode(raw)`
+  - exp never read
+- `auth/jwt.py:90` `return True`
+
+#### H10
+근거: 43곳 중 1곳:
+- `a.py:1` `x = 1`
+다시 뽑기: `ruff check . | head`
+"""
+EN_LEDGER = """\
+## api
+Last check: 2026-12-29, commit abc1234, agent cost $1.20, next ID H11
+Coverage: 2 files not read
+
+### Open items
+| ID | Severity | Title | Location | Kind | Found by | First seen | Checks open |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| H7 | P0 | Expired tokens are accepted | `auth/jwt.py` verify | security | review | 2026-12-21 | 2 |
+| H10 | P2 | F841 · 43 places | `-` F841 | maintenance | lint | 2026-12-29 | 1 |
+
+### Ignored items
+| ID | Location | Kind | Found by | Reason |
+| --- | --- | --- | --- | --- |
+| H2 | `a.py` - | maintenance | review | on purpose |
+
+### Item details
+
+#### H7
+Problem: `verify` skips `exp`.
+Fix: Remove the option.
+Evidence:
+- `auth/jwt.py:88` `jwt.decode(raw)`
+  - exp never read
+- `auth/jwt.py:90` `return True`
+
+#### H10
+Evidence: 43 places, first 1:
+- `a.py:1` `x = 1`
+Rerun: `ruff check . | head`
+"""
+# HEALTH.md of 1.6.0: six columns, and a list of what was not read.
+OLD_LEDGER = """\
+## api
+마지막 점검: 2026-12-28, 커밋 6456ad3, 에이전트 비용 $0.51, 다음 ID H8
+
+### 열린 항목
+| ID | 심각도 | 위치 | 종류 | 문제가 되는 상황 | 처음 발견 |
+| --- | --- | --- | --- | --- | --- |
+| H3 | P1 | `src/a.py` load | bug | 빈 입력이면 죽음 | 2026-12-21 |
+
+### 무시한 항목
+| ID | 위치 | 종류 | 이유 |
+| --- | --- | --- | --- |
+| H2 | `a.py` - | maintenance | 그대로 둠 |
+
+### 아직 못 읽은 범위
+- src/a.py L10-90
+- 그 밖에 3개
+"""
+
+
+class HealthTests(unittest.TestCase):
+    """HEALTH.md, the ledger /the-factory:check-health writes in the home's language."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        shutil.copytree(os.path.join(HOME, ".the-factory"), os.path.join(self.home, ".the-factory"))
+        self.ledger = os.path.join(self.home, ".the-factory", "HEALTH.md")
+
+    def put(self, text):
+        with open(self.ledger, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def build(self, *repos):
+        return server.build_health(self.home, {"repos": list(repos)})
+
+    def test_korean_ledger(self):
+        (api,) = server.parse_health(KO_LEDGER)
+        self.assertEqual((api["name"], api["checked"], api["commit"]), ("api", "2026-12-29", "abc1234"))
+        self.assertEqual((api["cost"], api["coverage"], api["ignored"]), ("$1.20", "못 읽은 파일 2개", 1))
+        self.assertEqual([(i["id"], i["sev"], i["source"], i["checks"]) for i in api["items"]],
+                         [("H7", "P0", "review", 2), ("H10", "P2", "lint", 1)])
+        self.assertEqual(api["items"][0], {
+            "id": "H7", "sev": "P0", "title": "만료된 토큰이 통과함", "path": "auth/jwt.py", "function": "verify",
+            "kind": "security", "source": "review", "since": "2026-12-21", "checks": 2,
+            "problem": "`verify`가 `exp`를 보지 않는다.", "fix": "옵션을 지운다.", "rerun": "", "evidence_total": 2,
+            "evidence": [{"path": "auth/jwt.py", "line": 88, "code": "jwt.decode(raw)", "note": "exp never read"},
+                         {"path": "auth/jwt.py", "line": 90, "code": "return True", "note": ""}]})
+        self.assertEqual((api["items"][1]["evidence_total"], api["items"][1]["rerun"]), (43, "ruff check . | head"))
+
+    def test_english_ledger_reads_the_same(self):
+        (en,), (ko,) = server.parse_health(EN_LEDGER), server.parse_health(KO_LEDGER)
+        self.assertEqual((en["coverage"], en["items"][0]["title"], en["items"][0]["problem"], en["items"][0]["fix"]),
+                         ("2 files not read", "Expired tokens are accepted", "`verify` skips `exp`.", "Remove the option."))
+        for part in (en, ko):
+            part.pop("coverage")
+            for item in part["items"]:
+                for key in ("title", "problem", "fix"):
+                    item.pop(key)
+        self.assertEqual(en, ko)
+
+    def test_coverage_is_the_text_of_its_line_or_empty(self):
+        line = "검토 상태: 못 읽은 파일 2개\n"
+        self.assertEqual(server.parse_health(KO_LEDGER.replace(line, "검토 상태: 전체를 읽음\n"))[0]["coverage"], "전체를 읽음")
+        self.assertEqual(server.parse_health(KO_LEDGER.replace(line, ""))[0]["coverage"], "")
+
+    def test_ledger_of_1_6_0(self):
+        (api,) = server.parse_health(OLD_LEDGER)
+        (item,) = api["items"]
+        self.assertEqual((item["title"], item["problem"], item["source"], item["checks"], item["since"]),
+                         ("빈 입력이면 죽음", "빈 입력이면 죽음", "review", 1, "2026-12-21"))
+        self.assertEqual((item["evidence"], item["evidence_total"], api["coverage"], api["ignored"]), ([], 0, "", 1))
+
+    def test_escaped_pipes_are_part_of_the_cell(self):
+        text = KO_LEDGER.replace("만료된 토큰이 통과함", r"a \| b").replace("`auth/jwt.py` verify", r"`x\|y.py` f")
+        item = server.parse_health(text)[0]["items"][0]
+        self.assertEqual((item["title"], item["path"], item["function"]), ("a | b", "x|y.py", "f"))
+
+    def test_an_unknown_value_in_the_first_line_is_blank(self):
+        text = KO_LEDGER.replace("2026-12-29, 커밋 abc1234, 에이전트 비용 $1.20", "-, 커밋 -, 에이전트 비용 -")
+        (api,) = server.parse_health(text)
+        self.assertEqual((api["checked"], api["commit"], api["cost"]), (None, "", ""))
+
+    def test_every_line_that_breaks_the_format_is_named(self):
+        for old, new in (("마지막 점검:", "점검:"), ("검토 상태: ", "상태: "), ("| ID | 심각도 |", "| ID | 등급 |"),
+                         ("| H7 |", "| H7"), ("| H7 |", "| 7 |"), ("| P0 |", "| P5 |"), ("| security |", "| other |"),
+                         ("| 2026-12-21 | 2 |", "| 2026-12-21 | two |"), ("| 2026-12-21 | 2 |", "| 2026-12-21 | %s |" % ("9" * 5000)),
+                         ("| H10 |", "| H7 |"), ("| H2 |", "| x |"), ("### 항목 상세", "### 메모"), ("#### H10", "#### H11"),
+                         ("#### H10", "#### H7"), ("고칠 방향:", "방향:"), ("- `auth/jwt.py:88`", "- `auth/jwt.py`"),
+                         ("근거: 43곳 중 1곳:", "근거: 43곳 중 2곳:"), ("다시 뽑기: `", "다시 뽑기: ")):
+            with self.subTest(new=new[:40]):
+                self.assertIn(old, KO_LEDGER)
+                number = KO_LEDGER[:KO_LEDGER.index(old)].count("\n") + 3  # after two lines the script does not read
+                self.put("내 메모\n\n" + KO_LEDGER.replace(old, new, 1))
+                self.assertEqual(self.build("api")["error"], f"HEALTH.md:{number}: cannot read this line")
+
+    def test_repository_without_a_section_was_never_checked(self):
+        self.put(KO_LEDGER)
+        got = self.build("api", "web")
+        self.assertIsNone(got["error"])
+        self.assertEqual([(r["name"], r["checked"]) for r in got["repos"]], [("api", "2026-12-29"), ("web", None)])
+        self.assertEqual(got["repos"][1], {"name": "web", "checked": None, "commit": "", "cost": "", "coverage": "",
+                                           "items": [], "ignored": 0})
+
+    def test_a_section_outside_the_repos_table_comes_last(self):
+        self.put(EN_LEDGER.replace("## api", "## work/api") + "\n" + KO_LEDGER)
+        self.assertEqual([(r["name"], len(r["items"])) for r in self.build("web", "api")["repos"]],
+                         [("web", 0), ("api", 2), ("work/api", 2)])
+
+    def test_a_second_section_of_one_name_is_not_read(self):
+        """health.py reads and rewrites the first one only."""
+        self.put(KO_LEDGER + "\n## api\nmy own notes\n")
+        got = self.build("api")
+        self.assertEqual((got["error"], [len(r["items"]) for r in got["repos"]]), (None, [2]))
+
+    def test_no_ledger_is_no_error(self):
+        got = self.build("api", "web")
+        self.assertIsNone(got["error"])
+        self.assertEqual([(r["checked"], r["items"]) for r in got["repos"]], [(None, []), (None, [])])
+        self.assertFalse(os.path.exists(self.ledger))
+
+    def test_unreadable_ledger_gives_a_reason_and_the_rest_still_works(self):
+        self.put(KO_LEDGER.replace("| H7 |", "| H7"))
+        state = server.build_state(self.home, server.Rex(runner=FakeRex()))
+        self.assertRegex(state["health"]["error"], r"HEALTH\.md:\d+")
+        self.assertEqual([(r["name"], r["checked"], r["items"]) for r in state["health"]["repos"]],
+                         [("api", None, []), ("web", None, [])])
+        self.assertEqual(len(state["topics"]), 4)
+
+    def test_ledger_that_is_not_utf8_or_not_a_file(self):
+        with open(self.ledger, "wb") as f:
+            f.write(b"## api\n\xff\xfe")
+        self.assertEqual(self.build("api")["error"], "HEALTH.md: not UTF-8")
+        os.remove(self.ledger)
+        os.mkdir(self.ledger)
+        got = self.build("api")
+        self.assertRegex(got["error"], r"^HEALTH\.md: ")
+        self.assertNotIn(self.home, got["error"])
+        self.assertEqual([r["name"] for r in got["repos"]], ["api"])
+
+    def test_a_changed_ledger_changes_the_watch_signature(self):
+        before = server.watch_signature(self.home)
+        self.put(KO_LEDGER)
+        self.assertNotEqual(server.watch_signature(self.home), before)
+
+
 class HttpTests(unittest.TestCase):
     home = HOME
 
@@ -449,6 +659,8 @@ class HttpTests(unittest.TestCase):
         self.assertIsNone(next(t for t in sf["tasks"] if t["id"] == "t6")["pane"])
         self.assertEqual(t3["summary"], "Build the facet panel on the search page and keep the URL in step with the chosen facets.")
         self.assertEqual(sf["log"][0]["event"], "t5 started in pane t5-test-writer")
+        self.assertIsNone(s["health"]["error"])
+        self.assertEqual([(r["name"], r["checked"]) for r in s["health"]["repos"]], [("api", None), ("web", None)])
 
     def test_state_without_rex(self):
         self.fake.available = False
