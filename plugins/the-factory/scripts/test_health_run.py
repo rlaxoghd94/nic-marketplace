@@ -2,14 +2,18 @@
 
     python3 -m unittest discover -s scripts -p 'test_health_run.py' -v
 """
+import copy
 import inspect
 import os
 import re
 import tempfile
+import types
 import unittest
 
 import health_base
+import health_map
 import health_run
+import health_units
 
 UNIT_FILE = """STATUS: DONE
 ## Summary
@@ -387,6 +391,432 @@ class StateTests(Case):
                     with self.assertRaises(health_base.HealthError) as e:
                         health_run.load_state(self.folder, lang)
                     self.assertIn(path, str(e.exception))
+
+
+def finding(name="F1", path="src/core.py", **more):
+    return dict({"id": name, "severity": "P1", "path": path, "function": "load", "kind": "bug",
+                 "title": "Wrong record", "scenario": "A name with a pipe is split in two", "fix": "Split only once",
+                 "evidence": [{"path": path, "line": 1, "code": "x = 1", "note": "splits everywhere"}]}, **more)
+
+
+def ledger_item(name, path="src/core.py", **more):
+    return dict({"id": name, "severity": "P1", "title": "Old title " + name, "path": path, "function": "load",
+                 "kind": "bug", "source": "review", "since": "2026-12-01", "checks": 1,
+                 "problem": "Old problem " + name, "fix": "Old fix " + name,
+                 "evidence": [{"path": path, "line": 1, "code": "x = 1", "note": ""}],
+                 "evidence_total": 1, "rerun": ""}, **more)
+
+
+class NextCase(Case):
+    def setUp(self):
+        super().setUp()
+        self.git_repo()
+        self.home = os.path.join(self.folder, "health", "api")
+        self.work = os.path.join(self.folder, "work", "health-api")
+        os.makedirs(self.work)
+
+    def git_repo(self):
+        health_base.git(self.folder, "init", "-q", self.repo)
+
+    def ctx(self, units=None, roles=None, files=None, **more):
+        """A check in which no unit has been read. `units` is unit -> the units it needs; each one has the file
+        `src/<unit>.py`, or those in `files`. The settings unit is always there."""
+        state = copy.deepcopy(health_run.EMPTY_STATE)
+        units = dict({"settings": []}, **{unit: [*needs, "settings"] for unit, needs in (units or {}).items()})
+        levels = health_units.levels({unit: set(needs) for unit, needs in units.items()})
+        for unit, needs in units.items():
+            state["units"][unit] = {"role": "settings" if unit == "settings" else (roles or {}).get(unit, "core"),
+                                    "needs": needs, "level": levels[unit], "reads": 0, "continued": 0, "pending": [],
+                                    "summary_key": "", "failed": False}
+            paths = ["pyproject.toml"] if unit == "settings" else (files or {}).get(unit, ["src/%s.py" % unit])
+            for path in paths:
+                self.write(path, "x = 1\n")
+                state["files"][path] = {"unit": unit, "hash": ""}
+        m = health_map.Map("abc1234", "2026-12-29", ["Takes orders."], [{"where": "src/routes.py:1", "what": "HTTP"}])
+        given = {"top": self.repo, "name": "api", "lang": "en", "folder": self.home, "work": self.work, "state": state,
+                 "map": m, "section": types.SimpleNamespace(open=[], ignored=[]), "head": "abc1234",
+                 "checks": {"lint": None, "long": [], "edges": []}, "stale": []}
+        return health_run.Ctx(**dict(given, **more))
+
+    def finish(self, ctx, name, failed=False, read=None):
+        """What `take` and `give_up` do to the state for a unit task."""
+        task = ctx.state["tasks"][name]
+        self.assertEqual(task["status"], "out")
+        task["status"] = "failed" if failed else "done"
+        unit = ctx.state["units"][task["unit"]]
+        if failed:
+            unit["failed"] = unit["failed"] or task["read"] == 1
+            return
+        unit["reads"] = task["read"]
+        if task["read"] == 1:
+            unit["pending"] = [path for path in task["files"] if read is not None and path not in read]
+            for path in task["files"]:
+                if path not in unit["pending"]:
+                    ctx.state["files"][path]["hash"] = health_base.file_hash(os.path.join(self.repo, path))
+
+    def reviewed_ctx(self, units=None, **more):
+        """The state a finished check leaves behind."""
+        ctx = self.ctx(units or {"core": []}, **more)
+        for path, entry in ctx.state["files"].items():
+            entry["hash"] = health_base.file_hash(os.path.join(self.repo, path))
+        for unit in ctx.state["units"].values():
+            unit["reads"] = 2
+        return ctx
+
+    def after_settings(self, units, **more):
+        """A first check in which the settings have been read."""
+        ctx = self.ctx(units, **more)
+        self.assertEqual(self.ids(ctx), ["unit-settings-r1"])
+        self.finish(ctx, "unit-settings-r1")
+        return ctx
+
+    def ids(self, ctx):
+        return [task["id"] for task in health_run.next_tasks(ctx)]
+
+    def brief(self, ctx, name):
+        """The brief in the file of a task that is out."""
+        (task,) = [task for task in health_run.next_tasks(ctx) if task["id"] == name]
+        with open(task["brief"], encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text, health_run.brief_text(ctx, task))
+        return text
+
+    def candidate(self, ctx, source, verdict="open", **more):
+        entry = finding(**more)
+        ctx.state["candidates"]["%s/%s" % (source, entry["id"])] = dict(entry, task=source, verdict=verdict)
+
+    def summary(self, unit, text="### Provides\n- `load`: reads\n### Expects\n### Uses\n"):
+        path = os.path.join(self.home, "units", unit + ".md")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+
+class NextTests(NextCase):
+    def test_map_comes_first_and_alone(self):
+        ctx = self.ctx(map=None)
+        self.assertEqual([t["kind"] for t in health_run.next_tasks(ctx)], ["map"])
+
+    def test_stale_map_comes_before_the_units(self):
+        ctx = self.ctx({"core": []}, stale=["new.py: no row of the map matches this file"])
+        self.assertEqual(self.ids(ctx), ["map-1"])
+        ctx.state["tasks"]["map-1"]["status"] = "done"
+        ctx.stale = []
+        self.assertEqual(self.ids(ctx), ["unit-settings-r1"])
+
+    def test_failed_map(self):
+        ctx = self.ctx(map=None, units={})
+        ctx.state["units"], ctx.state["files"] = {}, {}
+        self.ids(ctx)
+        ctx.state["tasks"]["map-1"]["status"] = "failed"
+        self.assertEqual(self.ids(ctx), [])
+        with self.subTest("the units of an old map are still reviewed"):
+            ctx = self.ctx(stale=["x"])
+            self.ids(ctx)
+            ctx.state["tasks"]["map-1"]["status"] = "failed"
+            self.assertEqual(self.ids(ctx), ["unit-settings-r1"])
+
+    def test_unit_waits_for_what_it_needs(self):
+        ctx = self.ctx(units={"core": [], "routes": ["core"]})
+        self.assertEqual([t["id"] for t in health_run.next_tasks(ctx)], ["unit-settings-r1"])
+        self.finish(ctx, "unit-settings-r1")
+        self.assertEqual([t["id"] for t in health_run.next_tasks(ctx)], ["unit-core-r1"])
+        self.finish(ctx, "unit-core-r1")
+        self.assertEqual(sorted(t["id"] for t in health_run.next_tasks(ctx)), ["unit-core-r2", "unit-routes-r1"])
+
+    def test_unchanged_repository_has_nothing_to_do(self):
+        ctx = self.reviewed_ctx()
+        self.assertEqual(health_run.next_tasks(ctx), [])
+        self.assertEqual(os.listdir(ctx.work), [])
+        self.assertFalse(os.path.exists(self.home))
+
+    def test_what_a_task_looks_like(self):
+        ctx = self.ctx()
+        brief, work = (os.path.join(self.work, "unit-settings-r1" + end) for end in (".brief.md", ".md"))
+        self.assertEqual(health_run.next_tasks(ctx), [
+            {"id": "unit-settings-r1", "kind": "unit", "unit": "settings", "brief": brief, "work": work,
+             "prompt": "Read your brief at %s and carry it out. Work file: %s" % (brief, work)}])
+        self.assertEqual(os.listdir(self.work), ["unit-settings-r1.brief.md"])
+        self.assertEqual(health_run.load_state(self.home), ctx.state)
+        self.assertEqual(ctx.state["tasks"]["unit-settings-r1"]["files"], ["pyproject.toml"])
+
+    def test_six_at_a_time_by_role(self):
+        roles = {"a": "support", "b": "support", "c": "adapter", "d": "adapter", "e": "core", "f": "core", "z": "entry"}
+        ctx = self.after_settings({unit: [] for unit in roles}, roles=roles)
+        self.assertEqual(self.ids(ctx), ["unit-%s-r1" % unit for unit in "zefcda"])
+
+    def test_names_are_in_number_order(self):
+        ctx = self.after_settings({"core-10": [], "core-2": []})
+        self.assertEqual(self.ids(ctx), ["unit-core-2-r1", "unit-core-10-r1"])
+
+    def test_tasks_that_are_out_come_again_alone(self):
+        ctx = self.after_settings({unit: [] for unit in "abcdefg"})
+        first = health_run.next_tasks(ctx)
+        self.assertEqual(health_run.next_tasks(ctx), first)
+        os.remove(first[0]["brief"])
+        ctx.state = health_run.load_state(self.home)
+        self.assertEqual(health_run.next_tasks(ctx), first)
+        self.assertTrue(os.path.exists(first[0]["brief"]))
+        self.finish(ctx, "unit-a-r1")
+        self.assertEqual(health_run.next_tasks(ctx), first[1:])
+
+    def test_units_in_a_ring_come_together(self):
+        ctx = self.after_settings({"a": ["b"], "b": ["a"], "c": ["a"]})
+        self.assertEqual(self.ids(ctx), ["unit-a-r1", "unit-b-r1"])
+
+    def test_a_failed_unit_holds_nobody_up_and_is_not_repeated(self):
+        ctx = self.after_settings({"core": [], "routes": ["core"]})
+        self.ids(ctx)
+        self.finish(ctx, "unit-core-r1", failed=True)
+        self.assertEqual(self.ids(ctx), ["unit-routes-r1"])
+        with self.subTest("the next check, which starts without tasks, tries again"):
+            ctx.state["tasks"] = {}
+            self.assertEqual(self.ids(ctx), ["unit-core-r1"])
+            self.assertFalse(ctx.state["units"]["core"]["failed"])
+
+    def test_unit_does_not_wait_for_one_that_is_unchanged(self):
+        ctx = self.reviewed_ctx({"core": [], "routes": ["core"]})
+        self.write("src/routes.py", "x = 2\n")
+        self.assertEqual(self.ids(ctx), ["unit-routes-r1"])
+
+    def test_support_and_settings_are_read_once(self):
+        ctx = self.after_settings({"util": []}, roles={"util": "support"})
+        self.assertEqual(self.ids(ctx), ["unit-util-r1"])
+        self.finish(ctx, "unit-util-r1")
+        self.assertEqual(self.ids(ctx), [])
+
+    def after_two_reads(self):
+        ctx = self.after_settings({"core": []})
+        for name in ("unit-core-r1", "unit-core-r2"):
+            self.assertEqual(self.ids(ctx), [name])
+            self.finish(ctx, name)
+        return ctx
+
+    def test_third_read_only_after_a_new_confirmed_finding(self):
+        for source, verdict, expected in (("unit-core-r2", "confirmed", ["unit-core-r3"]),
+                                          ("unit-core-r2", "refuted", []), ("unit-core-r1", "confirmed", [])):
+            with self.subTest(source=source, verdict=verdict):
+                ctx = self.after_two_reads()
+                self.candidate(ctx, source, verdict)
+                self.assertEqual(self.ids(ctx), expected)
+                if expected:
+                    self.finish(ctx, "unit-core-r3")
+                    self.candidate(ctx, "unit-core-r3", "confirmed")
+                    self.assertEqual(self.ids(ctx), [])
+
+    def test_a_later_read_that_failed_is_not_repeated(self):
+        ctx = self.after_settings({"core": []})
+        self.ids(ctx)
+        self.finish(ctx, "unit-core-r1")
+        self.ids(ctx)
+        self.finish(ctx, "unit-core-r2", failed=True)
+        self.assertEqual(self.ids(ctx), [])
+
+    def test_files_left_unread_are_read_twice_more_at_most(self):
+        ctx = self.after_settings({"core": []}, files={"core": ["a.py", "b.py"]})
+        self.summary("core", "### Provides\n- `so_far`: x\n")
+        self.ids(ctx)
+        self.finish(ctx, "unit-core-r1", read=["a.py"])
+        for name in ("unit-core-r1c1", "unit-core-r1c2"):
+            self.assertEqual(self.ids(ctx), [name])
+            self.assertEqual(ctx.state["tasks"][name]["files"], ["b.py"])
+            text = self.brief(ctx, name)
+            self.assertTrue(text.startswith("Task: unit (first read)\n"))
+            self.assertIn("so_far", text)
+            self.finish(ctx, name, read=[])
+        self.assertEqual(self.ids(ctx), ["unit-core-r2"])
+        self.assertEqual(ctx.state["tasks"]["unit-core-r2"]["files"], ["a.py", "b.py"])
+
+    def test_unit_split_again_during_the_check_is_read_again(self):
+        ctx = self.after_two_reads()
+        ctx.state["units"]["core"]["reads"] = 0
+        ctx.state["files"]["src/core.py"]["hash"] = ""
+        self.assertEqual(self.ids(ctx), ["unit-core-r1c1"])
+        self.assertEqual(ctx.state["tasks"]["unit-core-r1c1"]["why"], "review")
+        self.finish(ctx, "unit-core-r1c1")
+        self.assertEqual(self.ids(ctx), ["unit-core-r3"])
+        self.assertEqual(ctx.state["tasks"]["unit-core-r3"]["read"], 2)
+
+    def test_verify_and_link_come_before_units(self):
+        ctx = self.after_settings(dict({"core": []}, **{unit: ["core"] for unit in "abcdef"}))
+        self.ids(ctx)
+        self.finish(ctx, "unit-core-r1")
+        self.candidate(ctx, "unit-core-r1")
+        self.assertEqual(health_run.add_link(ctx.state, "settings", changes=["core: x"]), "link-settings-1")
+        self.assertEqual(self.ids(ctx), ["verify-core-r1", "link-settings-1", "unit-a-r1", "unit-b-r1", "unit-c-r1",
+                                         "unit-core-r2"])
+        self.assertEqual(ctx.state["tasks"]["verify-core-r1"]["candidates"], ["unit-core-r1/F1"])
+
+    def test_verify_comes_once(self):
+        ctx = self.reviewed_ctx()
+        ctx.section.open = [ledger_item("H3")]
+        self.candidate(ctx, "link-core-1")
+        answer = {"answer": "resolved", "evidence": "gone", "verdict": "open", "task": "unit-core-r1"}
+        ctx.state["answers"] = {"H3": answer, "H4": dict(answer, answer="still", verdict="confirmed")}
+        self.assertEqual(self.ids(ctx), ["verify-core-l1", "verify-core-r1"])
+        self.assertEqual(ctx.state["tasks"]["verify-core-r1"]["items"], ["H3"])
+        for status in ("done", "failed"):  # a failed one leaves its candidates open
+            for task in ctx.state["tasks"].values():
+                task["status"] = status
+            self.assertEqual(self.ids(ctx), [])
+
+    def test_a_pending_task_of_the_last_check_is_done_again(self):
+        ctx = self.reviewed_ctx()
+        ctx.state["units"]["core"]["reads"] = 1
+        ctx.state["tasks"]["unit-core-r2"] = health_run.new_task("unit", "core", read=2, files=["src/core.py"])
+        health_run.add_link(ctx.state, "gone")
+        with self.subTest("not when the unit is read from the start"):
+            changed = copy.deepcopy(ctx)
+            self.write("src/core.py", "x = 2\n")
+            self.assertEqual(self.ids(changed), ["unit-core-r1"])
+            self.finish(changed, "unit-core-r1")
+            self.assertEqual(self.ids(changed), ["unit-core-r2"])
+            self.write("src/core.py", "x = 1\n")
+        self.assertEqual(self.ids(ctx), ["unit-core-r2"])
+        self.finish(ctx, "unit-core-r2")
+        self.assertEqual(self.ids(ctx), [])
+
+    def test_map_is_updated_once_at_the_end(self):
+        ctx = self.ctx()
+        ctx.state["map_fixes"] = ["tools/gen.py is generated"]
+        self.assertEqual(self.ids(ctx), ["unit-settings-r1"])
+        self.finish(ctx, "unit-settings-r1")
+        self.assertEqual(self.ids(ctx), ["map-1"])
+        self.assertIn("tools/gen.py is generated", self.brief(ctx, "map-1"))
+        for status in ("done", "failed"):
+            ctx.state["tasks"]["map-1"]["status"] = status
+            self.assertEqual(self.ids(ctx), [])
+
+    def test_a_file_that_is_gone_is_not_read(self):
+        ctx = self.reviewed_ctx()
+        os.remove(os.path.join(self.repo, "src/core.py"))
+        self.assertEqual(self.ids(ctx), [])
+
+
+class PlanTests(NextCase):
+    def test_first_check(self):
+        ctx = self.ctx({"core": [], "util": []}, roles={"util": "support"})
+        expected = {"units": 3, "reads": 4, "cost_low": 1.2, "cost_high": 3.2, "first": True}
+        self.assertEqual(health_run.plan(ctx), expected)
+        self.ids(ctx)
+        self.assertEqual(health_run.plan(ctx), expected)
+
+    def test_later_checks(self):
+        ctx = self.reviewed_ctx({"core": [], "routes": ["core"]})
+        self.assertEqual(health_run.plan(ctx), {"units": 0, "reads": 0, "cost_low": 0, "cost_high": 0, "first": False})
+        self.write("src/routes.py", "x = 2\n")
+        got = health_run.plan(ctx)
+        self.assertEqual((got["units"], got["reads"], got["first"]), (1, 2, False))
+        self.ids(ctx)
+        self.finish(ctx, "unit-routes-r1")
+        self.assertEqual(health_run.plan(ctx)["reads"], 1)
+
+    def test_without_a_map(self):
+        ctx = self.ctx(map=None)
+        ctx.state["units"], ctx.state["files"] = {}, {}
+        got = health_run.plan(ctx)
+        self.assertEqual((got["units"], got["reads"], got["first"]), (0, 0, True))
+
+
+class BriefTests(NextCase):
+    def unit_ctx(self, **more):
+        ctx = self.after_settings({"core": [], "routes": ["core"]}, **more)
+        ctx.section.open = [ledger_item("H1", "src/routes.py"), ledger_item("H2"),
+                            ledger_item("H5", "src/routes.py", source="complexity")]
+        ctx.section.ignored = [{"id": "H9", "path": "src/routes.py", "function": "old", "kind": "bug",
+                                "source": "review", "reason": "on purpose"}]
+        self.ids(ctx)
+        self.finish(ctx, "unit-core-r1")
+        return ctx
+
+    def test_first_read(self):
+        ctx = self.unit_ctx()
+        path = self.summary("core")
+        hits = [{"path": "src/routes.py", "line": n, "rule": "F401", "message": "unused"} for n in (4, 1, 2, 3)]
+        ctx.checks = {"lint": {"hits": hits + [{"path": "src/core.py", "line": 9, "rule": "E501", "message": "long"}]},
+                      "long": [{"path": "src/routes.py", "function": "handle", "evidence": [{"line": 7}]},
+                               {"path": "src/core.py", "function": "other", "evidence": [{"line": 8}]}], "edges": []}
+        text = self.brief(ctx, "unit-routes-r1")
+        self.assertEqual(text.split("\n")[0], "Task: unit (first read)")
+        for part in ("Repository root: " + self.repo, os.path.join(self.work, "unit-routes-r1.md"),
+                     "Work file format: first read", "Takes orders.", "src/routes.py:1: HTTP", path, "Old problem H1",
+                     "on purpose", "`F401`: 4", "src/routes.py:1, src/routes.py:2, src/routes.py:3", "`handle`"):
+            self.assertIn(part, text)
+        for part in ("H2", "H5", "Old fix", "E501", "`other`", "src/routes.py:4", os.path.join("units", "settings.md")):
+            self.assertNotIn(part, text)
+        self.assertEqual(ctx.state["tasks"]["unit-routes-r1"]["items"], ["H1"])
+
+    def test_later_read_knows_nothing_of_the_first(self):
+        ctx = self.unit_ctx()
+        self.summary("core", "### Provides\n- `mine`: x\n")
+        self.candidate(ctx, "unit-core-r1", "confirmed", title="Seen before")
+        text = self.brief(ctx, "unit-core-r2")
+        self.assertEqual(text.split("\n")[0], "Task: unit (later read)")
+        self.assertIn("Work file format: later read", text)
+        self.assertIn("- src/core.py\n", text)
+        for part in ("H2", "Open items", "Ignored", "Seen before", "mine", "units/core.md", "ummary"):
+            self.assertNotIn(part, text)
+
+    def test_changed_unit(self):
+        ctx = self.reviewed_ctx(files={"core": ["a.py", "b.py"]})
+        self.summary("core")
+        self.write("b.py", "x = 2\n")
+        text = self.brief(ctx, "unit-core-r1")
+        self.assertIn("`load`: reads", text)
+        self.assertEqual(ctx.state["tasks"]["unit-core-r1"]["files"], ["b.py"])
+        self.assertLess(text.index("- b.py"), text.index("- a.py"))
+
+    def test_ring_is_read_without_each_others_old_summaries(self):
+        ctx = self.reviewed_ctx({"a": ["b"], "b": ["a"]})
+        path = self.summary("b")
+        self.write("src/a.py", "x = 2\n")
+        self.assertIn(path, self.brief(copy.deepcopy(ctx), "unit-a-r1"))
+        os.remove(os.path.join(self.work, "unit-a-r1.brief.md"))
+        self.write("src/b.py", "x = 2\n")
+        self.assertNotIn(path, self.brief(ctx, "unit-a-r1"))
+
+    def test_verify(self):
+        ctx = self.reviewed_ctx()
+        ctx.section.open = [ledger_item("H3")]
+        self.candidate(ctx, "unit-core-r1")
+        ctx.state["answers"]["H3"] = {"answer": "resolved", "evidence": "returns early", "verdict": "open",
+                                      "task": "unit-core-r1"}
+        text = self.brief(ctx, "verify-core-r1")
+        self.assertEqual(text.split("\n")[0], "Task: verify")
+        for part in ("### F1", "Wrong record", "A name with a pipe is split in two", "src/core.py:1", "### H3",
+                     "Old problem H3", "returns early"):
+            self.assertIn(part, text)
+        for part in ("Split only once", "Old fix", "splits everywhere", "P1"):
+            self.assertNotIn(part, text)
+
+    def test_link(self):
+        ctx = self.reviewed_ctx({"core": [], "routes": ["core"]})
+        ctx.section.open = [ledger_item("H1", "src/routes.py"), ledger_item("H2")]
+        health_run.add_link(ctx.state, "routes", changes=["core, Expects: `load`: an absolute path"])
+        self.assertEqual(health_run.add_link(ctx.state, "routes", files=["src/core.py"]), "link-routes-2")
+        text = self.brief(ctx, "link-routes-1")
+        self.assertEqual(text.split("\n")[0], "Task: link")
+        for part in ("an absolute path", "- src/routes.py", "Old problem H1"):
+            self.assertIn(part, text)
+        for part in ("Old problem H2", "Old fix"):
+            self.assertNotIn(part, text)
+        self.assertIn("- src/core.py", self.brief(ctx, "link-routes-2"))
+
+    def test_first_map(self):
+        text = self.brief(self.ctx({"core": []}, map=None), "map-1")
+        self.assertEqual(text.split("\n")[0], "Task: map")
+        self.assertRegex(text, r"\| src \| \d+ \| \.py ")
+        self.assertRegex(text, r"Base: commit abc1234, \d{4}-\d\d-\d\d")
+
+    def test_map_update(self):
+        ctx = self.ctx(stale=["new.py: no row of the map matches this file"], lang="ko")
+        ctx.map.fixes = ["written by hand"]
+        ctx.state["map_fixes"] = ["found in review"]
+        text = self.brief(ctx, "map-1")
+        for part in ("new.py", "written by hand", "found in review", "## Entry points", "Takes orders.",
+                     "Language: Korean"):
+            self.assertIn(part, text)
 
 
 class MessageTests(unittest.TestCase):
