@@ -155,6 +155,8 @@ const rexOn = () => !!(S && S.rex && S.rex.available);
 const ICON = {
   sun: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  bell: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+  bellOff: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="M2 2l20 20"/></svg>',
   chev: '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
 };
 
@@ -355,7 +357,7 @@ const notifyOn = () => canNotify() && Notification.permission === 'granted' && s
 function inboxView() {
   const items = S.waiting || [];
   const picked = items.find((w) => waitKey(w) === ui.pick) || items[0] || null;
-  const bell = canNotify() ? `<button type="button" class="btn sp" data-act="notify" data-k="notify" aria-pressed="${notifyOn()}">${notifyOn() ? 'Notifying you when something waits' : 'Notify me when something waits'}</button>` : '';
+  const bell = canNotify() ? `<button type="button" class="btn icb sp" data-act="notify" data-k="notify" aria-pressed="${notifyOn()}" aria-label="Notify me when something waits" title="${notifyOn() ? 'Notifications are on. Click to turn them off.' : 'Notifications are off. Click to be notified when something waits.'}">${notifyOn() ? ICON.bell : ICON.bellOff}</button>` : '';
   const head = `<header class="hd"><h1>Inbox</h1><span class="d">${items.length ? `${plural(items.length, 'thing needs', 'things need')} your answer` : 'Nothing needs your answer'}</span>${bell}</header>`;
   const rest = workingSummary();
   if (!items.length) {
@@ -1182,7 +1184,7 @@ document.addEventListener('click', async (ev) => {
   }
   if (act === 'notify') {
     if (!canNotify()) return;
-    if (notifyOn()) { store.set('factory.notify', '0'); return render(); }
+    if (notifyOn()) { store.set('factory.notify', '0'); toast('Notifications are off.'); return render(); }
     const answer = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
     if (answer !== 'granted') return toast('The browser did not allow notifications. The tab title still shows how many things wait.', true);
     store.set('factory.notify', '1');

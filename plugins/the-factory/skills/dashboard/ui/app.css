@@ -88,6 +88,8 @@ ul.plain{list-style:none;padding:0}
 .btn.primary:hover,.btn[aria-pressed="true"]:hover{background:var(--mauve-h);border-color:var(--mauve-h);color:var(--onacc)}
 .btn.quiet{border-color:transparent;background:none;padding:0 8px;margin-inline-start:-8px}
 .btn.quiet:hover{background:var(--inset)}
+.btn.icb{padding:0;width:36px;justify-content:center}
+.btn.icb:not([aria-pressed="true"]){color:var(--sub)}
 .linkbtn{background:none;border:0;padding:0;color:var(--link);text-decoration:underline;cursor:pointer;text-align:start}
 .linkbtn:hover{color:var(--strong)}
 .pill{font-size:12px;font-weight:500;padding:1px 8px;border-radius:99px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;background:var(--inset);color:var(--strong)}
@@ -331,7 +333,7 @@ button.ln:hover{background:var(--mauve);color:var(--onacc)}
   .ib .l,.rl,.sd,.ra{border:0}
   .dt{padding:20px 16px;border-top:8px solid var(--inset)}
   .sd,.ra,.rc{border-top:8px solid var(--inset)}
-  .btn{min-height:44px}.tabs button{min-height:44px}.fc button{min-height:36px}
+  .btn{min-height:44px}.btn.icb{width:44px}.tabs button{min-height:44px}.fc button{min-height:36px}
   .tk{grid-template-columns:12px 13px 28px minmax(0,1fr) auto}
   .tk > .ag,.tk > .co{display:none}
   .tx{padding:12px 16px}.wr{padding-inline:16px;grid-template-columns:13px minmax(0,1fr)}.wr .row{grid-column:2}
