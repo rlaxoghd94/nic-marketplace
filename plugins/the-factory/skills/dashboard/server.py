@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """the-factory dashboard: a local, read-only view of a factory home.
 
-Reads <home>/.the-factory/ (usage.jsonl included: it never opens a transcript), the rex CLI, and the topic's
-changes with read-only git commands (`diff`, `rev-parse`, `merge-base`). Writes no factory file and keeps no copy of
-a diff. The only side effect is `rex focus <block>` on POST /api/focus.
+Reads <home>/.the-factory/ (usage.jsonl included: it never opens a transcript; and HEALTH.md, the ledger of
+/the-factory:check-health), the rex CLI, and the topic's changes with read-only git commands (`diff`, `rev-parse`,
+`merge-base`). Writes no factory file and keeps no copy of a diff. The only side effect is
+`rex focus <block>` on POST /api/focus.
 """
 import argparse
 import json
@@ -625,6 +626,185 @@ def classify_capture(text):
     return "working", None, last
 
 
+# ---------- the health ledger, HEALTH.md ----------
+# The format is the one scripts/health.py writes, in English or Korean, and the tables 1.6.0 wrote. As there, a line
+# that does not fit is an error, not a line to skip.
+
+HEALTH_HEADINGS = {
+    "Open items": "open", "열린 항목": "open", "Ignored items": "ignored", "무시한 항목": "ignored",
+    "Not read yet": "unread", "아직 못 읽은 범위": "unread", "Item details": "details", "항목 상세": "details",
+}
+HEALTH_TITLES = {
+    "ID": "id", "Severity": "sev", "심각도": "sev", "Title": "title", "제목": "title", "Location": "location",
+    "위치": "location", "Kind": "kind", "종류": "kind", "Found by": "source", "찾은 방법": "source",
+    "First seen": "since", "처음 발견": "since", "Checks open": "checks", "열린 점검 수": "checks",
+    "When it goes wrong": "scenario", "문제가 되는 상황": "scenario", "Reason": "reason", "이유": "reason",
+}
+HEALTH_COLUMNS = {  # the second of each is that of 1.6.0
+    "open": (["id", "sev", "title", "location", "kind", "source", "since", "checks"],
+             ["id", "sev", "location", "kind", "scenario", "since"]),
+    "ignored": (["id", "location", "kind", "source", "reason"], ["id", "location", "kind", "reason"]),
+}
+HEALTH_CELLS = {  # what a cell must look like, for the columns that take no free text
+    "id": r"H[0-9]+", "sev": r"P[012]", "location": r"`(.+)` (.+)", "checks": r"[1-9][0-9]{0,8}",
+    "kind": r"bug|error-handling|security|test-gap|maintenance", "source": r"review|lint|cycle|complexity",
+}
+HEALTH_HEADER = (r"Last check: (.*?), commit (.*?), agent cost (.*?), next ID H[0-9]+",
+                 r"마지막 점검: (.*?), 커밋 (.*?), 에이전트 비용 (.*?), 다음 ID H[0-9]+")
+HEALTH_COVERAGE = (r"Coverage: (everything read|[1-9][0-9]* files not read)",
+                   r"검토 상태: (전체를 읽음|못 읽은 파일 [1-9][0-9]*개)")
+HEALTH_PARTS = (  # of a detail block, in their order
+    ("problem", (r"(?:Problem|문제): (\S.*)",)),
+    ("fix", (r"(?:Fix|고칠 방향): (\S.*)",)),
+    ("evidence", (r"(?:Evidence|근거):", r"Evidence: ([0-9]{1,9}) places, first ([0-9]{1,9}):",
+                  r"근거: ([0-9]{1,9})곳 중 ([0-9]{1,9})곳:")),
+    ("rerun", (r"(?:Rerun|다시 뽑기): `(.+)`",)),
+)
+
+
+class UnreadableLine(Exception):
+    """A line of HEALTH.md that breaks the format; `number` counts from 1."""
+
+    def __init__(self, number):
+        super().__init__(number)
+        self.number = number
+
+
+def match_any(patterns, line):
+    return next(filter(None, (re.fullmatch(p, line) for p in patterns)), None)
+
+
+def health_cells(line):
+    """The cells of a table row, `\\|` being a pipe inside one; None for the rule under the titles."""
+    cells = re.split(r"(?<!\\)\|", line.strip()[1:])
+    if len(cells) > 1 and not cells[-1]:
+        cells.pop()
+    cells = [c.strip().replace("\\|", "|") for c in cells]
+    return None if all(re.fullmatch(r":?-{3,}:?", c) for c in cells) else cells
+
+
+def health_item(columns, cells):
+    """One table row -> item without its details, or None when the row is wrong."""
+    if len(cells) != len(columns):
+        return None
+    row = dict(zip(columns, cells))
+    if not all(re.fullmatch(HEALTH_CELLS[k], v) for k, v in row.items() if k in HEALTH_CELLS):
+        return None
+    path, function = re.fullmatch(HEALTH_CELLS["location"], row["location"]).groups()
+    scenario = row.get("scenario", "")
+    return {"id": row["id"], "sev": row.get("sev"), "title": row.get("title", scenario), "path": path,
+            "function": function, "kind": row["kind"], "source": row.get("source", "review"),
+            "since": row.get("since"), "checks": int(row.get("checks", 1)), "problem": scenario, "fix": "",
+            "rerun": "", "evidence_total": 0, "evidence": []}
+
+
+def health_details(item, start, lines):
+    """Fill `item` from the (number, line) pairs under its `#### <ID>`, the heading being line `start`."""
+    evidence, part, total, listed, counted = [], -1, None, None, start
+    for number, line in lines:
+        if part >= 0 and HEALTH_PARTS[part][0] == "evidence":
+            place = re.fullmatch(r"- `(.+):([1-9][0-9]{0,8})` `([^`]*)`", line)
+            note = re.fullmatch(r"  - (\S.*)", line)
+            if place:
+                evidence.append({"path": place[1], "line": int(place[2]), "code": place[3], "note": ""})
+                continue
+            if note and evidence and not evidence[-1]["note"]:
+                evidence[-1]["note"] = note[1]
+                continue
+        for part in range(part + 1, len(HEALTH_PARTS)):
+            key, patterns = HEALTH_PARTS[part]
+            m = match_any(patterns, line)
+            if m:
+                break
+        else:
+            raise UnreadableLine(number)
+        if key != "evidence":
+            item[key] = m[1]
+        elif m.lastindex:
+            total, listed, counted = int(m[1]), int(m[2]), number
+            if total <= listed:
+                raise UnreadableLine(number)
+    if listed not in (None, len(evidence)):
+        raise UnreadableLine(counted)
+    item.update(evidence=evidence, evidence_total=len(evidence) if total is None else total)
+
+
+def health_section(name):
+    return {"name": name, "checked": None, "commit": "", "cost": "", "coverage": "", "items": [], "ignored": 0}
+
+
+def parse_health_section(name, lines):
+    """The (number, line) pairs under `## <name>` -> section. Raises UnreadableLine."""
+    out, items, blocks = health_section(name), {}, {}
+    header, part, columns, block = False, None, None, None
+    for number, line in lines:
+        line = line.rstrip()
+        if not line:
+            continue
+        ok = True
+        if not header:
+            m = match_any(HEALTH_HEADER, line)
+            ok = header = bool(m)
+            if m:
+                date, out["commit"], out["cost"] = ("" if v == "-" else v for v in m.groups())
+                out["checked"] = date or None
+        elif line.startswith("### ") and line[4:] in HEALTH_HEADINGS:
+            part, columns, block = HEALTH_HEADINGS[line[4:]], None, None
+        elif part is None:
+            m = match_any(HEALTH_COVERAGE, line)
+            ok = bool(m) and not out["coverage"]
+            if ok:
+                out["coverage"] = m[1]
+        elif part == "unread":  # 1.6.0 only; nothing shows it
+            ok = line.startswith("- ")
+        elif part == "details":
+            if line.startswith("#### "):
+                ok = line[5:] not in blocks
+                block = blocks[line[5:]] = (number, [])
+            elif block:
+                block[1].append((number, line))
+            else:
+                ok = False
+        elif line.lstrip().startswith("|"):
+            cells = health_cells(line)
+            if cells is None:
+                continue
+            if columns is None:
+                columns = [HEALTH_TITLES.get(c) for c in cells]
+                ok = columns in HEALTH_COLUMNS[part]
+            else:
+                item = health_item(columns, cells)
+                ok = bool(item) and not (part == "open" and item["id"] in items)
+                if ok and part == "open":
+                    items[item["id"]] = item
+                elif ok:
+                    out["ignored"] += 1
+        else:
+            ok = False
+        if not ok:
+            raise UnreadableLine(number)
+    for ident, (number, body) in blocks.items():
+        if ident not in items:
+            raise UnreadableLine(number)
+        health_details(items[ident], number, body)
+    out["items"] = list(items.values())
+    return out
+
+
+def parse_health(text):
+    """HEALTH.md -> one dict per `## <repository>`, in the file's order. Text above the first is not read, nor is a
+    second section of the same name: health.py uses the first. Raises UnreadableLine."""
+    found, name = {}, None
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            name = line[3:].strip()
+            body = []
+            found.setdefault(name, body)
+        elif name is not None:
+            body.append((number, line))
+    return [parse_health_section(name, lines) for name, lines in found.items()]
+
+
 # ---------- rex ----------
 
 def run_cmd(args, timeout=5):
@@ -1239,6 +1419,25 @@ def waiting_items(topics):
     return perm + dec + blocked + spec + ship + stalled
 
 
+def build_health(home, project):
+    """The health ledger by repository: those of the Repos table in its order, then names only the ledger has.
+    A ledger that cannot be read gives `error` and no items."""
+    found, error = {}, None
+    try:
+        with open(os.path.join(home, ".the-factory", "HEALTH.md"), encoding="utf-8", newline="") as f:
+            found = {s["name"]: s for s in parse_health(f.read())}
+    except FileNotFoundError:  # no check has run in this home
+        pass
+    except UnreadableLine as e:
+        error = f"HEALTH.md:{e.number}: cannot read this line"
+    except UnicodeDecodeError:
+        error = "HEALTH.md: not UTF-8"
+    except OSError as e:
+        error = f"HEALTH.md: {e.strerror}"
+    names = dict.fromkeys([*project["repos"], *found])
+    return {"repos": [found.get(n) or health_section(n) for n in names], "error": error}
+
+
 def build_state(home, rex, now=None):
     factory = os.path.join(home, ".the-factory")
     try:
@@ -1261,14 +1460,14 @@ def build_state(home, rex, now=None):
         "panes_mode": project["panes_mode"], "repos": project["repos"], "generated_at": now_iso(),
         "budget_usd": project.get("topic_budget_usd"),
         "rex": {"available": blocks is not None, "blocks": blocks or []},
-        "waiting": waiting, "topics": topics,
+        "waiting": waiting, "topics": topics, "health": build_health(home, project),
     }
 
 
 def watch_signature(home):
     """(path, mtime, size) of every file the state is built from."""
     factory = os.path.join(home, ".the-factory")
-    paths = [os.path.join(factory, "PROJECT.md")]
+    paths = [os.path.join(factory, "PROJECT.md"), os.path.join(factory, "HEALTH.md")]
     for name in topic_names(factory):
         tdir = os.path.join(factory, name)
         paths += [os.path.join(tdir, "STATE.md"), os.path.join(tdir, "LOG.md"), os.path.join(tdir, "usage.jsonl")]
