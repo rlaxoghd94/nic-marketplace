@@ -19,7 +19,6 @@ Standard library only. Exits 1 with a message on stderr when it could not do wha
 import argparse
 import ast
 import collections
-import hashlib
 import json
 import os
 import re
@@ -35,6 +34,8 @@ from dataclasses import dataclass, field
 from datetime import date
 
 import usage
+from health_base import (HealthError, ResultError, file_hash, git, listed_files, nul_list, read_lines, repo_path,
+                         write_atomic)
 
 # Constants and strings
 
@@ -264,27 +265,7 @@ def pattern(template):
     return re.sub(r"\\\{(\w+)\\\}", r"(?P<\1>.*?)", re.escape(template))
 
 
-class HealthError(Exception):
-    """What the user asked for cannot be done; main prints the message and exits 1."""
-
-
-class ResultError(HealthError):
-    """The reviewer's result breaks the format. `what` is the STR key of the reason, `detail` the text at fault."""
-
-    def __init__(self, what, detail=""):
-        super().__init__(what, detail)
-        self.what, self.detail = what, detail
-
-
 # git
-
-def git(top, *args, stdin=None):
-    out = subprocess.run(["git", "-C", top] + list(args), input=stdin, capture_output=True, encoding="utf-8",
-                         errors="replace")
-    if out.returncode:
-        raise HealthError(out.stderr.strip() or "git %s failed" % " ".join(args))
-    return out.stdout.rstrip("\n")
-
 
 def common_dir(top):
     return os.path.realpath(git(top, "rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -574,16 +555,7 @@ def store_section(home, name, section, lang):
         before, after = "".join(lines), ""
         if before:
             before += "\n" if before.endswith("\n") else "\n\n"
-    mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644
-    fd, tmp = tempfile.mkstemp(prefix=".HEALTH.", dir=os.path.dirname(path))
-    try:
-        with open(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(before + block + after)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+    write_atomic(path, before + block + after)
 
 
 # Lint
@@ -613,18 +585,6 @@ def run_command(command, top, merge=True):
             f.seek(0)
             texts.append(f.read().decode("utf-8", errors="replace"))
         return (code, *texts)
-
-
-def repo_path(top, printed):
-    """`printed` relative to `top`, or None when it names no file inside the repository."""
-    top = os.path.realpath(top)
-    try:
-        path = os.path.realpath(os.path.join(top, printed))
-    except (ValueError, TypeError):  # a NUL byte, or not a string
-        return None
-    if not path.startswith(top + os.sep) or not os.path.isfile(path):
-        return None
-    return os.path.relpath(path, top)
 
 
 def lint_hit(path, line, rule, message):
@@ -688,17 +648,6 @@ def has_ruff_config(top):
 def ruff_check(*options):
     # --no-fix: a repository's own settings may turn fixing on
     return ["ruff", "check", "--no-cache", "--no-fix", *options, "--output-format", "concise", "."]
-
-
-def file_hash(path):
-    """The content hash of a regular file, else None."""
-    try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None
-        with open(path, "rb") as f:
-            return hashlib.sha1(f.read()).hexdigest()
-    except OSError:
-        return None
 
 
 def work_state(top):
@@ -826,17 +775,6 @@ def base_commit(top, recorded):
     return old or empty_tree(top), False
 
 
-def nul_list(output):
-    return [entry for entry in output.split("\0") if entry]
-
-
-def listed_files(top):
-    """The tracked and new files that are there; a symbolic link counts, a submodule does not."""
-    listed = dict.fromkeys(nul_list(git(top, "ls-files", "--cached", "--others", "--exclude-standard", "-z")))
-    full = {path: os.path.join(top, path) for path in listed}
-    return [path for path in listed if os.path.isfile(full[path]) or os.path.islink(full[path])]
-
-
 def new_files(top):
     """The files git does not track and does not ignore."""
     return nul_list(git(top, "ls-files", "--others", "--exclude-standard", "-z"))
@@ -870,15 +808,6 @@ def reviewable(top, paths):
                 stdin="".join(path + "\0" for path in code)).split("\0")
     generated = {path for path, value in zip(marks[::3], marks[2::3]) if value in ("set", "true")}
     return [path for path in code if path not in generated]
-
-
-def read_lines(top, path):
-    """The file's lines as bytes, split where git splits them; none when it cannot be read."""
-    try:
-        with open(os.path.join(top, path), "rb") as f:
-            return f.readlines()
-    except OSError:
-        return []
 
 
 def range_lines(top, r):

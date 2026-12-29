@@ -1,0 +1,86 @@
+"""What health.py and the other health_*.py modules share: errors, git, files. It imports none of them.
+Standard library only.
+"""
+import hashlib
+import os
+import stat
+import subprocess
+import tempfile
+
+
+class HealthError(Exception):
+    """What the user asked for cannot be done; main prints the message and exits 1."""
+
+
+class ResultError(HealthError):
+    """The reviewer's result breaks the format. `what` is the STR key of the reason, `detail` the text at fault."""
+
+    def __init__(self, what, detail=""):
+        super().__init__(what, detail)
+        self.what, self.detail = what, detail
+
+
+def git(top, *args, stdin=None):
+    out = subprocess.run(["git", "-C", top] + list(args), input=stdin, capture_output=True, encoding="utf-8",
+                         errors="replace")
+    if out.returncode:
+        raise HealthError(out.stderr.strip() or "git %s failed" % " ".join(args))
+    return out.stdout.rstrip("\n")
+
+
+def repo_path(top, printed):
+    """`printed` relative to `top`, or None when it names no file inside the repository."""
+    top = os.path.realpath(top)
+    try:
+        path = os.path.realpath(os.path.join(top, printed))
+    except (ValueError, TypeError):  # a NUL byte, or not a string
+        return None
+    if not path.startswith(top + os.sep) or not os.path.isfile(path):
+        return None
+    return os.path.relpath(path, top)
+
+
+def nul_list(output):
+    return [entry for entry in output.split("\0") if entry]
+
+
+def listed_files(top):
+    """The tracked and new files that are there; a symbolic link counts, a submodule does not."""
+    listed = dict.fromkeys(nul_list(git(top, "ls-files", "--cached", "--others", "--exclude-standard", "-z")))
+    full = {path: os.path.join(top, path) for path in listed}
+    return [path for path in listed if os.path.isfile(full[path]) or os.path.islink(full[path])]
+
+
+def read_lines(top, path):
+    """The file's lines as bytes, split where git splits them; none when it cannot be read."""
+    try:
+        with open(os.path.join(top, path), "rb") as f:
+            return f.readlines()
+    except OSError:
+        return []
+
+
+def file_hash(path):
+    """The content hash of a regular file, else None."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        with open(path, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def write_atomic(path, text):
+    """Swap a file holding `text` in whole; an existing file keeps its permissions."""
+    mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644
+    prefix = ".%s." % os.path.splitext(os.path.basename(path))[0]
+    fd, tmp = tempfile.mkstemp(prefix=prefix, dir=os.path.dirname(path) or ".")
+    try:
+        with open(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
