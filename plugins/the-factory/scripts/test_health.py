@@ -2266,6 +2266,22 @@ class SkillFile(unittest.TestCase):
             self.assertIn("`%s`" % key, self.text)
         self.assertNotIn("awk", self.text)
 
+    def step(self, number):
+        (text,) = re.findall(r"(?ms)^### %d\. .*?(?=^### |\Z)" % number, self.text)
+        return text
+
+    def test_resuming_starts_no_agent_before_the_next_tasks_are_known(self):
+        (resume,) = [p for p in self.step(2).split("\n\n") if "whose `work` file already exists" in p]
+        for said in ("once per run", "Start no agent", "always go back to the start of step 2"):
+            self.assertIn(said, resume)
+        for unsaid in ("step 3", "start a new agent"):
+            self.assertNotIn(unsaid, resume)
+
+    def test_unreadable_file_does_not_mean_that_nothing_was_reviewed(self):
+        self.assertIn("`<path>:<line>: <reason>`", self.step(2))
+        self.assertIn("`<path>:<line>: <reason>`", self.step(5))
+        self.assertIn("only when no task except the map was taken", self.step(2))
+
 
 if __name__ == "__main__":
     unittest.main()
