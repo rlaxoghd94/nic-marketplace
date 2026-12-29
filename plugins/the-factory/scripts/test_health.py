@@ -1910,7 +1910,7 @@ class AgentFile(unittest.TestCase):
         self.repo = folder.name
         # What the examples name.
         self.files = {"src/store.py": 60, "src/api.py": 20, "src/big.py": 5, "tools/gen.py": 5, "tests/test_api.py": 5,
-                      "docs/api.md": 5, "pyproject.toml": 5, "Makefile": 9}
+                      "docs/api.md": 5, "README.md": 5, "pyproject.toml": 5, "Makefile": 9}
         for path, count in self.files.items():
             os.makedirs(os.path.dirname(os.path.join(self.repo, path)), exist_ok=True)
             with open(os.path.join(self.repo, path), "w", encoding="utf-8") as f:

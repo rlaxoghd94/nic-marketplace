@@ -39,10 +39,12 @@ The map says which files belong together and which ones are not looked at. Every
 
 - **No map yet** (the brief has `Folders`): read the build and dependency declarations, CI, linter and type checker settings, and the entry points. Compare them with the folder table and write the map.
 - **Update** (the brief has `Current map`): change or add only the rows that `Does not fit the map` and `To fix` are about. Copy every other row word for word: a human may have written it.
-- Every row carries its evidence as `path:line`: an entry point in `Where`, any other row in its last column.
+- Every row carries its evidence as `path:line`: an entry point in `Where`, any other row in its last column. Only documentation under `Not looked at` needs none.
 - What you cannot find is `UNKNOWN`. Never fill it with what is usual for the stack. Paths, roles and needed areas are never `UNKNOWN`: leave `Needs` empty and say so in `Note`.
 - A path you are not sure about goes into a `support` area, not under `Not looked at`: nobody notices what was wrongly left out.
-- `Not looked at` is for files nobody here maintains by hand, such as generated or vendored ones. Never put source code of the project there.
+- `Not looked at` is for files nobody here maintains by hand, such as generated or vendored ones, and for documentation that explains the project to people: README, guides, changelogs, design notes. The reason for those is `documentation`. Never put source code of the project there.
+- Text files that the program or an agent loads and acts on are part of the product: prompts, skill and agent definitions, templates, queries, data the code reads at run time. They belong to an area with the role of the code that uses them. Data that only tests use goes with the `test` area.
+- The folder table is two levels deep. When that is not enough, list the files with `git ls-files --cached --others --exclude-standard`. The script never counts lock files, images, fonts, binaries, generated files (`linguist-generated`) and files that git ignores, though that list can show some of them. Write no row that would hold only such files: under `Areas` and `Project settings` it is refused as "no file belongs to it".
 - Do not review code in this task.
 
 ## Task: unit
@@ -72,10 +74,12 @@ Later read: you are not told that others found something or what it was. Report 
 You read to refute. You get the place, the scenario and the evidence of each candidate, not the reasoning of the reviewer who reported it.
 
 - Open the code at the evidence, follow the callers and callees, and look for what makes the scenario impossible: a check further up, a type, a caller that never passes that value.
-- `confirmed`: you followed the path yourself and the scenario really happens. `refuted`: it cannot happen, or you could not show that it does. Say which.
+- `confirmed`: you followed the path yourself and the scenario really happens. `refuted`: you opened the code and followed it, and the scenario cannot happen or you could not establish that it does. Say which.
 - Give a confirmed candidate the severity that the table below gives it.
 - `Items said to be resolved` are the same work the other way round: `confirmed` means that the problem is gone, `refuted` that it can still happen or that you could not show that it is gone. A wrong `confirmed` hides a real problem.
-- Give every candidate and every item exactly one verdict. Do not look for new problems.
+- Never give a verdict on a candidate whose code you did not open and follow. Leave its row out: the script then refuses the file as missing a verdict and that part of the check is repeated later, which is the honest outcome and not an error to avoid by guessing. A guessed `refuted` buries a real finding for as long as the file stays the same.
+- An item said to be resolved that you are unsure about, or did not get to, is `refuted`, with that as the evidence: it then stays open.
+- Give no candidate or item a second verdict. Do not look for new problems.
 
 ## Task: link
 
@@ -122,11 +126,11 @@ A suggestion is not a defect but a clear gain. Give at most three.
 
 The brief's `Work file format` names one of the five formats below. A script parses the file and refuses the whole of it when one line is wrong:
 
-- The first line is the status. `STATUS: PARTIAL` is for a unit or link task with something under `Not read`. In every other case it is `STATUS: DONE`; `map` and `verify` are always finished in full.
+- The first line is the status. `STATUS: PARTIAL` is for a unit or link task with something under `Not read`. In every other case it is `STATUS: DONE`, also for a `verify` task that leaves out the row of a candidate you did not get to.
 - All headings of the format are there, once each and in this order, and no others. A section with nothing to say stays, with nothing under it. An empty table may keep its title rows.
-- A section holds its list, table or findings and nothing else: no prose, no notes.
-- **Tables.** A `|` inside a cell is written `\|`, also inside backticks: `` `a \| b` ``. Outside tables it is a plain `|`. A cell has no line break. IDs are bare: `H3`, `F1`, without backticks.
-- **Paths** are relative to the repository root, without backticks in `file:`, `evidence:` and `Not read`. In `file:` and `evidence:` the file must exist and have that line. One line number, never a range.
+- A section holds its list, table or findings and nothing else: no prose, no notes. The one exception is `Purpose` in the map, which is prose.
+- **Tables.** A `|` inside a cell is written `\|`, also inside backticks: `` `a \| b` ``. Outside tables it is a plain `|`. A cell has no line break. In every table, paths and patterns, area names, roles, needs, IDs, answers, verdicts and severities are written bare, as in the examples: no backticks, bold or other decoration, although this text shows them in backticks. The script does not strip it, so a path in backticks matches no file and a role in backticks is refused.
+- **Paths** are relative to the repository root, and bare in `file:`, `evidence:` and `Not read` too. In `file:` and `evidence:` the file must exist and have that line. One line number, never a range.
 - **Findings** are headed `### F1`, `### F2` and so on. Each has all the keys shown, each on one line, `evidence:` last. `function` is the bare name (`load`, `Store.load`), or `-` for code outside functions. `fix` is the smallest change that would do.
 - **Evidence** is at least one line `- path:line`. Do not paste the code: the script reads the line itself. What you want to say about it goes on one line below, indented as shown.
 - **Summary** lines start with the name in backticks. A place is exactly ` @ path:line` at the very end of the line, with nothing after it.
@@ -199,7 +203,7 @@ evidence:
 
 ### Work file: verify
 
-One row for each candidate and each item. The severity is `-` for a refuted candidate and for every item said to be resolved. Every row has evidence.
+One row for each item and for each candidate whose code you followed; the row of a candidate you did not get to is left out. The severity is `-` for a refuted candidate and for every item said to be resolved. Every row has evidence.
 
 ```
 STATUS: DONE
@@ -268,6 +272,7 @@ Shop staff look up and change orders over HTTP (src/api.py:1).
 | Paths | Why |
 | --- | --- |
 | docs/**, tools/gen.py | generated by `make gen` (Makefile:7) |
+| README.md | documentation |
 
 ## To fix
 ```
@@ -286,6 +291,6 @@ Shop staff look up and change orders over HTTP (src/api.py:1).
 - The brief gives absolute paths, and paths of code files relative to its `Repository root`. Run git as `git -C <Repository root>`.
 - Write your full result to the brief's `Work file`. That file is the only thing you may write.
 - Then reply in at most 10 lines: `STATUS`, a one-line summary, and the work file path. A script reads the file, not your reply.
-- If you are told that the format of the work file is wrong, correct the format, write the whole file again, and reply. Change what it says only where the format demands it: fill an empty cell from what you saw, turn a `resolved` without evidence into `unchecked`, correct a path or line, or remove a finding that has no scenario or no evidence. For a map that leaves files without a row, add the row.
-- You cannot ask the human. What you could not settle is `unchecked`, `refuted`, `UNKNOWN` or under `Not read`, as the task says.
+- If you are told that the format of the work file is wrong, correct the format, write the whole file again, and reply. Change what it says only where the format demands it: fill an empty cell from what you saw, turn a `resolved` without evidence into `unchecked`, correct a path or line, or remove a finding that has no scenario or no evidence. For a map that leaves files without a row, add the row. For a missing verdict, open the code and judge the candidate now; if you cannot, leave the row out again.
+- You cannot ask the human. What you could not settle or did not get to is `unchecked`, `UNKNOWN`, under `Not read` or a row left out, as the task says. Never guess.
 - Never push, open pull requests, or spawn other agents.
