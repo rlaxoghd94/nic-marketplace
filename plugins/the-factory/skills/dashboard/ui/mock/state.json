@@ -5,7 +5,8 @@
  "panes_mode": "auto",
  "repos": [
   "api",
-  "web"
+  "web",
+  "worker"
  ],
  "generated_at": "2026-12-14T14:02:11Z",
  "budget_usd": 10.0,
@@ -2133,5 +2134,220 @@
     }
    ]
   }
- ]
+ ],
+ "health": {
+  "repos": [
+   {
+    "name": "api",
+    "checked": "2026-12-13",
+    "commit": "a4217d9",
+    "cost": "$4.10",
+    "coverage": "everything read",
+    "items": [
+     {
+      "id": "H7",
+      "sev": "P0",
+      "title": "Expired tokens are accepted",
+      "path": "auth/jwt.py",
+      "function": "verify_token",
+      "kind": "security",
+      "source": "review",
+      "since": "2026-12-13",
+      "checks": 1,
+      "problem": "`verify_token()` decodes the token with `verify_exp` turned off, and no caller checks the `exp` claim afterwards. A token stays valid forever.",
+      "fix": "Remove the option so the library rejects expired tokens, and add a test with a token that expired a minute ago.",
+      "rerun": "",
+      "span": null,
+      "evidence_total": 2,
+      "evidence": [
+       {
+        "path": "auth/jwt.py",
+        "line": 88,
+        "code": "jwt.decode(raw, key, options={\"verify_exp\": False})",
+        "note": ""
+       },
+       {
+        "path": "auth/deps.py",
+        "line": 41,
+        "code": "claims = verify_token(header)",
+        "note": "`exp` never read"
+       }
+      ]
+     },
+     {
+      "id": "H3",
+      "sev": "P1",
+      "title": "Retry loop never stops when the queue is down",
+      "path": "queue/consumer.py",
+      "function": "poll",
+      "kind": "error-handling",
+      "source": "review",
+      "since": "2026-11-29",
+      "checks": 3,
+      "problem": "`poll()` catches `ConnectionError` and tries again at once, with no limit and no pause. While the queue is down the worker uses a full core and logs nothing.",
+      "fix": "Wait longer after each failure, and raise after a fixed number of tries so the process manager restarts the worker.",
+      "rerun": "",
+      "span": null,
+      "evidence_total": 1,
+      "evidence": [
+       {
+        "path": "queue/consumer.py",
+        "line": 132,
+        "code": "except ConnectionError: continue",
+        "note": ""
+       }
+      ]
+     },
+     {
+      "id": "H9",
+      "sev": "P2",
+      "title": "billing and orders import each other",
+      "path": "-",
+      "function": "billing/ ⇄ orders/",
+      "kind": "maintenance",
+      "source": "cycle",
+      "since": "2026-12-13",
+      "checks": 1,
+      "problem": "`billing/invoice.py` imports `orders/models.py`, and `orders/service.py` imports `billing/tax.py`. Neither can be changed or tested without the other.",
+      "fix": "Move `rate_for()` to a module both can import, or pass the rate in from the caller.",
+      "rerun": "",
+      "span": null,
+      "evidence_total": 2,
+      "evidence": [
+       {
+        "path": "billing/invoice.py",
+        "line": 4,
+        "code": "from orders.models import Order",
+        "note": "billing imports orders"
+       },
+       {
+        "path": "orders/service.py",
+        "line": 9,
+        "code": "from billing.tax import rate_for",
+        "note": "orders imports billing"
+       }
+      ]
+     },
+     {
+      "id": "H10",
+      "sev": "P2",
+      "title": "Unused import · 43 places",
+      "path": "-",
+      "function": "ruff F401",
+      "kind": "maintenance",
+      "source": "lint",
+      "since": "2026-12-13",
+      "checks": 1,
+      "problem": "43 imports are never used. One line per rule, not per place.",
+      "fix": "`ruff check --select F401 --fix`",
+      "rerun": "ruff check --select F401",
+      "span": null,
+      "evidence_total": 43,
+      "evidence": [
+       {
+        "path": "api/routes/users.py",
+        "line": 3,
+        "code": "import json",
+        "note": ""
+       },
+       {
+        "path": "api/routes/orders.py",
+        "line": 7,
+        "code": "from decimal import Decimal",
+        "note": ""
+       },
+       {
+        "path": "billing/tax.py",
+        "line": 2,
+        "code": "import os",
+        "note": ""
+       }
+      ]
+     },
+     {
+      "id": "H11",
+      "sev": "P2",
+      "title": "`settle_order()` is 214 lines with 31 branches",
+      "path": "orders/service.py",
+      "function": "settle_order",
+      "kind": "maintenance",
+      "source": "complexity",
+      "since": "2026-12-13",
+      "checks": 1,
+      "problem": "The function changed in 9 of the last 30 commits to this repository.",
+      "fix": "Split by payment method; each branch already has its own tests.",
+      "rerun": "",
+      "span": {
+       "start": 60,
+       "end": 273,
+       "branches": 31
+      },
+      "evidence_total": 1,
+      "evidence": [
+       {
+        "path": "orders/service.py",
+        "line": 60,
+        "code": "def settle_order(order, payment, *, retry=False):",
+        "note": "lines 60-273"
+       }
+      ]
+     }
+    ],
+    "ignored": 0,
+    "error": null
+   },
+   {
+    "name": "web",
+    "checked": "2026-12-05",
+    "commit": "9c02e1f",
+    "cost": "$2.35",
+    "coverage": "2 files not read",
+    "items": [
+     {
+      "id": "H2",
+      "sev": "P2",
+      "title": "Cart total is computed in two places that disagree on rounding",
+      "path": "src/cart/total.ts",
+      "function": "cartTotal",
+      "kind": "bug",
+      "source": "review",
+      "since": "2026-11-21",
+      "checks": 2,
+      "problem": "`cartTotal()` rounds each line and then adds, while `CheckoutSummary` adds first and rounds once. The two totals can differ by a cent.",
+      "fix": "Keep `cartTotal()` and have `CheckoutSummary` call it.",
+      "rerun": "",
+      "span": null,
+      "evidence_total": 2,
+      "evidence": [
+       {
+        "path": "src/cart/total.ts",
+        "line": 18,
+        "code": "return lines.reduce((sum, l) => sum + round(l.price * l.qty), 0)",
+        "note": "rounds each line"
+       },
+       {
+        "path": "src/checkout/CheckoutSummary.tsx",
+        "line": 52,
+        "code": "const total = round(lines.reduce((sum, l) => sum + l.price * l.qty, 0))",
+        "note": "rounds once"
+       }
+      ]
+     }
+    ],
+    "ignored": 0,
+    "error": null
+   },
+   {
+    "name": "worker",
+    "checked": null,
+    "commit": "",
+    "cost": "",
+    "coverage": "",
+    "items": [],
+    "ignored": 0,
+    "error": null
+   }
+  ],
+  "error": null
+ }
 }

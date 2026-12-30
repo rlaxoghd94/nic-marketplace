@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Wait until a pane agent's work file says the agent finished.
+"""Wait until the work files of pane agents say the agents finished.
 
-    python3 await_work.py --work <file> --brief <file> --role <role> --timeout <seconds> [--interval <seconds>]
+    python3 await_work.py --work <file> [--work <file> ...] --brief <file> [--brief <file> ...] --role <role>
+                          --timeout <seconds> [--interval <seconds>]
 
 Finished means both: the work file is newer than the brief (so it was written for this start, not
 left by an earlier round), and its first STATUS: line carries a status that ends the role's work.
 A file that merely exists, or says STATUS: RUNNING, is not finished.
 
-Exit 0  finished; prints the STATUS line.
+Several --work files of one role are waited for together. Give one --brief for all of them, or one for each in the
+same order. The output is then one line per file, `<work file> <text>`, in the order given.
+
+Exit 0  finished, every file; prints the STATUS line.
 Exit 1  timed out: no work file yet, a stale one, or still running.
 Exit 2  timed out on a new file with no STATUS line or a status the role cannot return; or a usage error.
 """
@@ -29,7 +33,7 @@ TERMINAL = {
     "spec-critic": ("DONE",),
     "designer": ("DONE", "PARTIAL", "BLOCKED"),
     "risk-reviewer": ("DONE",),
-    "health-reviewer": ("DONE",),
+    "health-reviewer": ("DONE", "PARTIAL"),
     "ui-reviewer": ("PASS", "FAIL", "INCOMPLETE"),
 }
 RUNNING = "RUNNING"
@@ -74,8 +78,8 @@ def progress(text, role):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--work", required=True)
-    p.add_argument("--brief", required=True)
+    p.add_argument("--work", required=True, action="append")
+    p.add_argument("--brief", required=True, action="append")
     p.add_argument("--role", required=True)
     p.add_argument("--timeout", required=True, type=float)
     p.add_argument("--interval", type=float, default=5)
@@ -84,21 +88,28 @@ def main(argv=None):
     if role not in TERMINAL:
         print("unknown role %r; expected one of %s" % (a.role, ", ".join(sorted(TERMINAL))), file=sys.stderr)
         return 2
-    if not os.path.isfile(a.brief):
-        print("no brief file at %s; write the brief before every start" % a.brief, file=sys.stderr)
+    if len(a.brief) not in (1, len(a.work)):
+        print("%d --brief for %d --work; give one for all, or one for each" % (len(a.brief), len(a.work)),
+              file=sys.stderr)
         return 2
+    for brief in a.brief:
+        if not os.path.isfile(brief):
+            print("no brief file at %s; write the brief before every start" % brief, file=sys.stderr)
+            return 2
+    pairs = list(zip(a.work, a.brief if len(a.brief) > 1 else a.brief * len(a.work)))
     deadline = time.monotonic() + a.timeout
     while True:
-        try:
-            code, text = look(a.work, a.brief, role)
-        except OSError as e:
-            code, text = 1, "cannot read: %s" % e
-        if code == 0:
-            print(text)
-            return 0
+        looks = []
+        for work, brief in pairs:
+            try:
+                looks.append(look(work, brief, role))
+            except OSError as e:
+                looks.append((1, "cannot read: %s" % e))
+        code = max(code for code, _ in looks)
         left = deadline - time.monotonic()
-        if left <= 0:
-            print(text)
+        if code == 0 or left <= 0:
+            for work, (_, text) in zip(a.work, looks):
+                print(text if len(a.work) == 1 else "%s %s" % (work, text))
             return code
         time.sleep(max(0.01, min(a.interval, left)))
 

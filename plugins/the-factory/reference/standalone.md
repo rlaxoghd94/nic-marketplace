@@ -1,8 +1,14 @@
 # Standalone agent runs
 
-Shared by `/the-factory:simplify`, `/the-factory:verify`, `/the-factory:risk`, `/the-factory:critique` and `/the-factory:check-health`. These run one agent outside the pipeline. They need no `init`, read no `STATE.md`, and write nothing under `.the-factory/`. Their results are not approval records.
+Shared by `/the-factory:simplify`, `/the-factory:verify`, `/the-factory:risk`, `/the-factory:critique` and `/the-factory:check-health`. These run agents outside the pipeline, one at a time except for `/the-factory:check-health`. They need no `init`, read no `STATE.md`, and write nothing under `.the-factory/`. Their results are not approval records.
 
-The one exception is `/the-factory:check-health`: with a home, its script writes the ledger `.the-factory/HEALTH.md` and its files are in `.the-factory/work/`. It uses only Language, Repository, Panes and Relaying the result from this file.
+The one exception is `/the-factory:check-health`. It starts several health-reviewers, up to six at the same time, and its script `health.py` writes below `.the-factory/`:
+
+- `HEALTH.md`: the ledger, with the open and the ignored items;
+- `health/<repo>/`: what later checks build on: the map of the project (`map.md`), a summary of each reviewed group of files (`units/`) and the state of the review (`state.json`). While a command of `health.py` runs, the file `lock` is there too, and another one for the same repository is refused;
+- `work/health-<repo>/`: the briefs and work files of the check that is running. `health.py save` removes this folder.
+
+With a home these are in the home's `.the-factory/`, otherwise in a `.the-factory` folder inside a temporary folder. It uses only Language, Repository, Panes and Relaying the result from this file.
 
 ## Language
 
@@ -68,7 +74,13 @@ Add only the inputs the calling skill lists. Agents are addressed as `the-factor
 
 ## Panes
 
-When the gate refuses the Agent tool because the session runs inside rex, run the agent in a pane as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/panes.md` describes, so the human can watch it. Replace the brief's first line with `Work file: H/.the-factory/work/standalone-<role>.md`, put the brief file next to it, and wait on that work file. There is no `STATE.md` to record the pane in: close it as soon as the work file is read, then delete both files. `/the-factory:check-health` names its files itself and keeps them, and the pane, until `health.py save` has succeeded: until then the work file is the only copy of the result. The gate goes by the session's folder, not by the repository you look at: it refuses when that folder is under a home or in a registered repository, and `H` is that home. In any other folder, outside rex, or with `panes: off`, it does not refuse and the Agent tool is used. `/the-factory:check-health` uses the home of the repository it checks instead, and opens no pane when that has none.
+When the gate refuses the Agent tool because the session runs inside rex, run the agent in a pane as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/panes.md` describes, so the human can watch it. Replace the brief's first line with `Work file: H/.the-factory/work/standalone-<role>.md`, put the brief file next to it, and wait on that work file. There is no `STATE.md` to record the pane in: close it as soon as the work file is read, then delete both files. The gate goes by the session's folder, not by the repository you look at: it refuses when that folder is under a home or in a registered repository, and `H` is that home. In any other folder, outside rex, or with `panes: off`, it does not refuse and the Agent tool is used.
+
+`/the-factory:check-health` differs in three points:
+
+- `health.py` names the brief and the work file of each task and deletes both once it has taken the result. Do not delete them yourself.
+- Close an agent's pane right after `health.py take` has taken its result or recorded its task as failed, without waiting for `health.py save`. After a first refusal keep the pane open: the correction is asked for there.
+- Whether it runs in panes depends on the gate alone, as above. That can also be the case for a repository without a home; its files are then in the temporary `.the-factory` folder.
 
 ## Relaying the result
 

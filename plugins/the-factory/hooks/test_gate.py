@@ -158,8 +158,18 @@ class Agents(Home):
     def test_health_reviewer_writes_only_its_work_file(self):
         base = os.path.join(self.home, ".the-factory")
         self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "health-api.md")), "allow")
+        self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "health-api", "unit-core-r1.md")),
+                         "allow")
+        for kept in ("map.md", os.path.join("units", "core.md")):
+            self.assertEqual(self.write("health-reviewer", os.path.join(base, "health", "api", kept)), "deny")
         self.assertEqual(self.write("health-reviewer", os.path.join(base, "HEALTH.md")), "deny")
         self.assertEqual(self.write("health-reviewer", os.path.join(self.repo, "src", "a.py")), "deny")
+
+    def test_health_reviewer_without_a_home_writes_below_a_temporary_the_factory_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = os.path.join(os.path.realpath(tmp), ".the-factory")
+            self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "unit-core-r1.md")), "allow")
+            self.assertEqual(self.write("health-reviewer", os.path.join(base, "HEALTH.md")), "deny")
 
 
 class OutsideAHome(unittest.TestCase):
