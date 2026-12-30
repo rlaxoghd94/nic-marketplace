@@ -23,8 +23,8 @@ const drafts = new Map();  // topic -> feedback draft
 // What the reader chose on each screen. Kept across re-renders, gone on reload.
 const ui = {
   pick: null,              // inbox: key of the chosen item
-  openTasks: new Set(),    // "topic/task" rows that are expanded
-  sideTab: new Map(),      // topic -> activity | spec | reports | details
+  task: new Map(),         // topic -> id of the task shown in the side panel
+  sideTab: new Map(),      // topic -> task | activity | spec | reports | details
   revTab: new Map(),       // review key -> summary | criteria | risks | screens | checks
   file: new Map(),         // review key -> "repo\tpath" of the open file
   filter: new Map(),       // review key -> task id whose files are listed, '' for all
@@ -387,8 +387,7 @@ function inboxView() {
 
 // ---------- topic: its tasks, each in one state ----------
 function taskRow(topic, t, state) {
-  const k = `${topic.name}/${t.id}`;
-  const isOpen = ui.openTasks.has(k);
+  const picked = ui.task.get(topic.name) === t.id;
   const p = t.pane || {};
   const time = state === 'done' ? (t.usage ? dur(t.usage.seconds) : '') : state === 'next' ? '' : since(t.started_at);
   const cost = state === 'done' && t.usage ? costOf(t.usage) : '';
@@ -398,47 +397,116 @@ function taskRow(topic, t, state) {
       : state === 'next' && topic.phase === 'dropped' ? (t.status === 'todo' ? 'Not started' : `Stopped while ${t.status}`)
       : state === 'next' ? (waits.length ? `Waits for ${waits.map((d) => d.id).join(', ')}` : 'Ready to start') : '';
   const fix = t.is_fix ? `<span class="pill sev">fix${t.fix_for ? ` for ${esc(t.fix_for)}` : ''}</span> ` : '';
-  return `<button type="button" class="tk${state === 'waiting' ? ' hot' : ''}${isOpen ? ' op' : ''}" data-act="task" data-id="${esc(t.id)}" data-k="tk-${esc(t.id)}" aria-expanded="${isOpen}">
-      <span class="cv" aria-hidden="true"></span>${dot(state)}<span class="mono">${esc(t.id)}</span><b class="wrap">${fix}${esc(taskName(t))}</b>
+  return `<button type="button" class="tk${state === 'waiting' ? ' hot' : ''}${picked ? ' on' : ''}" data-act="task" data-id="${esc(t.id)}" data-k="tk-${esc(t.id)}"${picked ? ' aria-current="true"' : ''}>
+      ${dot(state)}<span class="mono">${esc(t.id)}</span><b class="wrap">${fix}${esc(taskName(t))}</b>
       <span class="d ag">${esc([t.agent, t.model].filter(Boolean).join(' · '))}</span><span class="d n">${time}</span><span class="d n co">${cost}</span>
-      ${live && !isOpen ? `<span class="lv${state === 'next' ? ' plain' : ''}">${state === 'next' ? '' : '› '}${esc(live)}</span>` : ''}</button>
-    ${isOpen ? taskDetail(topic, t, state) : ''}`;
+      ${live ? `<span class="lv${state === 'next' ? ' plain' : ''}">${state === 'next' ? '' : '› '}${esc(live)}</span>` : ''}</button>`;
 }
-function taskDetail(topic, t, state) {
+
+// ---------- the chosen task, in the side panel ----------
+const STATE_WORD = { waiting: 'Waiting on you', working: 'Working', next: 'Not started', done: 'Done' };
+// A brief is plain text whose own headings are "Goal: ...", "Files:", "Notes:" at the start of a line.
+function briefParts(text) {
+  const parts = [];
+  String(text || '').split('\n').forEach((line) => {
+    const m = /^([A-Z][A-Za-z ]{1,24})(?: \([^)]*\))?:\s*(.*)$/.exec(line);
+    if (m) parts.push({ head: m[1], lines: m[2] ? [m[2]] : [] });
+    else if (parts.length) parts[parts.length - 1].lines.push(line);
+    else parts.push({ head: '', lines: [line] });
+  });
+  return parts.map((x) => ({ head: x.head, text: x.lines.join('\n').trim() })).filter((x) => x.text);
+}
+function briefBody(text) {
+  const out = [];
+  let list = [];
+  const flush = () => { if (list.length) out.push(`<ul>${list.map((l) => `<li class="wrap">${md(l)}</li>`).join('')}</ul>`); list = []; };
+  text.split('\n').forEach((l) => {
+    if (/^- /.test(l)) return list.push(l.slice(2));
+    flush();
+    if (l.trim()) out.push(`<p class="wrap">${md(l)}</p>`);
+  });
+  flush();
+  return out.join('');
+}
+// One folding row of a card: a requirement with its criteria, what else was reported, the brief.
+function fold(k, head, count, body, openByDefault, countCls = '') {
+  const open = openDetails.has(k) ? openDetails.get(k) : openByDefault;
+  return `<details class="rq" data-k="${esc(k)}"${open ? ' open' : ''}><summary>${ICON.chev}${head}<span class="rn${countCls}">${count}</span></summary>${body}</details>`;
+}
+function taskPanel(topic, t, state) {
   const p = t.pane || {};
-  const reqs = (t.requirements || []).map((r) => `<div><span class="mono">${esc(r.id)}</span>${r.title ? ` ${esc(r.title)}` : ''}${r.acs.length ? `<ul>${r.acs.map((a) => `<li class="wrap"><span class="mono d">${esc(a.id)}</span>${a.text ? ` ${esc(a.text)}` : ''}</li>`).join('')}</ul>` : ''}</div>`).join('');
-  const deps = (t.deps || []).map((d) => { const x = taskOf(topic, d); return `${esc(d)}${x && x.status !== 'done' ? ` (${esc(x.status)})` : ''}`; }).join(', ');
-  const res = t.result;
-  const result = res && (res.status || res.per_ac.length || res.root_cause || res.not_done)
-    ? `${res.status ? `<div>Work file says <b>${esc(res.status)}</b></div>` : ''}${res.root_cause ? `<div class="pre">Root cause: ${esc(res.root_cause)}</div>` : ''}
-       ${res.per_ac.length ? `<ul>${res.per_ac.map((l) => `<li class="wrap">${esc(l)}</li>`).join('')}</ul>` : ''}${res.not_done ? `<div class="pre">Not done: ${esc(res.not_done)}</div>` : ''}` : '';
-  const paneNow = state === 'working' || state === 'waiting'
-    ? (p.state === 'gone' ? 'The pane is closed, so there is no live output.'
-      : p.state === 'unknown' || !t.pane ? '' : `${p.state === 'quiet' ? `<div class="d">No new output for ${since(p.quiet_since)}.</div>` : ''}${screenBlock(p.tail, p.prompt)}`) : '';
-  const buttons = [
-    t.pane && p.state !== 'gone' ? jumpBtn(p.id, p.name, `tx-jump-${esc(t.id)}`, state === 'waiting') : '',
-    t.status === 'done' ? `<a class="btn primary" href="${liveHref(topic.name, t.id)}" data-k="tx-ch-${esc(t.id)}">View changes</a>` : '',
-  ].join('');
-  return `<div class="tx">${kvRows([
-    ['Brief', t.brief ? `<div class="pre brief">${esc(t.brief)}</div>` : t.summary ? esc(t.summary) : ''],
-    ['Serves', reqs], ['Owns', t.owns ? `<span class="mono">${esc(t.owns)}</span>` : ''], ['After', deps],
-    ['Repository', esc(t.repo || '')],
+  const res = t.result || {};
+  const key = `tp-${topic.name}-${t.id}`;
+  // The work file answers per criterion: "R1-AC1: done — web/orders.js (content)".
+  const said = new Map();
+  const loose = [];
+  (res.per_ac || []).forEach((l) => {
+    const m = /^(R\d+-AC\d+)\s*:\s*([^\s—-]+)\s*(?:[—-]\s*(.*))?$/.exec(l);
+    if (m) said.set(m[1], { word: m[2], where: m[3] || '' }); else loose.push(l);
+  });
+  const mark = (x) => `<span class="am ${x ? (x.word === 'done' ? 'ok' : 'wa') : 'd'}">${x ? (x.word === 'done' ? '✓' : esc(x.word)) : '–'}</span>`;
+  const isDone = (a) => (said.get(a.id) || {}).word === 'done';
+  const acs = (t.requirements || []).flatMap((r) => r.acs);
+  const mine = new Set(acs.map((a) => a.id));
+  const answered = acs.filter((a) => said.has(a.id)).length;
+  const doneN = acs.filter(isDone).length;
+  const parts = briefParts(t.brief);
+  const goal = (parts.find((x) => x.head === 'Goal') || {}).text || t.summary || '';
+  const rest = parts.filter((x) => x.head !== 'Goal');
+
+  const facts = [
     ['Agent', esc([t.agent, [t.model, t.effort].filter(Boolean).join('/')].filter(Boolean).join(' · '))],
-    ['Pane now', paneNow], ['Result', result],
+    ['Repository', esc(t.repo || '')],
+    ['After', (t.deps || []).map((id) => { const x = taskOf(topic, id); return `<button type="button" class="dep mono" data-act="task" data-id="${esc(id)}" data-k="tp-dep-${esc(id)}">${esc(id)}</button>${x && x.status !== 'done' ? ` <span class="d">${esc(x.status)}</span>` : ''}`; }).join(', ')],
+    ['Started', t.started_at ? `${hhmm(t.started_at)} · ${since(t.started_at)} ago` : ''],
     ['Time and cost', t.usage ? `${dur(t.usage.seconds)} · ${costOf(t.usage)} · ${plural(t.usage.runs, 'run')}` : ''],
-  ])}${buttons ? `<div class="row">${buttons}</div>` : ''}</div>`;
-}
-// A waiting item that belongs to no task (a decision, the spec interview, shipping, a stalled run) is a row too.
-function waitRow(w, i) {
-  const btn = [];
-  if (w.kind === 'decision') btn.push(`<a class="btn primary" href="${reportHref(w.topic, w.attempt)}" data-k="w${i}-open">Review changes</a>`);
-  if (w.kind === 'spec') btn.push(`<button type="button" class="btn" data-act="spec" data-topic="${esc(w.topic)}" data-k="w${i}-spec">Go to the spec session</button>`);
-  btn.push(jumpBtn(w.pane_id, null, `w${i}-jump`, true));
-  const title = w.kind === 'decision' ? `Attempt ${w.attempt} report is ready` : w.kind === 'spec' ? 'Spec interview' : w.kind === 'ship' ? 'Approved, not shipped yet' : 'No recorded progress';
-  return `<div class="wr hot">${dot('waiting')}<div><b>${title}</b> <span class="d">${since(w.since)}</span>
-      <div class="wrap">${esc(w.detail || '')}${w.check_failed ? ' <span class="bad">Report check failed.</span>' : ''}</div>
-      ${w.action ? `<div class="d wrap">${esc(w.action)}</div>` : ''}${cmdLine(w.command, `w${i}-cmd`)}</div>
-    <div class="row">${btn.join('')}</div></div>`;
+  ].filter(([, v]) => v);
+  const buttons = [
+    t.pane && p.state !== 'gone' ? jumpBtn(p.id, p.name, 'tp-jump', state === 'waiting') : '',
+    t.status === 'done' ? `<a class="btn primary" href="${liveHref(topic.name, t.id)}" data-k="tp-ch">View changes</a>` : '',
+  ].join('');
+  const paneNow = state === 'working' || state === 'waiting'
+    ? (p.state === 'gone' ? '<p class="d">The pane is closed, so there is no live output.</p>'
+      : p.state === 'unknown' || !t.pane ? '' : `${p.state === 'quiet' ? `<p class="d">No new output for ${since(p.quiet_since)}.</p>` : ''}${screenBlock(p.tail, p.prompt)}`) : '';
+
+  const cell = (label, body, cls = '') => (body ? `<div class="cr"><div class="lb${cls}">${label}</div>${body}</div>` : '');
+  const verdict = res.status ? `<div class="cr vd"><span class="pill st ${res.status === 'DONE' ? 'k' : 'w'}">${esc(res.status)}</span>
+      <span class="d">${res.status === 'DONE' ? 'The work file reports the task finished.' : 'The work file does not report the task finished.'}${said.size && acs.length ? ` It answers ${answered} of ${acs.length} criteria below.` : ''}</span></div>` : '';
+  const resultRows = verdict + cell('Root cause', res.root_cause ? `<div class="pre">${md(res.root_cause)}</div>` : '')
+    + cell('Not done', res.not_done ? `<div class="pre">${md(res.not_done)}</div>` : '', ' wa')
+    + cell('Notes', loose.length ? `<ul class="list">${loose.map((l) => `<li class="wrap">${md(l)}</li>`).join('')}</ul>` : '');
+
+  const reqs = (t.requirements || []).map((r) => {
+    const n = r.acs.filter(isDone).length;
+    const all = said.size > 0 && n === r.acs.length;
+    const rows = r.acs.map((a) => {
+      const x = said.get(a.id);
+      const under = x && x.where ? `<div class="aw mono">${md(x.where)}</div>` : said.size && !x ? '<div class="aw">The work file does not mention this criterion.</div>' : '';
+      return `<li>${mark(x)}<span class="mono d">${esc(a.id.replace(`${r.id}-`, ''))}</span><div class="wrap">${md(a.text || '')}${under}</div></li>`;
+    }).join('');
+    return fold(`${key}-${r.id}`, `<span class="mono">${esc(r.id)}</span><span class="wrap">${esc(r.title || '')}</span>`,
+      said.size ? `${n} of ${r.acs.length} done` : plural(r.acs.length, 'criterion', 'criteria'), `<ul class="acl">${rows}</ul>`, said.size > 0 && !all, all ? ' ok' : '');
+  }).join('');
+  const other = [...said].filter(([id]) => !mine.has(id));
+  const also = other.length ? fold(`${key}-also`, '<span>Also reported, outside this task\'s criteria</span>', other.length,
+    `<ul class="acl wide">${other.map(([id, x]) => `<li>${mark(x)}<span class="mono d">${esc(id)}</span><div class="wrap aw mono">${md(x.where)}</div></li>`).join('')}</ul>`, false) : '';
+  const owns = (t.owns || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+  const sec = (title, note, body) => (body ? `<section class="ts"><h3>${title}${note ? ` <span class="d">${note}</span>` : ''}</h3>${body}</section>` : '');
+  return `<div class="tp2">
+    <header class="th"><div class="row"><span class="pill st ${DOT[state] || 'n'}">${dot(state)}${STATE_WORD[state]}</span><span class="mono d">${esc(t.id)}</span>${t.is_fix ? `<span class="pill sev">fix${t.fix_for ? ` for ${esc(t.fix_for)}` : ''}</span>` : ''}</div>
+      <h2 class="dt-h">${esc(taskName(t))}</h2>
+      ${goal && goal !== taskName(t) ? `<p class="lead wrap">${md(goal)}</p>` : ''}
+      ${buttons ? `<div class="row">${buttons}</div>` : ''}</header>
+    ${facts.length ? `<dl class="fx">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
+    ${sec('Pane now', '', paneNow)}
+    ${sec('Result', '', resultRows ? `<div class="card">${resultRows}</div>` : '')}
+    ${sec('Acceptance criteria', acs.length ? (said.size ? `${doneN} of ${acs.length} reported done` : `${acs.length} to serve`) : '',
+      acs.length || also ? `${said.size && acs.length ? `<div class="pb" role="img" aria-label="${doneN} of ${acs.length} reported done"><i style="width:${Math.round((doneN / acs.length) * 100)}%"></i></div>` : ''}<div class="card acc">${reqs}${also}</div>` : '')}
+    ${sec('Files it owns', owns.length ? String(owns.length) : '', owns.length ? `<ul class="chips">${owns.map((o) => `<li class="mono">${esc(o)}</li>`).join('')}</ul>` : '')}
+    ${rest.length ? `<section class="ts"><div class="card acc">${fold(`${key}-brief`, '<span>Full brief</span>', rest.some((x) => x.head) ? plural(rest.filter((x) => x.head).length, 'section') : '',
+      `<div class="bf">${rest.map((x) => `${x.head ? `<h4>${esc(x.head)}</h4>` : ''}${briefBody(x.text)}`).join('')}</div>`, false)}</div></section>` : ''}
+  </div>`;
 }
 // When each agent ran and when the topic waited on you, on one time axis.
 function lanesCard(topic) {
@@ -598,23 +666,25 @@ function topicView(name) {
   const dropped = topic.phase === 'dropped';
   // A dropped topic has nothing waiting and nothing working, whatever its last task table says.
   (topic.tasks || []).filter((t) => t.status !== 'retired').forEach((t) => groups[dropped && t.status !== 'done' ? 'next' : taskState(t)].push(t));
-  const extra = dropped ? [] : waitingOf(topic).filter((w) => !['permission', 'blocked'].includes(w.kind) || !taskOf(topic, w.task));
   const group = (label, rows, n) => (rows ? `<div class="gh">${label} <span>${n}</span></div>${rows}` : '');
   const idle = !groups.working.length && STAGE_NOTE[topic.phase] && ['spec', 'plan', 'simplify', 'verify', 'report'].includes(topic.phase)
     ? `<div class="wr">${dot('working')}<div><b>${esc(STAGE_NOTE[topic.phase])}</b></div></div>` : '';
-  const tab = ui.sideTab.get(name) || 'activity';
-  const tabs = { activity: activityTab, spec: specTab, reports: reportsTab, details: detailsTab };
+  // What waits on you without being a task (a report, the spec interview, a ship) is in the sidebar and the inbox, not here.
+  const picked = taskOf(topic, ui.task.get(name));
+  const wanted = ui.sideTab.get(name) || 'activity';
+  const tab = wanted === 'task' && !picked ? 'activity' : wanted;
+  const tabs = { task: () => taskPanel(topic, picked, dropped && picked.status !== 'done' ? 'next' : taskState(picked)), activity: activityTab, spec: specTab, reports: reportsTab, details: detailsTab };
   return `<main class="main" id="main">${topicHead(topic, 'topic')}
     ${(topic.errors || []).length ? `<div class="alert"><b>Some files could not be read.</b><ul class="list">${topic.errors.map((e) => `<li class="mono wrap">${esc(e)}</li>`).join('')}</ul></div>` : ''}
     <div class="tw"><div class="tl" data-s="topic-${esc(name)}">
-      ${group('Waiting on you', extra.map(waitRow).join('') + groups.waiting.map((t) => taskRow(topic, t, 'waiting')).join(''), extra.length + groups.waiting.length)}
+      ${group('Waiting on you', groups.waiting.map((t) => taskRow(topic, t, 'waiting')).join(''), groups.waiting.length)}
       ${group('Working', groups.working.map((t) => taskRow(topic, t, 'working')).join('') + idle, groups.working.length)}
       ${group(dropped ? 'Not finished' : 'Next', groups.next.map((t) => taskRow(topic, t, 'next')).join(''), groups.next.length)}
       ${group('Done', groups.done.map((t) => taskRow(topic, t, 'done')).join(''), groups.done.length)}
-      ${!(topic.tasks || []).length && !extra.length && !idle ? '<p class="d pad">No tasks yet. The planner writes them in the plan step.</p>' : ''}
+      ${!(topic.tasks || []).length && !idle ? '<p class="d pad">No tasks yet. The planner writes them in the plan step.</p>' : ''}
       ${lanesCard(topic)}</div>
-    <aside class="sd" aria-label="About this topic"><div class="rz" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the side panel. Drag to resize, press twice to reset. Arrow keys resize it; Home resets it." data-k="rz"></div>${tabBar([['activity', 'Activity'], ['spec', 'Spec'], ['reports', `Reports${(topic.attempts || []).length ? ` ${topic.attempts.length}` : ''}`], ['details', 'Details']], tab, 'side-tab', 'About this topic')}
-      <div class="sdb" data-s="side-${esc(name)}-${tab}" role="tabpanel">${(tabs[tab] || activityTab)(topic)}</div></aside></div></main>`;
+    <aside class="sd" aria-label="About this topic"><div class="rz" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the side panel. Drag to resize, press twice to reset. Arrow keys resize it; Home resets it." data-k="rz"></div>${tabBar([...(picked ? [['task', `Task ${picked.id}`]] : []), ['activity', 'Activity'], ['spec', 'Spec'], ['reports', `Reports${(topic.attempts || []).length ? ` ${topic.attempts.length}` : ''}`], ['details', 'Details']], tab, 'side-tab', 'About this topic')}
+      <div class="sdb" data-s="side-${esc(name)}-${tab}${tab === 'task' ? `-${esc(picked.id)}` : ''}" role="tabpanel">${(tabs[tab] || activityTab)(topic)}</div></aside></div></main>`;
 }
 
 // ---------- review: the changed files of an attempt, read from git each time ----------
@@ -1260,8 +1330,8 @@ function toggleRead() {
 }
 
 // On a narrow window the chosen item is below the list: go to it.
-function showDetail() {
-  if (matchMedia('(max-width:900px)').matches) { const d = $('.dt'); if (d) d.scrollIntoView({ block: 'start' }); }
+function showDetail(sel = '.dt') {
+  if (matchMedia('(max-width:900px)').matches) { const d = $(sel); if (d) d.scrollIntoView({ block: 'start' }); }
 }
 
 document.addEventListener('click', async (ev) => {
@@ -1292,9 +1362,10 @@ document.addEventListener('click', async (ev) => {
     return;
   }
   if (act === 'task') {
-    const k = `${route().topic}/${el.dataset.id}`;
-    if (ui.openTasks.has(k)) ui.openTasks.delete(k); else ui.openTasks.add(k);
-    return render();
+    ui.task.set(route().topic, el.dataset.id);
+    ui.sideTab.set(route().topic, 'task');
+    render();
+    return showDetail('.sd');
   }
   if (act === 'side-tab') { ui.sideTab.set(route().topic, el.dataset.tab); return render(); }
   if (act === 'cost-open') {
@@ -1412,40 +1483,56 @@ function focusHeading() {
 $('#toast').addEventListener('click', hideToast);
 
 // The side panel's width: dragged at its left edge, or with the arrow keys on that edge, and kept in this browser.
-const SIDE = { min: 300, base: 340, key: 'tf-side-width' };
-function setSide(w, keep) {
-  const max = Math.max(SIDE.min, Math.min(760, window.innerWidth - 760));
-  const px = Math.round(Math.max(SIDE.min, Math.min(max, w)));
-  document.documentElement.style.setProperty('--side-w', `${px}px`);
-  if (keep) store.set(SIDE.key, String(px));
+// The topic screen reads in its panel, so it is wide and the list beside it keeps `room`; the review screen's panel is a
+// margin beside the diff. Each screen keeps its own width. No `base` means the stylesheet's own width.
+const SIDES = {
+  sd: { prop: '--topic-side-w', key: 'tf-topic-side-width', min: 340, cap: 1200, room: 600 },
+  ra: { prop: '--side-w', key: 'tf-side-width', min: 300, cap: 760, room: 760, base: 340 },
+};
+const sideEl = () => document.querySelector('.sd,.ra');
+const sideOf = (el) => (el && el.classList.contains('ra') ? SIDES.ra : SIDES.sd);
+function setSide(side, w, keep) {
+  const max = Math.max(side.min, Math.min(side.cap, window.innerWidth - side.room));
+  const px = Math.round(Math.max(side.min, Math.min(max, w)));
+  document.documentElement.style.setProperty(side.prop, `${px}px`);
+  if (keep) store.set(side.key, String(px));
   document.querySelectorAll('.tabs').forEach(syncTabs);
   return px;
 }
-const sideNow = () => { const el = document.querySelector('.sd,.ra'); return el ? el.getBoundingClientRect().width : SIDE.base; };
-if (Number(store.get(SIDE.key))) setSide(Number(store.get(SIDE.key)));
-let sideDrag = null;   // while dragging: how far the pointer is from the panel's edge
+function resetSide(side) {
+  if (side.base) return setSide(side, side.base, true);
+  document.documentElement.style.removeProperty(side.prop);
+  store.set(side.key, '');
+  document.querySelectorAll('.tabs').forEach(syncTabs);
+}
+const sideNow = () => { const el = sideEl(); return el ? el.getBoundingClientRect().width : 0; };
+const keptSides = () => Object.values(SIDES).filter((side) => Number(store.get(side.key)));
+keptSides().forEach((side) => setSide(side, Number(store.get(side.key))));
+let sideDrag = null;   // while dragging: {side, off} where off is how far the pointer is from the panel's edge
 let sideDown = 0;      // when the edge was last pressed: a second press soon after resets the width
 document.addEventListener('pointerdown', (ev) => {
   if (!ev.target.classList || !ev.target.classList.contains('rz') || ev.button) return;
   ev.preventDefault();
-  if (ev.timeStamp - sideDown < 400) { sideDown = 0; return setSide(SIDE.base, true); }
+  const side = sideOf(ev.target.parentElement);
+  if (ev.timeStamp - sideDown < 400) { sideDown = 0; return resetSide(side); }
   sideDown = ev.timeStamp;
-  sideDrag = window.innerWidth - ev.clientX - sideNow();
+  sideDrag = { side, off: window.innerWidth - ev.clientX - sideNow() };
   document.body.classList.add('rzing');
 });
-document.addEventListener('pointermove', (ev) => { if (sideDrag !== null) setSide(window.innerWidth - ev.clientX - sideDrag); });
+document.addEventListener('pointermove', (ev) => { if (sideDrag) setSide(sideDrag.side, window.innerWidth - ev.clientX - sideDrag.off); });
 document.addEventListener('pointerup', (ev) => {
-  if (sideDrag === null) return;
-  setSide(window.innerWidth - ev.clientX - sideDrag, true);
+  if (!sideDrag) return;
+  setSide(sideDrag.side, window.innerWidth - ev.clientX - sideDrag.off, true);
   sideDrag = null; document.body.classList.remove('rzing');
 });
 document.addEventListener('keydown', (ev) => {
   if (!ev.target.classList || !ev.target.classList.contains('rz')) return;
+  const side = sideOf(ev.target.parentElement);
   const step = { ArrowLeft: 24, ArrowRight: -24 }[ev.key];
-  if (step) { ev.preventDefault(); setSide(sideNow() + step, true); } else if (ev.key === 'Home') { ev.preventDefault(); setSide(SIDE.base, true); }
+  if (step) { ev.preventDefault(); setSide(side, sideNow() + step, true); } else if (ev.key === 'Home') { ev.preventDefault(); resetSide(side); }
 });
 document.addEventListener('scroll', (ev) => { if (ev.target.classList && ev.target.classList.contains('tabs')) syncTabs(ev.target); }, true);
-window.addEventListener('resize', () => { if (Number(store.get(SIDE.key))) setSide(Number(store.get(SIDE.key))); else document.querySelectorAll('.tabs').forEach(syncTabs); });
+window.addEventListener('resize', () => { keptSides().forEach((side) => setSide(side, Number(store.get(side.key)))); document.querySelectorAll('.tabs').forEach(syncTabs); });
 window.addEventListener('hashchange', () => {
   if ($('#modal-root').innerHTML) closeModal();
   ui.noteAt = null;
