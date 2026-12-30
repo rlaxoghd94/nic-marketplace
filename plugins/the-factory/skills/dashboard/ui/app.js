@@ -1484,9 +1484,9 @@ $('#toast').addEventListener('click', hideToast);
 
 // The side panel's width: dragged at its left edge, or with the arrow keys on that edge, and kept in this browser.
 // The topic screen reads in its panel, so it is wide and the list beside it keeps `room`; the review screen's panel is a
-// margin beside the diff. Each screen keeps its own width. No `base` means the stylesheet's own width.
+// margin beside the diff. Each screen keeps its own width. No `base` means the stylesheet's own width, which follows the screen.
 const SIDES = {
-  sd: { prop: '--topic-side-w', key: 'tf-topic-side-width', min: 340, cap: 1200, room: 600 },
+  sd: { prop: '--topic-side-w', key: 'tf-topic-side-width', min: 340, cap: Infinity, room: 576 },
   ra: { prop: '--side-w', key: 'tf-side-width', min: 300, cap: 760, room: 760, base: 340 },
 };
 const sideEl = () => document.querySelector('.sd,.ra');
