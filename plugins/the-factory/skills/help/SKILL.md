@@ -34,16 +34,19 @@ On their own, in any repository, no `init` needed:
 | `/the-factory:verify` | `<spec path \| topic> [path] [target]` | Check a change against a spec, criterion by criterion |
 | `/the-factory:risk` | `[path] [uncommitted\|staged\|branch\|a..b]` | Review a diff for security, data and deployment risk |
 | `/the-factory:critique` | `<document path \| topic> [path]` | Find gaps and unverifiable criteria in a spec |
-| `/the-factory:check-health` | `[path]` | Map the project, have agents review all of its code, confirm each finding with a second agent, and report what to fix by severity. The first check reviews everything, so it costs the most, and asks before starting. With a home, later checks review only what changed |
-| `/the-factory:check-health` | `autopilot [path]` | The same check without any question, for when nobody is there to answer. It sets up no schedule, and a first check spends its full cost unasked |
-| `/the-factory:check-health` | `scan [path]` | Lint results and open items. Once a first check has made the map of the project, which needs a home, also how much a check would read, with a rough cost estimate. Starts no agent |
-| `/the-factory:check-health` | `ignore <id> <reason> [path]` | Stop reporting an item of `HEALTH.md`; needs a home. The path is written with a `/` here, like `./api` |
+
+Code health, in a factory home:
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `/the-factory:health-check` | `[autopilot \| ignore <HK-ID> "reason" \| restore <HK-ID>] [path]` | Have reviewers read all of the code, try to refute each finding, and report by severity. The first check reviews everything and asks before it starts (`autopilot` does not ask); later ones review what changed |
+| `/the-factory:health-report` | `[path] [html\|cli\|pdf\|markdown] [--severity <level>] [--status <status>] [--area "area"] [--summary]` | Show the last finished check again without checking anything |
 
 Watching, in a factory home:
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
-| `/the-factory:dashboard` | `[stop] [port]` | Open the live dashboard in the browser, or stop it. `Health` shows the open items of the last health checks |
+| `/the-factory:dashboard` | `[stop] [port]` | Open the live dashboard in the browser, or stop it. `Health` does not show the results of `/the-factory:health-check` yet |
 
 Memory, in a factory home:
 

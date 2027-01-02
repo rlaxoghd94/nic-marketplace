@@ -92,8 +92,7 @@ class Await(Files):
     def test_each_role_has_its_own_statuses(self):
         for role, status, code in (("implementer", "BLOCKED", 0), ("planner", "SPEC-GAP", 0),
                                    ("explorer", "BLOCKED", 2), ("risk-reviewer", "PARTIAL", 2),
-                                   ("health-reviewer", "DONE", 0), ("health-reviewer", "PARTIAL", 0),
-                                   ("health-reviewer", "BLOCKED", 2),
+                                   ("explorer", "DONE", 0), ("explorer", "PARTIAL", 0),
                                    ("the-factory:simplifier", "PARTIAL", 0)):
             self.write(self.work, "STATUS: %s\n" % status, T0 + 10)
             self.assertEqual(self.run_it(role=role)[0], code, (role, status))
@@ -102,6 +101,10 @@ class Await(Files):
         self.write(self.work, "STATUS: PASS\n", T0 + 10)
         self.assertEqual(self.run_it(role="janitor", timeout="10")[0], 2)
         self.assertEqual(self.run_it(brief=self.brief + ".missing", timeout="10")[0], 2)
+
+    def test_health_reviewer_has_no_work_file_to_wait_for(self):
+        self.write(self.work, "STATUS: DONE\n", T0 + 10)
+        self.assertEqual(self.run_it(role="health-reviewer", timeout="10"), (2, ""))
 
 
 class SeveralFiles(Files):
@@ -115,7 +118,7 @@ class SeveralFiles(Files):
 
     def run_wait(self, *args, briefs=None, timeout="0.3"):
         briefs = [arg for brief in briefs or [self.brief] for arg in ("--brief", brief)]
-        out = subprocess.run([sys.executable, "-B", SCRIPT, *args, *briefs, "--role", "health-reviewer",
+        out = subprocess.run([sys.executable, "-B", SCRIPT, *args, *briefs, "--role", "explorer",
                               "--timeout", timeout, "--interval", "0.05"], capture_output=True, text=True, timeout=20)
         return out.returncode, out.stdout.splitlines()
 

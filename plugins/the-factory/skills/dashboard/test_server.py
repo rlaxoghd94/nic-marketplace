@@ -10,8 +10,6 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
-import health  # noqa: E402  the script that writes HEALTH.md
-import health_checks  # noqa: E402
 import server  # noqa: E402
 
 HOME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests", "fixtures", "home")
@@ -630,43 +628,6 @@ class HealthTests(unittest.TestCase):
     def test_a_registered_repository_without_a_first_line_is_an_error(self):
         self.put("## api\nmy own notes\n")
         self.assertEqual(self.build("api")["repos"][0]["error"], "HEALTH.md:2: cannot read this line")
-
-    def test_reads_what_health_py_writes(self):
-        """Every state of the coverage line, in both languages, with an item of every source."""
-        for lang in ("en", "ko"):
-            s = health.STR[lang]
-            coverage = {"0": s["covered"], "1": health.say(s["uncovered"], n=1), "2": health.say(s["uncovered"], n=2),
-                        health.NOTHING: s["nothing"], "": ""}
-            for status, line in coverage.items():
-                with self.subTest(lang=lang, status=status):
-                    checked = status != ""
-                    section = health.Section("abc1234" if checked else "", "2026-12-29" if checked else "",
-                                             "$1.20" if checked else "", 3, status)
-                    if checked:
-                        section.open = [dict(HEALTH_ITEM, id="H1"), dict(HEALTH_ITEM, id="H2", source="lint", path="-",
-                                                                         evidence_total=9, rerun="ruff check .")]
-                        section.ignored = [dict(HEALTH_ITEM, id="H3", reason="on purpose")]
-                    (got,) = server.parse_health(health.render_section(self.home, "api", section, lang))
-                    self.assertIsNone(got["error"])
-                    self.assertEqual(got["coverage"], line.partition(": ")[2])
-                    self.assertEqual((got["checked"], got["commit"], got["cost"]),
-                                     ("2026-12-29", "abc1234", "$1.20") if checked else (None, "", ""))
-                    self.assertEqual([i["evidence_total"] for i in got["items"]], [1, 9] if checked else [])
-                    self.assertEqual(got["ignored"], int(checked))
-
-    def test_size_of_a_long_function_in_both_languages(self):
-        with open(os.path.join(self.home, "a.py"), "w", encoding="utf-8") as f:
-            f.write("x = 1\ndef long(a):\n" + "    if a: pass\n" * 90)
-        with open(os.path.join(self.home, "b.py"), "w", encoding="utf-8") as f:
-            f.write("def long(a):\n    if a: pass\n" + "    x = 1\n" * 90)
-        for lang in ("en", "ko"):
-            items, _ = health_checks.long_function_items(self.home, ["a.py", "b.py"], {}, lang)
-            section = health.Section("abc1234", "2026-12-29", "-", 3, "0", [
-                dict(i, id="H%d" % n, since="2026-12-29", checks=1) for n, i in enumerate(items, 1)])
-            (got,) = server.parse_health(health.render_section(self.home, "api", section, lang))
-            self.assertEqual([i["span"] for i in got["items"]], [{"start": 2, "end": 92, "branches": 90},
-                                                                 {"start": 1, "end": 92, "branches": 1}], lang)
-        self.assertIsNone(server.parse_health(EN_LEDGER)[0]["items"][0]["span"])
 
     def test_mock_has_the_form_of_the_state(self):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "mock", "state.json"),

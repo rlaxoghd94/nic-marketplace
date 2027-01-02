@@ -13,7 +13,10 @@
    that is not a repository (a workspace home), the command is denied.
 2. Write boundaries for the-factory subagents: inside `.the-factory/` they may
    write only under a `work/` directory, and the read-only roles may not write
-   anywhere else. The librarian may also write inside the wiki.
+   anywhere else. The librarian may also write inside the wiki. The
+   health-reviewer may not write any file, and no the-factory subagent may write
+   below `.the-factory/health/`: only the scripts keep those records. This covers
+   the file tools (Write, Edit, NotebookEdit), not a write through Bash.
 3. Panes: when the main session runs inside rex and the home's `panes` is not
    `off`, a the-factory agent may not be started with the Agent tool; it goes to
    a rex pane. Outside rex nothing is enforced and agents run in-process.
@@ -32,8 +35,7 @@ import subprocess
 import sys
 
 PLUGIN = "the-factory"
-READ_ONLY_ROLES = {"explorer", "spec-critic", "planner", "verifier", "risk-reviewer", "ui-reviewer", "designer", "librarian",
-                   "health-reviewer"}
+READ_ONLY_ROLES = {"explorer", "spec-critic", "planner", "verifier", "risk-reviewer", "ui-reviewer", "designer", "librarian"}
 
 GIT_PUSH = re.compile(r"\bgit\b(?:\s+(?:-[cC]\s+\S+|-{1,2}[\w-]+(?:=\S+)?))*\s+push\b")
 GH_GROUP = re.compile(
@@ -88,6 +90,18 @@ def wiki_dir(home):
     """The folder the librarian may write: PROJECT.md's `wiki:` line, relative to the home."""
     value = setting(home, "wiki") or ".the-factory/wiki"
     return os.path.realpath(os.path.join(home, os.path.expanduser(value)))
+
+
+def in_health_records(path):
+    """Whether path is below a home's `.the-factory/health/`, by its own name or through a link.
+
+    Letter case is ignored, as macOS does. Only the first `.the-factory/` counts: a later one is in a task worktree.
+    """
+    for name in (os.path.abspath(path), os.path.realpath(path)):
+        _, _, inside = name.replace(os.sep, "/").lower().partition("/.the-factory/")
+        if inside.split("/")[0] == "health":
+            return True
+    return False
 
 
 def pane_required(home, tool_input):
@@ -229,6 +243,11 @@ def main():
 
     if role:
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+        if role == "health-reviewer":
+            decide("deny", "the-factory: health-reviewer writes no file. Send the result with the submit command "
+                           "you were given.")
+        if in_health_records(path):
+            decide("deny", "the-factory: only the scripts write the records under .the-factory/health/.")
         if role == "librarian":
             home = factory_root(data.get("cwd"))
             if home and (os.path.realpath(path) + os.sep).startswith(wiki_dir(home) + os.sep):

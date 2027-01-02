@@ -155,21 +155,56 @@ class Agents(Home):
         self.assertEqual(self.write("verifier", os.path.join(factory, "work", "v1-verifier.md")), "allow")
         self.assertEqual(self.write("verifier", os.path.join(self.repo, "src", "a.py")), "deny")
 
-    def test_health_reviewer_writes_only_its_work_file(self):
-        base = os.path.join(self.home, ".the-factory")
-        self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "health-api.md")), "allow")
-        self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "health-api", "unit-core-r1.md")),
-                         "allow")
-        for kept in ("map.md", os.path.join("units", "core.md")):
-            self.assertEqual(self.write("health-reviewer", os.path.join(base, "health", "api", kept)), "deny")
-        self.assertEqual(self.write("health-reviewer", os.path.join(base, "HEALTH.md")), "deny")
-        self.assertEqual(self.write("health-reviewer", os.path.join(self.repo, "src", "a.py")), "deny")
+    def decisions(self, role, path):
+        """The decision for the same path from each tool that writes a file."""
+        return {tool: gate(cwd=self.repo, tool_name=tool, tool_input={key: path},
+                           agent_id="a1", agent_type="the-factory:" + role)[0]
+                for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("NotebookEdit", "notebook_path"))}
 
-    def test_health_reviewer_without_a_home_writes_below_a_temporary_the_factory_folder(self):
+    def assert_refused(self, role, *paths):
+        for path in paths:
+            with self.subTest(role=role, path=path):
+                self.assertEqual(self.decisions(role, path), dict.fromkeys(("Write", "Edit", "NotebookEdit"), "deny"))
+
+    def records(self):
+        """Files of a repository's check; the last is one of a repository whose folder is called `wt`."""
+        health = os.path.join(self.home, ".the-factory", "health")
+        return [os.path.join(health, *parts) for parts in (
+            ("api", "state.json"), ("api", "work", "r1", "core.json"), ("wt", "work", "r1", "core.json"))]
+
+    def test_health_reviewer_writes_nothing_anywhere(self):
+        base = os.path.join(self.home, ".the-factory")
+        self.assert_refused("health-reviewer", os.path.join(self.repo, "src", "a.py"), *self.records(),
+                            os.path.join(base, "work", "health-api.md"),
+                            os.path.join(base, "t", "work", "T1-health-reviewer.md"),
+                            os.path.join(base, "t", "wt", "T1", "src", "a.py"))
+
+    def test_health_reviewer_writes_nothing_outside_a_home(self):
         with tempfile.TemporaryDirectory() as tmp:
-            base = os.path.join(os.path.realpath(tmp), ".the-factory")
-            self.assertEqual(self.write("health-reviewer", os.path.join(base, "work", "unit-core-r1.md")), "allow")
-            self.assertEqual(self.write("health-reviewer", os.path.join(base, "HEALTH.md")), "deny")
+            tmp = os.path.realpath(tmp)
+            self.assert_refused("health-reviewer", os.path.join(tmp, "a.py"),
+                                os.path.join(tmp, ".the-factory", "work", "a.md"))
+
+    def test_no_agent_writes_the_health_records(self):
+        for role in ("implementer", "verifier", "librarian"):
+            self.assert_refused(role, *self.records())
+
+    def test_health_records_are_refused_by_any_name(self):
+        """A link to the folder, other letter case (the same folder on macOS), and a wiki set to that folder."""
+        health = os.path.join(self.home, ".the-factory", "health")
+        os.makedirs(health)
+        link = os.path.join(self.repo, "records")
+        os.symlink(health, link)
+        with open(os.path.join(self.home, ".the-factory", "PROJECT.md"), "a") as f:
+            f.write("wiki: .the-factory/health\n")
+        self.assert_refused("implementer", os.path.join(link, "api", "state.json"),
+                            os.path.join(self.home, ".the-factory", "Health", "api", "work", "r1", "core.json"))
+        self.assert_refused("librarian", os.path.join(health, "api", "work", "r1", "core.json"))
+
+    def test_a_health_folder_in_product_code_is_not_the_records(self):
+        for path in (os.path.join(self.repo, "health", "a.py"),
+                     os.path.join(self.home, ".the-factory", "t", "wt", "T1", "health", "a.py")):
+            self.assertEqual(self.write("implementer", path), "allow")
 
 
 class OutsideAHome(unittest.TestCase):
