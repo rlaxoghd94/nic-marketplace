@@ -33,7 +33,6 @@ TERMINAL = {
     "spec-critic": ("DONE",),
     "designer": ("DONE", "PARTIAL", "BLOCKED"),
     "risk-reviewer": ("DONE",),
-    "health-reviewer": ("DONE", "PARTIAL"),
     "ui-reviewer": ("PASS", "FAIL", "INCOMPLETE"),
 }
 RUNNING = "RUNNING"
