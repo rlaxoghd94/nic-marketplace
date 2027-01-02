@@ -136,7 +136,9 @@ The dashboard has six screens, and each counts one kind of thing, because tasks 
 
 A done task's row has View changes, which opens the review screen on what is merged so far, filtered to that task, before any report exists. The tab title counts what waits on you, and the inbox can turn on browser notifications for new items while the tab is in the background.
 
-Everything is read from files the run already writes (`spec.md`, `STATE.md`, `LOG.md`, the planner's work file, each task's work file, `attempts/`, `usage.jsonl`), from `rex`, and, for changes, from git with read-only commands at the commits the report names. The dashboard has nothing summarised by a model; the texts it shows were written before, some of them by agents. A field a file does not have is left empty. No copy of a diff is kept: the file list is `git diff --numstat`, a file's diff is read when you open it, and a file belongs to the task whose `owns` matches it. Read marks and notes stay in your browser. It updates on its own as the files change. There is no hook, and it writes no factory file. Approve and Give feedback only copy the reply and focus the orchestrator's pane, because a decision still has to be typed there by you. It is `skills/dashboard/server.py`, Python standard library only, on 127.0.0.1. While the verifier runs it shows how many criteria are judged so far. A report waiting for your decision is run through the same `report` gate the orchestrator uses, and the review says so when it no longer matches the verifier's result or the current code. A pane whose screen has not changed for ten minutes, and a topic in a working phase with no recorded progress for `pane-timeout-minutes`, count as waiting on you.
+Everything is read from files the run already writes (`spec.md`, `STATE.md`, `events.jsonl`, `LOG.md` in a topic of the old format, the planner's work file, each task's work file, `attempts/`, `usage.jsonl`), from `rex`, and, for changes, from git with read-only commands at the commits the report names. The dashboard has nothing summarised by a model; the texts it shows were written before, some of them by agents. A field a file does not have is left empty. No copy of a diff is kept: the file list is `git diff --numstat`, a file's diff is read when you open it, and a file belongs to the task whose `owns` matches it. Read marks and notes stay in your browser. It updates on its own as the files change. There is no hook, and it writes no factory file. Approve and Give feedback only copy the reply and focus the orchestrator's pane, because a decision still has to be typed there by you. It is `skills/dashboard/server.py`, Python standard library only, on 127.0.0.1. While the verifier runs it shows how many criteria are judged so far. A report waiting for your decision is run through the same `report` gate the orchestrator uses, and the review says so when it no longer matches the verifier's result or the current code. A pane whose screen has not changed for ten minutes, and a topic in a working phase with no recorded progress for `pane-timeout-minutes`, count as waiting on you.
+
+In a topic of the new format ([Topic history](#topic-history)) the dashboard takes a task's start time and a fix task's name from `events.jsonl`, and shows a `problem` card as running and a `needs-human` or `failed` card as blocked. The events list, the timeline and the times the topic waited on you are still built from `LOG.md`, so they are empty there; in a converted topic they stop at the conversion.
 
 #### Time and cost
 
@@ -191,6 +193,7 @@ None of them can spawn other agents, talk to the human, or reach the remote.
 | Subagents cannot alter the spec, state or reports | the hook denies writes in `.the-factory/` outside `work/` |
 | Inside rex, agents start in panes | when the session runs inside rex and `panes` is not `off`, the hook denies the Agent tool for the-factory agents; outside rex it stays out of the way |
 | Only the librarian writes the wiki, and it writes nothing else | the hook allows its writes under the `wiki:` folder and denies the rest |
+| Only `scripts/ledger.py` writes `STATE.md` and `events.jsonl` of a new-format topic | the hook denies `Edit`, `Write` and `MultiEdit` on those two files, for the main session and every agent; the file's path decides, not the working directory. It does not stop a write through `Bash`. The `STATE.md` of an old-format topic and the other files of a topic are not affected |
 | Only the approved content ships | the hook denies a push or pull request from a topic branch unless the topic is `approved` and the branch's tree hash is the one recorded at approval; `ship` checks the same before it starts. In a workspace the hook finds the repository from `git -C <repo>` or a leading `cd <repo>`; when it cannot tell which repository a push or pull request runs in, it denies |
 | Task branches are never pushed, topic branches never force-pushed | the hook returns `deny` |
 | The plan covers the spec before anything is built | `scripts/check.py <home> <topic> plan` must exit 0 after planning and every re-plan: every AC is covered by a task, every task names one registered repository and the files it owns, no two parallel tasks of a repository may own the same file, and an implementer that shares an AC with a test-writer comes after it and owns none of its tests. A mock the spec names as approved must be in the topic folder |
@@ -218,15 +221,37 @@ The gate is active under a factory home and inside every repository `init` regis
   work/                 files of runs outside a topic
   <topic>/
     spec.md             requirements and acceptance criteria
-    STATE.md            phase, attempt, repositories touched, task table, next action
-    LOG.md              append-only event log
+    STATE.md            phase, attempt, repositories touched, task table, next action; rebuilt from events.jsonl
+    events.jsonl        append-only history: one line per change
+    runs/<card>/<n>/    copy of the work file and brief of each returned run
+    LOG.md              event log of a topic of the old format; new topics have none
+    STATE.v1.md         the STATE.md a converted topic had before
     attempts/<N>.md     report for attempt N and your decision
     usage.jsonl         time, tokens and estimated cost of every agent run and orchestrator window
     work/               agent outputs for the current attempt; emptied when it closes
     wt/<task>/          git worktree of a task running in parallel; removed after its merge
 ```
 
-In single mode `init` keeps this folder out of git through `.git/info/exclude` unless you choose to track it. In every registered repository it also writes `.git/info/the-factory-home`, which is how the gate and the commands find the home. After shipping, a topic keeps only `spec.md`, its final report, `usage.jsonl` and a short `STATE.md`.
+In single mode `init` keeps this folder out of git through `.git/info/exclude` unless you choose to track it. In every registered repository it also writes `.git/info/the-factory-home`, which is how the gate and the commands find the home. After shipping, a topic keeps `spec.md`, its final report, `usage.jsonl`, `events.jsonl`, `runs/` and `STATE.md`.
+
+### Topic history
+
+Every change to a topic (a phase, a task card made or moved, a gate result, a retry, a question or a note) is one line in `events.jsonl`, and `STATE.md` is rebuilt from those lines. The orchestrator records them with `scripts/ledger.py`. Every role's work is a card: implementation tasks are in `STATE.md`'s Tasks table, the other roles' cards only in the history. A card moves only along fixed steps, and a refused command changes nothing. An implementation card that fails a third time becomes `failed`: the orchestrator does not retry it on its own but tells you, and you say whether to retry or re-plan.
+
+To read it, from the plugin's folder (`<home>` is the folder that contains `.the-factory/`):
+
+```bash
+python3 scripts/ledger.py log <home> <topic>             # events in order; --card <id> for one card, --all adds field changes
+python3 scripts/ledger.py cards <home> <topic>           # the cards and their states; --json for everything
+```
+
+A topic made before this history existed (no `format: 2` line in `STATE.md`) is converted once, when `run`, `spec`, `ship` or `drop` next touches it and you agree; if you say no, the command does nothing. By hand:
+
+```bash
+python3 scripts/ledger.py migrate <home> <topic>
+```
+
+The conversion records each task in the state it is in now. It does not make up what happened before. The old `STATE.md` is kept as `STATE.v1.md`, and `LOG.md` and the other files stay as they are. Topics already shipped need no conversion.
 
 ## Integrations
 

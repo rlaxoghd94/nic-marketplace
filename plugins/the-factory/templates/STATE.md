@@ -1,5 +1,6 @@
 # STATE: <topic>
 
+format: 2
 phase: spec
 scale: -
 attempt: 1
@@ -21,11 +22,11 @@ Only repositories this topic changes. A row is added when the topic branch is cr
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
 <!--
-Written only by the main session. Keys and status words stay in English in every project language.
+Written only by scripts/ledger.py, which the main session runs. Every command that writes rebuilds this file from events.jsonl, so an edit made by hand is lost. Keys and status words stay in English in every project language.
 phase:  spec | interview | plan | build | simplify | verify | report | awaiting-human | approved | shipped | dropped
 scale:  S | M | L
-status: todo | running | done | blocked | retired
+status: waiting | ready | running | needs-human | problem | failed | done | retired
 panes:  rex panes this topic opened and has not closed yet, as <pane-id>=<agent-name>, comma-separated.
 A parallel task runs in the worktree .the-factory/<topic>/wt/<id> on branch <topic branch>--<id>.
-Keep this file to one screen: when the table grows, move `done` + merged rows to LOG.md as they are, one table row per line, so that the plan gate still counts what they cover.
+The Tasks table keeps every implementation card, `done` and `retired` ones too. Work handed to the other roles is in events.jsonl only (`ledger.py cards`).
 -->

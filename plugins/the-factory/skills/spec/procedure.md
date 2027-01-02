@@ -32,7 +32,7 @@ Copy `${CLAUDE_PLUGIN_ROOT}/templates/<language>/spec.md` to `<topic>/spec.md` a
 | L | several repositories or modules, or three or more parallel tasks expected, or a schema, auth or deployment change | planner on fable at `high` effort |
 | M | everything else | full pipeline |
 
-Record `scale` in `STATE.md` and tell the human which you chose and why. They may override it.
+Record it with `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" set <H> <topic> scale <S|M|L>` and tell the human which you chose and why. They may override it; record the override the same way.
 
 If the draft is heading past roughly 800 lines or a dozen requirements, say so and propose splitting the topic before going further. A change that large cannot be reviewed as one approval.
 
@@ -75,4 +75,4 @@ All of these are true:
 - A topic that has screens has a Screens section whose `Mock:` line names an approved mock or says `none` with the human's reason.
 - The human has said, in the conversation, that the spec is right.
 
-Then set `status: confirmed` in `spec.md` and `phase: plan` in `STATE.md`, and tell the human that `/the-factory:run <topic>` plans and builds from here, in this session or another one. Stop there.
+Then set `status: confirmed` in `spec.md`, run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" phase <H> <topic> plan`, and tell the human that `/the-factory:run <topic>` plans and builds from here, in this session or another one. Stop there.

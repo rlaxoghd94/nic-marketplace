@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1047,6 +1048,134 @@ class OverviewTests(unittest.TestCase):
 
     def test_requirements_of_the_spec_are_listed(self):
         self.assertEqual(find(self.state, "checkout-retry")["requirements"][0], {"id": "R1", "title": "Retry endpoint", "acs": 3})
+
+
+class NewFormatTests(unittest.TestCase):
+    """A topic of the new format (`format: 2`, events.jsonl), made with ledger.py commands."""
+
+    LEDGER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "ledger.py")
+    PROJECT = ("# Project profile\n\n## Repos\n\n"
+               "| repo | path | default-branch | format | lint | test | build | test-paths |\n"
+               "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+               "| api | api | main | UNKNOWN | UNKNOWN | make test | UNKNOWN | test/** |\n")
+
+    def setUp(self):
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.tdir = os.path.join(self.home, ".the-factory", "new")
+        os.makedirs(os.path.join(self.home, ".the-factory"))
+        self.put(os.path.join(self.home, ".the-factory", "PROJECT.md"), self.PROJECT)
+        self.ledger("init")
+
+    def put(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", os.path.join(self.home, "api"), "-c", "user.name=t",
+                               "-c", "user.email=t@example.invalid", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, name):
+        self.put(os.path.join(self.home, "api", name), name)
+        self.git("add", "--", name)
+        self.git("commit", "-q", "-m", name)
+        return self.git("rev-parse", "HEAD")
+
+    def done_task(self, card):
+        """A merged task: a real repository, a commit inside `owns`, a passed gate."""
+        os.makedirs(os.path.join(self.home, "api"))
+        self.git("init", "-q", "-b", "main")
+        base = self.commit("a.txt")
+        self.git("switch", "-q", "-c", "factory/new")
+        self.put(os.path.join(self.tdir, "spec.md"),
+                 "# Spec: new\n\nstatus: confirmed\n\n## Goal\n\nG.\n\n## Requirements\n\n### R1 First\n\n"
+                 "- R1-AC1: one \u2014 verify (api): `make test` -> ok\n\n## Open questions\n")
+        self.ledger("repo", "api", "--branch", "factory/new", "--base", base)
+        self.task(card)
+        self.ledger("start", card)
+        head = self.commit(f"src/{card}/code.py")
+        self.run_returns(card, "DONE")
+        self.ledger("gate", card, "--since", base)
+        self.ledger("merge", card, "--commit", head)
+
+    def ledger(self, command, *args):
+        done = subprocess.run([sys.executable, "-B", self.LEDGER, command, self.home, "new", *args],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, f"{command} {args}: {done.stdout}{done.stderr}")
+
+    def task(self, card, *extra):
+        self.ledger("task", card, "--repo", "api", "--reqs", "R1", "--role", "implementer",
+                    "--owns", f"src/{card}", *extra)
+
+    def blocked_run(self, card):
+        self.ledger("start", card)
+        self.run_returns(card, "BLOCKED")
+
+    def run_returns(self, card, status):
+        path = os.path.join(self.tdir, "work", f"{card}-implementer.md")
+        self.put(path, f"STATUS: {status}\n")
+        self.ledger("return", card, "--work", path)
+
+    def tasks(self):
+        topic = find(server.build_state(self.home, server.Rex(FakeRex(available=False))), "new")
+        self.assertNotIn("errors", topic)
+        return {t["id"]: t for t in topic["tasks"]}
+
+    def events(self, card, name):
+        with open(os.path.join(self.tdir, "events.jsonl")) as f:
+            found = [json.loads(line) for line in f]
+        return [e for e in found if e["card"] == card and e["event"] == name]
+
+    def test_r9_ac3_eight_states_are_given_as_the_old_status_and_as_state(self):
+        self.done_task("T8")
+        self.task("T1")
+        self.task("T2", "--after", "T1")
+        for card in ("T3", "T4", "T5", "T6", "T7"):
+            self.task(card)
+        self.ledger("start", "T3")
+        self.blocked_run("T4")
+        self.ledger("ask", "T5", "--kind", "question", "--text", "which")
+        for n in range(3):
+            if n:
+                self.ledger("retry", "T6", "--reason", "again")
+            self.blocked_run("T6")
+        self.ledger("retire", "T7", "--reason", "replanned")
+        got = {i: (t["state"], t["status"]) for i, t in self.tasks().items()}
+        self.assertEqual(got, {
+            "T1": ("ready", "todo"), "T2": ("waiting", "todo"), "T3": ("running", "running"),
+            "T4": ("problem", "running"), "T5": ("needs-human", "blocked"), "T6": ("failed", "blocked"),
+            "T7": ("retired", "retired"), "T8": ("done", "done")})
+
+    def test_r9_ac5_start_time_is_the_first_started_event(self):
+        self.task("T1")
+        self.task("T2")
+        self.blocked_run("T1")
+        self.ledger("retry", "T1", "--reason", "again")
+        self.ledger("start", "T1")
+        first, second = self.events("T1", "started")
+        self.assertNotEqual(first["time"], second["time"])
+        tasks = self.tasks()
+        self.assertEqual(tasks["T1"]["started_at"], first["time"])
+        self.assertIsNone(tasks["T2"]["started_at"])
+
+    def test_r9_ac5_fix_task_is_named_by_its_created_title(self):
+        self.task("T1")
+        self.task("T9", "--origin", "T1", "--title", "Count the empty brand once")
+        self.assertEqual(self.tasks()["T9"]["title"], "Count the empty brand once")
+
+    def test_r9_ac6_events_file_counts_as_activity_and_is_watched(self):
+        events = os.path.join(self.tdir, "events.jsonl")
+        for root, _, names in os.walk(self.tdir):
+            for name in names:
+                os.utime(os.path.join(root, name), (1_000_000, 1_000_000))
+        os.utime(events, (2_000_000, 2_000_000))
+        self.assertEqual(server.last_activity(self.tdir), 2_000_000)
+        sig = server.watch_signature(self.home)
+        self.assertIn(events, [p for p, _, _ in sig])
+        os.utime(events, (3_000_000, 3_000_000))
+        self.assertNotEqual(server.watch_signature(self.home), sig)
 
 
 class ChangesTests(unittest.TestCase):

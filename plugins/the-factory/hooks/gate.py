@@ -20,8 +20,12 @@
 3. Panes: when the main session runs inside rex and the home's `panes` is not
    `off`, a the-factory agent may not be started with the Agent tool; it goes to
    a rex pane. Outside rex nothing is enforced and agents run in-process.
+4. Topic record: in a topic of the new format (`format: 2` in STATE.md) only
+   scripts/ledger.py writes STATE.md and events.jsonl. Edit, Write and MultiEdit
+   on those two files are denied for the main session and every agent. The file's
+   path decides, wherever the session works. A write through Bash is not stopped.
 
-The gate is active when the working directory is under a factory home (a folder
+Rules 1 to 3 are active when the working directory is under a factory home (a folder
 holding `.the-factory/`), when it is inside a repository that `init` registered
 (marker file `<git-common-dir>/info/the-factory-home`, which also covers symlinked
 workspace members and their worktrees), and for every the-factory subagent
@@ -35,6 +39,7 @@ import subprocess
 import sys
 
 PLUGIN = "the-factory"
+LEDGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "ledger.py")
 READ_ONLY_ROLES = {"explorer", "spec-critic", "planner", "verifier", "risk-reviewer", "ui-reviewer", "designer", "librarian"}
 
 GIT_PUSH = re.compile(r"\bgit\b(?:\s+(?:-[cC]\s+\S+|-{1,2}[\w-]+(?:=\S+)?))*\s+push\b")
@@ -100,6 +105,35 @@ def in_health_records(path):
     for name in (os.path.abspath(path), os.path.realpath(path)):
         _, _, inside = name.replace(os.sep, "/").lower().partition("/.the-factory/")
         if inside.split("/")[0] == "health":
+            return True
+    return False
+
+
+def new_format(topic_dir):
+    """Whether a topic is in the new format, by the same rule as ledger.py's format_of."""
+    try:
+        with open(os.path.join(topic_dir, "STATE.md"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("## "):
+                    break
+                if line.startswith("format:"):
+                    return line.split(":", 1)[1].strip() == "2"
+        return False
+    except FileNotFoundError:
+        return os.path.exists(os.path.join(topic_dir, "events.jsonl"))
+
+
+def in_topic_record(path, cwd):
+    """Whether path is the STATE.md or events.jsonl of a new-format topic, by its own name or through a link.
+
+    Letter case is ignored, as macOS does.
+    """
+    path = os.path.join(cwd or ".", os.path.expanduser(path))
+    for name in (os.path.abspath(path), os.path.realpath(path)):
+        topic_dir, base = os.path.split(name)
+        if (base.lower() in ("state.md", "events.jsonl")
+                and os.path.basename(os.path.dirname(topic_dir)).lower() == ".the-factory"
+                and new_format(topic_dir)):
             return True
     return False
 
@@ -213,6 +247,11 @@ def main():
     agent_type = data.get("agent_type") or ""
     in_subagent = bool(data.get("agent_id"))
     role = agent_type.split(":")[-1] if agent_type.startswith(PLUGIN + ":") else None
+
+    if tool in ("Edit", "Write", "MultiEdit") and in_topic_record(tool_input.get("file_path") or "", data.get("cwd")):
+        decide("deny", "the-factory: only ledger.py writes STATE.md and events.jsonl of this topic. The main session "
+                       "runs `python3 %s <command> <home> <topic>` (--help lists the commands); an agent reports "
+                       "back instead." % LEDGER)
 
     if not role and not factory_root(data.get("cwd")):
         return  # not a factory project: stay out of the way

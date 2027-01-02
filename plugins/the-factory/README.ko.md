@@ -122,7 +122,9 @@ spec 작성자와 오케스트레이터는 메인 세션이며, 서로 다른 �
 
 끝난 task의 행에는 View changes가 있어, 보고서가 나오기 전에도 지금까지 병합된 변경을 그 task로 걸러서 검토 화면으로 엽니다. 탭 제목에 당신을 기다리는 일의 수가 붙고, 대기함에서 브라우저 알림을 켜면 탭이 뒤에 있을 때 새 항목을 알려 줍니다.
 
-모두 실행이 이미 쓰는 파일(`spec.md`, `STATE.md`, `LOG.md`, planner의 work 파일, task별 work 파일, `attempts/`, `usage.jsonl`)과 `rex`에서 읽고, 변경 내용은 보고서가 적은 커밋 기준으로 git 읽기 전용 명령으로 읽습니다. 대시보드가 모델에게 요약을 시키는 일은 없습니다. 보여 주는 글은 이미 적혀 있던 것이고, 에이전트가 쓴 글도 있습니다. 파일에 없는 항목은 빈칸으로 둡니다. diff 사본은 저장하지 않습니다. 파일 목록은 `git diff --numstat`이고, 파일의 diff는 열 때 읽으며, 파일은 `owns`가 맞는 task에 속합니다. 읽음 표시와 메모는 브라우저에만 남습니다. 파일이 바뀌면 화면도 스스로 갱신됩니다. hook을 쓰지 않고 factory 파일도 쓰지 않습니다. Approve와 Give feedback은 답할 문장을 복사하고 orchestrator pane으로 포커스를 옮길 뿐입니다. 결정은 여전히 당신이 그 세션에 직접 입력해야 하기 때문입니다. 본체는 `skills/dashboard/server.py`이며 Python 표준 라이브러리만 쓰고 127.0.0.1에서만 열립니다. verifier가 도는 동안에는 지금까지 판정한 기준 수를 보여 줍니다. 결정을 기다리는 보고서는 오케스트레이터가 쓰는 것과 같은 `report` 게이트로 검사해, verifier 결과나 현재 코드와 어긋나면 검토 화면에 알립니다. 화면이 10분 동안 바뀌지 않은 pane과, 작업 단계인데 `pane-timeout-minutes` 동안 기록 변화가 없는 주제는 당신을 기다리는 일로 셉니다.
+모두 실행이 이미 쓰는 파일(`spec.md`, `STATE.md`, `events.jsonl`, 옛 형식 주제의 `LOG.md`, planner의 work 파일, task별 work 파일, `attempts/`, `usage.jsonl`)과 `rex`에서 읽고, 변경 내용은 보고서가 적은 커밋 기준으로 git 읽기 전용 명령으로 읽습니다. 대시보드가 모델에게 요약을 시키는 일은 없습니다. 보여 주는 글은 이미 적혀 있던 것이고, 에이전트가 쓴 글도 있습니다. 파일에 없는 항목은 빈칸으로 둡니다. diff 사본은 저장하지 않습니다. 파일 목록은 `git diff --numstat`이고, 파일의 diff는 열 때 읽으며, 파일은 `owns`가 맞는 task에 속합니다. 읽음 표시와 메모는 브라우저에만 남습니다. 파일이 바뀌면 화면도 스스로 갱신됩니다. hook을 쓰지 않고 factory 파일도 쓰지 않습니다. Approve와 Give feedback은 답할 문장을 복사하고 orchestrator pane으로 포커스를 옮길 뿐입니다. 결정은 여전히 당신이 그 세션에 직접 입력해야 하기 때문입니다. 본체는 `skills/dashboard/server.py`이며 Python 표준 라이브러리만 쓰고 127.0.0.1에서만 열립니다. verifier가 도는 동안에는 지금까지 판정한 기준 수를 보여 줍니다. 결정을 기다리는 보고서는 오케스트레이터가 쓰는 것과 같은 `report` 게이트로 검사해, verifier 결과나 현재 코드와 어긋나면 검토 화면에 알립니다. 화면이 10분 동안 바뀌지 않은 pane과, 작업 단계인데 `pane-timeout-minutes` 동안 기록 변화가 없는 주제는 당신을 기다리는 일로 셉니다.
+
+새 형식 주제([주제 이력](#주제-이력))에서 대시보드는 task의 시작 시각과 수정 task의 이름을 `events.jsonl`에서 읽고, `problem` 카드는 실행 중으로, `needs-human`과 `failed` 카드는 막힘으로 보여 줍니다. 사건 목록, 타임라인, 당신을 기다린 구간은 아직 `LOG.md`에서 만들기 때문에 새 형식 주제에서는 비어 있고, 변환한 주제에서는 변환 시점에서 멈춥니다.
 
 #### 시간과 비용
 
@@ -191,6 +193,7 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
 | 서브에이전트는 spec·상태·보고서를 고치지 못함 | hook이 `.the-factory/`에서 `work/` 밖 쓰기를 거부 |
 | rex 안에서는 에이전트가 pane으로 뜸 | 세션이 rex 안이고 `panes`가 `off`가 아니면 hook이 the-factory 에이전트의 Agent 도구 호출을 거부. rex 밖에서는 관여하지 않음 |
 | 위키는 librarian만 쓰고, librarian은 위키 외에 쓰지 못함 | hook이 `wiki:` 폴더 아래 쓰기만 허용하고 나머지는 거부 |
+| 새 형식 주제의 `STATE.md`와 `events.jsonl`은 `scripts/ledger.py`만 씀 | hook이 메인 세션과 모든 에이전트에게 그 두 파일의 `Edit`, `Write`, `MultiEdit`를 거부. 작업 폴더가 아니라 파일 경로로 판정함. `Bash`로 쓰는 것은 막지 않음. 옛 형식 주제의 `STATE.md`와 주제의 다른 파일은 해당 없음 |
 | 승인된 내용만 반영 | 토픽이 `approved`이고 브랜치의 tree 해시가 승인 시 기록한 값과 같을 때만 hook이 토픽 브랜치의 push와 PR을 통과시킴. `ship`도 시작 전에 같은 검사를 함. 워크스페이스에서는 `git -C <repo>`나 명령 앞의 `cd <repo>`로 저장소를 찾고, push나 PR이 어느 저장소에서 실행되는지 알 수 없으면 거부함 |
 | 작업 브랜치는 push 불가, 토픽 브랜치는 강제 push 불가 | hook이 `deny` 반환 |
 | 빌드 전에 계획이 spec을 빠짐없이 덮음 | 계획과 재계획 뒤에 `scripts/check.py <home> <topic> plan`이 0으로 끝나야 함: 모든 AC를 task가 담당, 각 task에 등록된 저장소 하나와 소유 파일, 같은 저장소의 병렬 task끼리 소유 파일이 겹치지 않음, test-writer와 AC를 공유하는 implementer는 그 뒤에 실행되고 그 테스트 파일을 소유하지 않음. spec이 승인된 시안을 지정했으면 그 시안이 주제 폴더에 있어야 함 |
@@ -218,15 +221,37 @@ planner, implementer, test-writer, explorer에는 단독 명령이 없습니다.
   work/                 주제 밖 실행의 파일
   <주제>/
     spec.md             요구사항과 인수 기준
-    STATE.md            단계, 시도 번호, 변경 대상 저장소, 작업 표, 다음 행동
-    LOG.md              덧붙이기만 하는 사건 기록
+    STATE.md            단계, 시도 번호, 변경 대상 저장소, 작업 표, 다음 행동. events.jsonl에서 다시 만듦
+    events.jsonl        덧붙이기만 하는 이력: 변화 하나가 한 줄
+    runs/<카드>/<n>/    반환한 실행마다의 작업 파일과 brief 사본
+    LOG.md              옛 형식 주제의 사건 기록. 새 주제에는 없음
+    STATE.v1.md         변환한 주제가 전에 쓰던 STATE.md
     attempts/<N>.md     N번째 시도의 보고서와 사람의 결정
     usage.jsonl         에이전트 실행과 오케스트레이터 구간마다의 시간, 토큰, 추정 비용
     work/               현재 시도의 에이전트 산출물. 시도가 닫히면 비움
     wt/<작업>/          병렬 작업의 git worktree. 병합 후 제거
 ```
 
-single 모드에서 `init`은 추적을 선택하지 않는 한 `.git/info/exclude`로 이 폴더를 git에서 제외합니다. 등록된 저장소마다 `.git/info/the-factory-home`도 기록하며, 게이트와 명령은 이 파일로 홈을 찾습니다. 반영이 끝난 주제에는 `spec.md`, 마지막 보고서, `usage.jsonl`, 짧은 `STATE.md`만 남습니다.
+single 모드에서 `init`은 추적을 선택하지 않는 한 `.git/info/exclude`로 이 폴더를 git에서 제외합니다. 등록된 저장소마다 `.git/info/the-factory-home`도 기록하며, 게이트와 명령은 이 파일로 홈을 찾습니다. 반영이 끝난 주제에는 `spec.md`, 마지막 보고서, `usage.jsonl`, `events.jsonl`, `runs/`, `STATE.md`가 남습니다.
+
+### 주제 이력
+
+주제의 모든 변화(단계, task 카드의 생성과 이동, 게이트 결과, 재시도, 질문, 메모)는 `events.jsonl`의 한 줄이 되고, `STATE.md`는 그 줄들로 다시 만들어집니다. 기록은 오케스트레이터가 `scripts/ledger.py`로 합니다. 모든 역할의 일이 카드입니다. 구현 task는 `STATE.md`의 Tasks 표에 있고, 다른 역할의 카드는 이력에만 있습니다. 카드는 정해진 이동만 할 수 있고, 거절된 명령은 아무것도 바꾸지 않습니다. 구현 카드가 세 번째 실패하면 `failed`가 됩니다. 오케스트레이터는 스스로 다시 시도하지 않고 당신에게 알리며, 다시 돌릴지 재계획할지는 당신이 정합니다.
+
+이력은 플러그인 폴더에서 읽습니다(`<home>`은 `.the-factory/`가 있는 폴더).
+
+```bash
+python3 scripts/ledger.py log <home> <topic>             # 사건을 순서대로. --card <id>는 카드 하나, --all은 항목 값 변경까지
+python3 scripts/ledger.py cards <home> <topic>           # 카드와 상태. --json은 전체 항목
+```
+
+이 이력이 생기기 전에 만든 주제(`STATE.md`에 `format: 2` 줄이 없음)는 한 번 변환합니다. `run`, `spec`, `ship`, `drop`이 다음에 그 주제를 손댈 때 당신이 승인하면 변환하고, 거절하면 명령은 아무것도 하지 않습니다. 직접 실행하려면:
+
+```bash
+python3 scripts/ledger.py migrate <home> <topic>
+```
+
+변환은 각 task를 지금 상태로 기록하며, 그 전에 있었던 일은 지어내지 않습니다. 옛 `STATE.md`는 `STATE.v1.md`로 남고, `LOG.md`와 다른 파일은 그대로입니다. 이미 반영된 주제는 변환할 필요가 없습니다.
 
 ## 연동
 
