@@ -13,6 +13,8 @@ The human started this command, which is their request to ship. It is not a seco
 
 Find the factory home `H`: the nearest ancestor of the current directory that contains `.the-factory/PROJECT.md`; failing that, the path stored in `$(git rev-parse --path-format=absolute --git-common-dir)/info/the-factory-home`. Run every git and `gh` command against a repository's physical path: `git -C <repo> ...`, and `cd <repo> && gh ...`. The gate reads the repository from exactly these two forms and refuses a push or pull request whose repository it cannot tell.
 
+**A topic of the old format.** If `<topic>/STATE.md` has no `format: 2` line, do nothing else first: tell the human the topic has to be converted (`STATE.md` is rewritten, the original stays as `STATE.v1.md`, no other file changes) and ask for their approval. On approval run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" migrate <H> <topic>`. If they decline, do nothing and stop. If the command fails, report its line and stop.
+
 ## 1. Preconditions
 
 Read PROJECT.md and `<topic>/STATE.md`. All of these must hold for every row of the Repos table; if one does not, say which repository and which condition, and stop before touching any of them.
@@ -47,10 +49,15 @@ One pull request per repository, against its `default-branch`, in push order. Wr
 
 ## 5. Close the topic
 
-Set `phase: shipped` in `STATE.md` and record each pushed commit and PR URL in its `next` line.
+Record it. Do not edit `STATE.md` or `events.jsonl`. `LOG.md` belongs to the old format only: do not create it.
+
+```
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" phase <H> <topic> shipped
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" set <H> <topic> next "<each pushed commit and PR URL>"
+```
 
 **File it in the wiki.** Unless `memory` in PROJECT.md is `off`, dispatch `the-factory:librarian` in ingest mode before deleting anything, as `${CLAUDE_PLUGIN_ROOT}/skills/run/reference/dispatch.md` describes: the wiki's path, the topic's `spec.md` and every `attempts/` file as sources, and each repository's shipped commit as `As-of`. The earlier reports hold the human's rejections, which is why this runs before the cleanup. `nothing to file` is a normal answer. If it fails, say so and mention `/the-factory:librarian ingest <topic>`; shipping is already done and is not undone.
 
-Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/usage.py" orchestrator <H> <topic>` to count this session, and delete `LOG.md`, `baseline-*.md`, `work/`, `wt/`, and every `attempts/` file except the last. What remains is `spec.md`, the final report, `usage.jsonl`, and a one-screen `STATE.md`.
+Then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/usage.py" orchestrator <H> <topic>` to count this session, and delete `baseline-*.md`, `work/`, `wt/`, every `attempts/` file except the last, and the `LOG.md` that only a topic converted from the old format has. What remains is `spec.md`, the final report, `usage.jsonl`, `STATE.md`, `events.jsonl` and `runs/`.
 
 Report to the human: per repository, the branch, the commit and the PR URL if any; the wiki pages the librarian changed, if any; then anything from the report's Not verified section that is still open.

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gate.py")
+LEDGER = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "scripts", "ledger.py")
 
 STATE = """# STATE: {topic}
 
@@ -131,6 +132,109 @@ class ApprovedTopic(Home):
 
     def test_bypass_permissions_is_refused(self):
         self.assertEqual(self.decision("cd api && git push", permission_mode="bypassPermissions"), "deny")
+
+
+class LedgerHome(Home):
+    """The same home, its topic in the new format: ledger.py writes STATE.md."""
+
+    def ledger(self, command, *args):
+        sh(self.home, sys.executable, "-B", LEDGER, command, self.home, "t", *args)
+
+    def state(self, phase, tree):
+        if not os.path.exists(self.topic_file("STATE.md")):
+            self.ledger("init")
+        self.ledger("repo", "api", "--branch", self.BRANCH, "--approved-tree", tree)
+        self.ledger("phase", phase)
+
+    def topic_file(self, *parts, topic="t"):
+        return os.path.join(self.home, ".the-factory", topic, *parts)
+
+
+class ApprovedByLedger(LedgerHome, ApprovedTopic):
+    """Every decision of ApprovedTopic holds for a STATE.md that ledger.py wrote."""
+
+    def test_the_record_is_in_the_new_format(self):
+        with open(self.topic_file("STATE.md"), encoding="utf-8") as f:
+            self.assertIn("\nformat: 2\nphase: approved\n", f.read())
+
+
+class LedgerFiles(LedgerHome):
+    """Only ledger.py writes STATE.md and events.jsonl of a new-format topic."""
+
+    def edits(self, path, cwd=None, **payload):
+        """(decision, reason) for the path from each tool the rule covers."""
+        return {tool: gate(cwd=cwd or self.home, tool_name=tool, tool_input={"file_path": path}, **payload)
+                for tool in ("Edit", "Write", "MultiEdit")}
+
+    def assert_refused(self, path, cwd=None, **payload):
+        for tool, (decision, reason) in self.edits(path, cwd, **payload).items():
+            with self.subTest(tool=tool, path=path):
+                self.assertEqual(decision, "deny")
+                self.assertIn("ledger.py", reason)
+
+    def assert_allowed(self, path, cwd=None, **payload):
+        for tool, (decision, _) in self.edits(path, cwd, **payload).items():
+            with self.subTest(tool=tool, path=path):
+                self.assertEqual(decision, "allow")
+
+    def old_topic(self):
+        os.makedirs(self.topic_file(topic="old"))
+        with open(self.topic_file("STATE.md", topic="old"), "w") as f:
+            f.write(STATE.format(topic="old", phase="build", branch="factory/old", tree="-"))
+
+    def test_state_of_a_new_format_topic_is_refused(self):
+        self.assert_refused(self.topic_file("STATE.md"))
+
+    def test_events_of_a_new_format_topic_are_refused(self):
+        self.assert_refused(self.topic_file("events.jsonl"))
+
+    def test_the_path_decides_not_the_working_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assert_refused(self.topic_file("STATE.md"), os.path.realpath(tmp))
+            self.assert_refused(self.topic_file("events.jsonl"), os.path.realpath(tmp))
+
+    def test_agents_are_refused_with_the_same_reason(self):
+        self.assert_refused(self.topic_file("STATE.md"), agent_id="a1", agent_type="the-factory:implementer")
+        self.assert_refused(self.topic_file("events.jsonl"), agent_type="the-factory:planner")
+        self.assert_refused(self.topic_file("STATE.md"), agent_id="a1", agent_type="general-purpose")
+
+    def test_events_alone_make_a_new_format_topic(self):
+        os.remove(self.topic_file("STATE.md"))
+        self.assert_refused(self.topic_file("STATE.md"))
+        self.assert_refused(self.topic_file("events.jsonl"))
+
+    def test_an_old_format_topic_is_allowed(self):
+        self.old_topic()
+        self.assert_allowed(self.topic_file("STATE.md", topic="old"))
+        self.assert_allowed(self.topic_file("events.jsonl", topic="old"))
+
+    def test_other_files_of_a_new_format_topic_are_allowed(self):
+        self.assert_allowed(self.topic_file("spec.md"))
+        self.assert_allowed(self.topic_file("work", "T1-implementer.md"))
+        self.assert_allowed(self.topic_file("work", "STATE.md"))
+        self.assert_allowed(self.topic_file("work", "T1-implementer.md"),
+                            agent_id="a1", agent_type="the-factory:implementer")
+
+    def test_a_link_or_a_relative_path_reaches_the_same_file(self):
+        folder = os.path.join(self.repo, "record")
+        os.symlink(self.topic_file(), folder)
+        self.assert_refused(os.path.join(folder, "STATE.md"))
+        self.assert_refused(os.path.join(".the-factory", "t", "STATE.md"))
+        self.assert_refused(self.topic_file("work", "..", "events.jsonl"))
+
+    def test_only_format_2_above_the_first_heading_counts(self):
+        for text, check in (("format: 2\n\n## Repos\n", self.assert_refused),
+                            ("phase: build\n\n## Repos\n\nformat: 2\n", self.assert_allowed),
+                            (" format: 2\n", self.assert_allowed),
+                            ("format: 3\nformat: 2\n", self.assert_allowed)):
+            with open(self.topic_file("STATE.md"), "w") as f:
+                f.write(text)
+            with self.subTest(text=text):
+                check(self.topic_file("STATE.md"))
+
+    def test_the_same_names_outside_a_topic_folder_are_allowed(self):
+        self.assert_allowed(os.path.join(self.repo, "STATE.md"))
+        self.assert_allowed(os.path.join(self.home, ".the-factory", "events.jsonl"))
 
 
 class Agents(Home):

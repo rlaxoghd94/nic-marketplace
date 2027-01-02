@@ -39,6 +39,7 @@ SPEC = {
 
 STATE = """# STATE: t
 
+format: 2
 phase: verify
 scale: S
 attempt: 2
@@ -81,6 +82,14 @@ def ac_table(rows, lang):
     h = HEADINGS[lang]
     lines = ["## " + h["ac"], "", "| AC | repo | verdict | %s |" % h["evidence"], "| --- | --- | --- | --- |"]
     return "\n".join(lines + ["| %s |" % " | ".join(r) for r in rows]) + "\n"
+
+
+def make_old(path):
+    """Take the `format:` line out of a STATE.md: what a topic looked like before the new format."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace("format: 2\n", ""))
 
 
 class Home(unittest.TestCase):
@@ -492,7 +501,7 @@ class Planned(Home):
         self.put(path, text[:text.index("## Tasks")] + TASKS_HEAD + "".join("| %s |\n" % " | ".join(r) for r in rows))
 
     @staticmethod
-    def row(tid, reqs, owns, after="-", parallel="no", status="todo", repo="api", agent="implementer"):
+    def row(tid, reqs, owns, after="-", parallel="no", status="waiting", repo="api", agent="implementer"):
         return (tid, repo, reqs, agent, "sonnet/high", owns, after, parallel, status, "-", "-")
 
 
@@ -529,10 +538,38 @@ class PlanGate(Planned):
         self.one("plan", "R2-AC1", "no task covers it")
 
     def test_done_task_moved_to_the_log_still_covers(self):
-        self.tasks(self.row("T2", "R2", "docs/**"))
+        make_old(os.path.join(self.topic, "STATE.md"))  # LOG.md rows are the old format's
+        self.tasks(self.row("T2", "R2", "docs/**", status="todo"))
         self.put(os.path.join(self.topic, "LOG.md"),
                  "- 10:00 T1 done, merged\n| %s |\n" % " | ".join(self.row("T1", "R1", "src/**", status="done")))
         self.assertEqual(self.problems("plan"), [])
+
+    def test_every_state_but_retired_is_live(self):
+        states = ("waiting", "ready", "running", "needs-human", "problem", "failed", "done")
+        for status in states:
+            with self.subTest(status=status):
+                self.tasks(self.row("T1", "R1", "src/**", status=status), self.row("T2", "R2", "docs/**", status=status))
+                self.assertEqual(self.problems("plan"), [])
+                self.assertEqual(self.cli(self.home, TOPIC, "plan"), (0, "ok"))
+        self.tasks(self.row("T1", "R1", "src/**", status="retired"), self.row("T2", "R2", "docs/**", status="retired"))
+        self.one("plan", "the Tasks table has no task")
+
+    def test_the_new_format_does_not_read_the_log(self):
+        self.tasks(self.row("T2", "R2", "docs/**"))
+        self.put(os.path.join(self.topic, "LOG.md"), "| %s |\n" % " | ".join(self.row("T1", "R1", "src/**", status="done")))
+        self.one("plan", "R1-AC1", "no task covers it")
+
+    def test_process_cards_in_the_events_file_change_nothing(self):
+        events = os.path.join(self.topic, "events.jsonl")
+        created = ('{"time":"2027-01-02T03:04:05.678Z","event":"created","card":"P1","kind":"process",'
+                   '"from":"-","to":"ready","actor":"main","role":"planner","title":"plan","reqs":["R2"],'
+                   '"owns":"","after":[],"parallel":"no","model":"opus/high","repo":""}\n')
+        for rows in ([self.row("T1", "R1, R2", "src/**")], [self.row("T1", "R1", "src/**")]):
+            self.tasks(*rows)
+            without = self.problems("plan")
+            self.put(events, created)
+            self.assertEqual(self.problems("plan"), without)
+            os.remove(events)
 
     def test_unknown_requirement(self):
         self.tasks(self.row("T1", "R1, R2, R9", "src/**"))
@@ -726,6 +763,62 @@ class Patterns(unittest.TestCase):
         ]:
             self.assertEqual(check.may_overlap(a, b), want, (a, b))
             self.assertEqual(check.may_overlap(b, a), want, (b, a))
+
+
+class Formats(Home):
+    """STATE.md's `format:` line: none is the old format, 2 is this one, anything else is newer than this plugin."""
+
+    GATE_ARGS = (["plan"], ["task", "T1", "--since", "0000000"], ["verify"], ["report"], ["ui"])
+
+    def snapshot(self):
+        found = {}
+        for folder, _dirs, files in os.walk(self.topic):
+            for name in files:
+                path = os.path.join(folder, name)
+                with open(path, "rb") as f:
+                    found[path] = (f.read(), os.stat(path).st_mtime_ns)
+        return found
+
+    def refused(self, *words):
+        before = self.snapshot()
+        for args in self.GATE_ARGS:
+            with self.subTest(gate=args[0]):
+                code, out = self.cli(self.home, TOPIC, *args)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(len(out.splitlines()), 1, out)
+                for word in words:
+                    self.assertIn(word, out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_an_unknown_format_is_refused(self):
+        path = os.path.join(self.topic, "STATE.md")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        for value in ("7", "1", ""):
+            with self.subTest(format=value):
+                self.put(path, text.replace("format: 2", "format: " + value))
+                self.refused("이 플러그인 버전이 모르는 형식")
+                found = self.problems("report")
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("이 플러그인 버전이 모르는 형식", found[0])
+
+    def test_the_old_format_points_to_migrate(self):
+        make_old(os.path.join(self.topic, "STATE.md"))
+        self.refused("migrate", TOPIC)
+
+    def test_the_function_still_reads_the_old_format(self):
+        make_old(os.path.join(self.topic, "STATE.md"))
+        self.assertEqual(self.problems("verify"), [])
+        self.assertEqual(self.problems("report"), [])
+        self.verifier(status="RUNNING")
+        self.one("report", "STATUS is RUNNING")
+
+    def test_a_format_line_in_a_comment_does_not_count(self):
+        path = os.path.join(self.topic, "STATE.md")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.put(path, text + "\n<!--\nformat: 7\n-->\n")
+        self.assertEqual(self.cli(self.home, TOPIC, "verify"), (0, "ok"))
 
 
 del Home, Planned  # base classes, not test cases

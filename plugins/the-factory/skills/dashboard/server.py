@@ -44,6 +44,9 @@ STAGES = (("spec", ("spec", "interview")), ("plan", ("plan",)), ("build", ("buil
           ("verify", ("verify",)), ("report", ("report", "awaiting-human")), ("ship", ("approved", "shipped")))  # `dropped` belongs to no step
 TASK_COLS = ("id", "repo", "reqs", "agent", "model/effort", "owns", "after", "parallel", "status", "merged", "work")
 TASK_STATUS = {"todo", "running", "done", "blocked", "retired"}
+# A task's status in a new-format topic -> the status word the page knows. The new word is given as `state`.
+OLD_STATUS = {"waiting": "todo", "ready": "todo", "running": "running", "problem": "running",
+              "needs-human": "blocked", "failed": "blocked", "done": "done", "retired": "retired"}
 ACTIVE_PHASES = {"plan", "build", "simplify", "verify", "report"}  # phases where the orchestrator should be moving
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -239,6 +242,9 @@ def parse_state(text):
               "base": none_if_blank(r.get("base")), "approved_tree": none_if_blank(r.get("approved-tree"))}
              for r in parse_table(sec.get("repos", []))]
     tasks = [task_row(r) for r in parse_table(sec.get("tasks", []))]
+    if re.search(r"^format:[ \t]*2[ \t]*$", "\n".join(sec[""]), re.M):
+        for t in tasks:
+            t.update(state=t["status"], status=OLD_STATUS.get(t["status"], t["status"]))
     return {
         "phase": none_if_blank(kv.get("phase")), "scale": none_if_blank(kv.get("scale")),
         "attempt": to_int(kv.get("attempt")), "fix_round": to_int(kv.get("fix-round")),
@@ -265,6 +271,23 @@ def started_at(task_id, log):
         if pat.search(e["event"]):
             return e["time"]
     return None
+
+
+def card_events(text):
+    """events.jsonl -> ({card id: time of its first `started`}, {card id: the title it was given last, by `created`
+    or a later `set`}). A line that cannot be read is skipped."""
+    started, titles = {}, {}
+    for line in text.split("\n"):
+        try:
+            e = json.loads(line)
+            card, name = e["card"], e["event"]
+            if name == "started":
+                started.setdefault(card, e["time"])
+            elif name == "created" or (name == "set" and e["field"] == "title"):
+                titles[card] = e["value" if name == "set" else "title"]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return started, titles
 
 
 def clip(text, limit=TEXT_LIMIT):
@@ -930,8 +953,8 @@ def now_iso():
 
 
 def last_activity(tdir):
-    """Newest modification time among the files a running topic writes: STATE.md, LOG.md and work/."""
-    paths = [os.path.join(tdir, "STATE.md"), os.path.join(tdir, "LOG.md")]
+    """Newest modification time among the files a running topic writes: STATE.md, LOG.md, events.jsonl and work/."""
+    paths = [os.path.join(tdir, n) for n in ("STATE.md", "LOG.md", "events.jsonl")]
     try:
         paths += [e.path for e in os.scandir(os.path.join(tdir, "work")) if e.is_file()]
     except OSError:
@@ -1020,6 +1043,9 @@ def describe_tasks(tdir, tasks, log=()):
         spec = {}
     ids = [t["id"] for t in tasks]
     (briefs, titles), fixes = planner_briefs(tdir, ids), fix_notes(log, ids)
+    if any("state" in t for t in tasks):  # new format: the card's own title wins
+        given = card_events(read_or_empty(os.path.join(tdir, "events.jsonl")))[1]
+        titles.update((k, v) for k, v in given.items() if v)
     for t in tasks:
         tid, own = t["id"], f"work/{t['id']}-{t['agent']}" if t["id"] and t["agent"] else None
         brief, source = briefs.get(tid), "planner"
@@ -1164,8 +1190,12 @@ def build_topic(factory, name, project, blocks, rex, now=None):
                 pane["prompt"] = ask
         panes.append(pane)
     tasks = []
+    starts = {}
+    if any("state" in t for t in st["tasks"]):
+        starts = card_events(read_or_empty(os.path.join(tdir, "events.jsonl")))[0]
     for t in moved + st["tasks"]:
-        t = dict(t, started_at=started_at(t["id"], log), pane=None)
+        # LOG.md is the fallback: a topic that was converted has no `started` event for what ran before that.
+        t = dict(t, started_at=starts.get(t["id"]) or started_at(t["id"], log), pane=None)
         for p in panes:
             if t["id"] and p["name"] and (p["name"] == t["id"] or p["name"].startswith(t["id"] + "-")):
                 t["pane"] = {k: p.get(k) for k in ("id", "name", "state", "activity", "tail", "prompt",
@@ -1500,7 +1530,7 @@ def watch_signature(home):
     paths = [os.path.join(factory, "PROJECT.md"), os.path.join(factory, "HEALTH.md")]
     for name in topic_names(factory):
         tdir = os.path.join(factory, name)
-        paths += [os.path.join(tdir, "STATE.md"), os.path.join(tdir, "LOG.md"), os.path.join(tdir, "usage.jsonl")]
+        paths += [os.path.join(tdir, n) for n in ("STATE.md", "LOG.md", "events.jsonl", "usage.jsonl")]
         paths += [p for _, p in attempt_files(tdir)]
     sig = []
     for p in paths:

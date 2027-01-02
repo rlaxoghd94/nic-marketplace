@@ -33,13 +33,13 @@ If the `prose` slot is resolved, invoke that skill on the Summary, Where to look
 
 Tell the human, briefly: the result in one or two sentences, the count of PASS, FAIL and UNVERIFIED, the report's path, and that `git diff <base>..HEAD` on the topic branch of each listed repository is the change. Ask them to approve, or to say what is wrong.
 
-Set `phase: awaiting-human` and end your turn. Do not continue with anything else on this topic until they answer.
+Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" phase <H> <topic> awaiting-human` and end your turn. Do not continue with anything else on this topic until they answer.
 
 ## 4. Record the decision
 
 **Approved** (the human said so in the conversation):
 
-1. In the report: `decision: approved`, `approved-trees: <repo>=<tree>, ...`. In `STATE.md`: each repository's `approved-tree`, and `phase: approved`. Approval covers all listed repositories together or none.
+1. In the report: `decision: approved`, `approved-trees: <repo>=<tree>, ...`. Then, for each repository, `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" repo <H> <topic> <repo name> --approved-tree <tree>`, and after the last one `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" phase <H> <topic> approved`. Approval covers all listed repositories together or none.
 2. Delete the contents of `work/` and remove any leftover task worktrees under `wt/`.
 3. Tell them `/the-factory:ship <topic>` commits and pushes, and `/the-factory:ship <topic> pr` also opens a pull request. Stop.
 
@@ -52,9 +52,9 @@ Before you record an approval, run the `report` gate again. If it fails, somethi
    - `SPEC`: a requirement is wrong, missing or has changed. This includes a preference the spec never stated; it becomes a Constraint or a requirement.
    - `IMPL`: the spec is right and the code does not meet it.
 3. Ask only about items you cannot classify.
-4. Delete the contents of `work/` and remove any leftover task worktrees under `wt/` (`git -C <repo> worktree remove`). Increment `attempt`, reset `fix-round` to 0. If `attempt` now exceeds `max-attempts`, stop and ask the human whether to continue, narrow the topic, or split it.
-5. Any `SPEC` item: you do not edit the spec. Set `phase: interview`, name the `SPEC` items in `STATE.md`'s `next` line, tell the human to run `/the-factory:spec <topic>`, and stop. `IMPL` items from the same feedback wait in the report; after the spec is confirmed again the planner re-plans with both.
-6. `IMPL` items only: create fix tasks directly and set `phase: build`.
+4. Delete the contents of `work/` and remove any leftover task worktrees under `wt/` (`git -C <repo> worktree remove`). Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" set <H> <topic> attempt <the next number>` and `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" set <H> <topic> fix-round 0`. If `attempt` now exceeds `max-attempts`, stop and ask the human whether to continue, narrow the topic, or split it.
+5. Any `SPEC` item: you do not edit the spec. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" phase <H> <topic> interview --reason "SPEC items in the feedback"` and `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" set <H> <topic> next "<the SPEC items>"`, tell the human to run `/the-factory:spec <topic>`, and stop. `IMPL` items from the same feedback wait in the report; after the spec is confirmed again the planner re-plans with both.
+6. `IMPL` items only: create the fix tasks directly, each with `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" task <H> <topic> <id> --repo <repo name> --reqs <AC ids> --role <implementer|test-writer> --model <model/effort> --owns "<paths>" --title "<one line saying what is wrong>" --origin <the cards whose work failed>`, then run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/ledger.py" phase <H> <topic> build`.
 
 ## Done when
 

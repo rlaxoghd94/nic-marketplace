@@ -10,6 +10,10 @@
 Exit 0 and `ok` when the gate holds. Exit 1 with one line per problem otherwise. Exit 2 on a usage
 error or a missing topic.
 
+STATE.md's `format:` line says how the topic is written: 2 is the current format, no line is the old
+one. The command line refuses an old topic and names `ledger.py migrate`; `problems`, which the
+dashboard calls, still reads it. Any other value is refused by both. events.jsonl is read by no gate.
+
 plan:   every AC of the spec is covered by a task that is not retired, every task names a registered
         repository and files it owns, `after` points at tasks that exist, no two parallel tasks
         of one repository own the same ground, and an implementer that shares an AC with a
@@ -32,6 +36,7 @@ templates (translated headings) are read the same way.
 import glob
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -46,6 +51,7 @@ AC_ID = r"[A-Za-z][A-Za-z0-9]*-AC[0-9]+[A-Za-z]?"
 AC_LINE = re.compile(r"^\s*[-*]\s+(" + AC_ID + r")\s*:")
 REQUIREMENT_HEADINGS = ("requirements", "요구사항")
 GIT_TIMEOUT = 10
+FORMAT = "2"          # STATE.md's `format:` line; a topic without one is the old format
 
 
 # ---------- parsing ----------
@@ -75,6 +81,15 @@ def blank(v):
 def kv(text, key):
     m = re.search(r"^" + re.escape(key) + r":[ \t]*(.*)$", text, flags=re.M)
     return m.group(1).strip() if m else None
+
+
+def format_of(home, topic):
+    """STATE.md's `format:` value, or None: an old-format topic, or no STATE.md (the gates report that)."""
+    return kv(strip_comments(read(os.path.join(home, ".the-factory", topic, "STATE.md")) or ""), "format")
+
+
+def unknown_format(value):
+    return "STATE.md: 이 플러그인 버전이 모르는 형식입니다 (format: %s)" % value
 
 
 def cells(line, limit=0):
@@ -392,7 +407,8 @@ class Topic:
         elif not wanted:
             self.add("spec.md", "no acceptance criterion (`- R1-AC1: ...`) found")
         self.mock_exists(spec)
-        tasks = self.tasks(with_log=True)
+        # The old format moved finished rows to LOG.md; a new-format Tasks table keeps every task.
+        tasks = self.tasks(with_log=format_of(self.home, os.path.basename(self.dir)) is None)
         if tasks is None:
             return
         live = [t for t in tasks if t["status"].lower() != "retired"]
@@ -770,6 +786,9 @@ def problems(home, topic, gate, verifier_path=None, task=None, since=None, fix=F
     """Why `gate` does not hold for the topic, one string per problem. Empty when it holds."""
     if gate not in GATES:
         raise ValueError("unknown gate: %r" % (gate,))
+    fmt = format_of(home, topic)
+    if fmt not in (None, FORMAT):
+        return [unknown_format(fmt)]
     t = Topic(home, topic, verifier_path)
     if gate == "plan":
         t.plan()
@@ -816,6 +835,11 @@ def main(argv):
     if not os.path.isdir(os.path.join(home, ".the-factory", topic)):
         print("no topic %r under %s" % (topic, os.path.join(home, ".the-factory")), file=sys.stderr)
         return 2
+    if format_of(home, topic) is None and os.path.isfile(os.path.join(home, ".the-factory", topic, "STATE.md")):
+        ledger = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ledger.py")
+        print("STATE.md: old-format topic; convert it first: python3 %s migrate %s %s"
+              % (shlex.quote(ledger), shlex.quote(home), shlex.quote(topic)))
+        return 1
     try:
         found = problems(home, topic, gate, opts.get("--verifier"), task, opts.get("--since"), fix)
     except Exception as e:  # a gate that crashes must not read as a gate that holds

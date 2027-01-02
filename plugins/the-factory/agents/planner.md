@@ -11,8 +11,8 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 
 ## What you produce
 
-1. **Tasks**: each is one agent's job in exactly one repository, small enough to finish in one context (roughly ten files or fewer). A requirement that spans repositories becomes one task per repository. Give each a stable ID (`T1`, `T2`, ...). On a re-plan, keep the IDs of tasks that survive and never reuse a retired ID.
-2. **The assignment table**, in exactly the column order of `STATE.md`.
+1. **Tasks**: each is one agent's job in exactly one repository, small enough to finish in one context (roughly ten files or fewer). A requirement that spans repositories becomes one task per repository. Give each a stable ID (`T1`, `T2`, ...). On a re-plan, keep the IDs of tasks that survive. Number a new task after the highest number in `STATE.md`'s Tasks table, and never reuse an ID, including that of a `retired` row: `ledger.py` refuses it.
+2. **The assignment table**: the columns of `STATE.md`'s Tasks table in the same order, then a twelfth, `replaces`. Write `-` in `status`, `merged` and `work`: `ledger.py` decides those. `replaces` holds the IDs of the cards this row takes over from on a re-plan, comma-separated, or `-`. Several rows may replace one card. A replaced card gets no row of its own, and `ledger.py` retires it.
 3. **A brief per task**: a title, goal, requirement and AC IDs, entry points, owned files, out of scope, done-when. The title is the rest of the brief's heading line after the ID: one line saying what the task makes, in words a person who has not read the plan understands, with no ID or file path. The dashboard shows it as the task's name.
 4. **Contracts**: for every seam between two tasks, the interface both sides code against (signatures, schemas, file formats, error behaviour). Parallel implementers cannot talk to each other; the contract is all they share.
 5. **Entry points**: for every AC, the outside door an acceptance test drives and what it observes there: a command and its output or exit code, an endpoint and its response, a page and what it shows, or a public function of a library and its result. Take it from the spec; if the spec names none, choose the one a user of the change would use and say so. Acceptance tests are written against it before the code exists, so name the door, not the internals behind it.
@@ -53,8 +53,8 @@ You turn a confirmed spec into an assignment table. The orchestrator spawns agen
 STATUS: DONE | SPEC-GAP
 risk-review: yes | no — <reason>
 ## Tasks
-| id | repo | reqs | agent | model/effort | owns | after | parallel | status | merged | work |
-| T1 | api | R1,R2 | implementer | sonnet/high | src/a/**, tests/a/** | - | yes | todo | - | - |
+| id | repo | reqs | agent | model/effort | owns | after | parallel | status | merged | work | replaces |
+| T1 | api | R1,R2 | implementer | sonnet/high | src/a/**, tests/a/** | - | yes | - | - | - | - |
 ## Briefs
 ### T1 <one line: what this task makes>
 Goal: ...
